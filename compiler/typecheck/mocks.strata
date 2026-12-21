@@ -1,0 +1,137 @@
+//! Do-nothing mocks (SPEC.md 6.10): what a method with no body to run can give.
+
+use interning.table.{NodeId as TypeId}
+use typecheck.meanings.{
+  AtomPayload,
+  RecordShape,
+  TupleShape,
+  contract_meaning,
+  function_meaning,
+  member_meaning,
+  type_meaning,
+}
+use typecheck.questions.{is_never, is_number, members_of, with_arguments}
+use typecheck.relations.{head, head_form, resolved_form}
+use typecheck.state.{State, report, show}
+use typecheck.type_forms.{NamedForm, RecordForm, RefinedForm, TupleForm}
+
+/// Whether a do-nothing mock can give a value of a type (SPEC.md 6.10): `()`, `None`, a number's 0, `false`, an empty text or collection, a record or a tuple of such, and a `Result` whose success has one or whose error has a member with nothing to fill.
+pub fn has_zero(mut state: State, type_: TypeId, depth: Int) -> Bool {
+  if depth > 6 || resolved_form(state.solver, type_) is (RefinedForm { .. }) {
+    return false
+  }
+  match head_form(mut state.solver, type_) {
+    TupleForm { elements } => have_zeros(mut state, types: elements, depth: depth + 1),
+    RecordForm { fields, .. } => have_zeros(
+      mut state,
+      types: [field.type_ for field in fields],
+      depth: depth + 1,
+    ),
+    NamedForm { key, arguments } => {
+      keys := state.core
+      empty := [
+        keys.option,
+        keys.bool,
+        keys.string,
+        keys.list,
+        keys.dict,
+        keys.set,
+        keys.signed_integer,
+        keys.unsigned_integer,
+      ]
+      if empty.contains(key) || is_number(mut state, type_) {
+        return true
+      }
+      if key == keys.result {
+        return match arguments {
+          [success, failure] => has_zero(mut state, type_: success, depth: depth + 1)
+            || has_empty_member(mut state, type_: failure),
+          _ => false,
+        }
+      }
+      shape := match type_meaning(state.solver.meanings, key) {
+        Some(info) => info.shape,
+        None => return false,
+      }
+      held := match shape {
+        RecordShape { fields } => [field.type_ for field in fields where !field.has_default],
+        TupleShape { elements } => elements,
+        _ => return false,
+      }
+      mut types: []TypeId = []
+      for item in held {
+        mut types.push(with_arguments(mut state, type_: item, arguments))
+      }
+      have_zeros(mut state, types, depth: depth + 1)
+    },
+    _ => false,
+  }
+}
+
+/// Whether a do-nothing mock can give a value of each of these types.
+fn have_zeros(mut state: State, types: []TypeId, depth: Int) -> Bool {
+  for type_ in types {
+    if !has_zero(mut state, type_, depth) {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether an error type has a member a do-nothing mock can give: an atom, or the type itself when it is one.
+pub fn has_empty_member(mut state: State, type_: TypeId) -> Bool {
+  members := members_of(mut state, type_) or [type_]
+  for member in members {
+    match head_form(mut state.solver, type_: member) {
+      NamedForm { key, .. } => match member_meaning(state.solver.meanings, key) {
+        Some(found) => if found.payload == AtomPayload {
+          return true
+        },
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  false
+}
+
+/// Refuses a do-nothing mock of a contract one of whose methods gives a type with no zero.
+pub fn mock_has_zeros(mut state: State, position: usize, type_: TypeId) {
+  match head_form(mut state.solver, type_) {
+    NamedForm { key, arguments } => match contract_meaning(state.solver.meanings, key) {
+      Some(info) => {
+        mut instantiation := [head(mut state.solver, type_)]
+        for argument in arguments {
+          mut instantiation.push(argument)
+        }
+        mut without: []String = []
+        for method in info.methods {
+          match function_meaning(state.solver.meanings, key: method.key) {
+            Some(method_info) => {
+              result := with_arguments(
+                mut state,
+                type_:     method_info.result,
+                arguments: instantiation,
+              )
+              if !is_never(mut state, type_: result)
+                && !has_zero(mut state, type_: result, depth: 0) {
+                shown := show(mut state, type_: result)
+                mut without.push(f"`{method.name}` gives a `{shown}`")
+              }
+            },
+            None => (),
+          }
+        }
+        for message in without {
+          report(
+            mut state,
+            position,
+            message: f"a do-nothing mock has nothing to give here: {message}, which has no zero",
+          )
+        }
+      },
+      None => (),
+    },
+    _ => (),
+  }
+}

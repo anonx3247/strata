@@ -1,0 +1,145 @@
+//! Types held once, found by a number worked out from their form: each is added to flat arrays, at the place that numbers it.
+
+use interning.table.NodeId
+use syntax.tree.{Capability, Id, Mutable, ParameterMode, Plain}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  ValueForm,
+}
+
+/// Types by place. `slots` is a hash table over them with room to spare: a place plus 1, or 0 for an empty slot.
+pub type TypeTable = { pub forms: []TypeForm, pub held: []u8, pub hashes: []u64, pub slots: []u32 }
+
+/// A table with no type.
+pub fn no_table() -> TypeTable {
+  TypeTable { forms: [], held: [], hashes: [], slots: [0 for slot_ in 0..64] }
+}
+
+/// What a type holds anywhere in it, one bit for each: a variable, a type parameter, a refinement, a structural name.
+pub let HOLDS_VARIABLE: u8 = 1
+
+pub let HOLDS_GENERIC: u8 = 2
+
+pub let HOLDS_REFINEMENT: u8 = 4
+
+pub let HOLDS_STRUCTURAL: u8 = 8
+
+/// The odd multiplier of Fibonacci hashing: 2^64 over the golden ratio.
+let GOLDEN: u64 = 11400714819323198485
+
+/// A hash with one more word in it.
+fn with_word(_hash, word: u64) -> u64 {
+  mixed := (_hash ^ word).wrapping_mul(GOLDEN)
+  mixed ^ mixed >> 29
+}
+
+fn with_id(_hash: u64, id: Id) -> u64 {
+  with_word(_hash, word: (u64(id.module_id) << 32) + u64(id.id))
+}
+
+fn with_types(_hash: u64, parts: []NodeId) -> u64 {
+  mut hash := _hash
+  for part in parts {
+    hash = with_word(hash, word: u64(part.value))
+  }
+  hash
+}
+
+fn mode_word(_mode: ParameterMode) -> u64 {
+  match _mode {
+    Plain => 1,
+    Mutable => 2,
+    Capability => 3,
+  }
+}
+
+/// The hash of a form: the same for equal forms.
+pub fn hash_of(_form: TypeForm) -> u64 {
+  match _form {
+    NamedForm { key, arguments } => with_types(with_id(1, id: key), parts: arguments),
+    RecordForm { fields, open } => {
+      mut hash: u64 = if open {
+        2
+      } else {
+        3
+      }
+      for field in fields {
+        hash = with_word(with_id(hash, id: field.id), word: u64(field.type_.value))
+      }
+      hash
+    },
+    TupleForm { elements } => with_types(with_word(4, word: 4), parts: elements),
+    SumForm { members } => with_types(with_word(5, word: 5), parts: members),
+    FunctionForm { parameters, result } => {
+      mut hash := with_word(6, word: u64(result.value))
+      for parameter in parameters {
+        hash = with_word(
+          with_id(hash, id: parameter.id),
+          word: (u64(parameter.type_.value) << 2) + mode_word(parameter.mode),
+        )
+      }
+      hash
+    },
+    RefinedForm { base, predicate } => with_word(
+      with_word(7, word: u64(base.value)),
+      word: wrap_u64(predicate),
+    ),
+    GenericForm { index } => with_word(8, word: wrap_u64(index)),
+    ValueForm { value } => with_word(9, word: wrap_u64(value)),
+    AnyValueForm => with_word(10, word: 10),
+    OpenForm { variable } => with_word(11, word: wrap_u64(variable)),
+  }
+}
+
+/// The place of a form whose hash is `hash`.
+pub fn place_in(_table: TypeTable, form: TypeForm, hash: u64) -> usize? {
+  mask := _table.slots.len() - 1
+  mut slot := usize(hash) & mask
+  for step_ in 0.._table.slots.len() {
+    found := _table.slots[slot]
+    if found == 0 {
+      return None
+    }
+    place := usize(found) - 1
+    if _table.hashes[place] == hash && _table.forms[place] == form {
+      return place
+    }
+    slot = slot + 1 & mask
+  }
+  None
+}
+
+/// Gives the last of some hashes a slot: in slots with room to spare, or in four times as many.
+pub fn with_last_slot(mut _slots: []u32, hashes: []u64) {
+  count := hashes.len()
+  if count * 2 <= _slots.len() {
+    fill_slot(mut _slots, place: count - 1, hash: hashes[count - 1])
+    return
+  }
+  _slots = [0 for slot_ in 0.._slots.len() * 4]
+  for (place, hash) in hashes.enumerate() {
+    fill_slot(mut _slots, place, hash)
+  }
+}
+
+/// Puts a place in the first empty slot from its hash's on.
+fn fill_slot(mut _slots: []u32, place: usize, hash: u64) {
+  mask := _slots.len() - 1
+  mut slot := usize(hash) & mask
+  for step_ in 0.._slots.len() {
+    if _slots[slot] == 0 {
+      _slots[slot] = wrap_u32(place + 1)
+      return
+    }
+    slot = slot + 1 & mask
+  }
+}

@@ -15,7 +15,7 @@ How the `strata` command is built. It is written in Strata, in `compiler/`, and 
 A command reads a package and its dependencies, then:
 
 1. `syntax/lex` and `parse/`: each module's text into the written tree, with every sugar in its core form (SPEC.md 1 and 2).
-2. `elaborate/`: names and types, from the written tree to the stored tree (SPEC.md 5 and 6). Modules are opened in the order of their imports; each interface is elaborated, then each body.
+2. `typecheck/`: names and types, from the written tree to the stored tree (SPEC.md 5 and 6). Every module's names are collected, then each interface is elaborated, then the types that type functions make, then each body once, in parallel over the modules. Types are numbers in a table. A node is written with its final number and type; one whose type later code decides is marked, and filled in at the end of its definition.
 3. `verification/`: obligations (`obligation/`), the ladder (`static/`, `smt/`, `kernel/`), fuzzing (`fuzz/`), the proof cache and certificates.
 4. `backend/`: the stored package lowered to a mid-level IR (`lower/`, `mir/`), with reference counts inserted and the passes that remove them, built into LLVM modules through LLVM's C API with no IR text (`llvm/builder`), compiled by LLVM inside the compiler (`llvm/in_process`) and linked with the runtime (`llvm/link`).
 

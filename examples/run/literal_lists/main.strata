@@ -1,0 +1,26 @@
+//! Lists of literals whose type comes from where they go: the type of a literal, found after the nodes that follow it are made, takes as many nodes as it has, and the names and comments after it stay on theirs (SPEC.md 6.4).
+
+use std.io.Console
+
+/// The numbers of a list that were saved.
+fn chosen(saved: []u8) -> []u8 {
+  [19, 21].filter(first -> saved.contains(first))
+}
+
+fn has_byte_ten(word: u64) -> Bool {
+  (0..8).any(at -> word >> at * 8 & 255 == 10)
+}
+
+/// A word has the byte ten when one of its eight places does.
+law ten_is_found(word: u64)
+  holds has_byte_ten(word) == (0..8).any(at -> word >> at * 8 & 255 == 10)
+
+fn main(cap console: Console) {
+  xs: []s64 = [index for index in 0..5]
+  // after the list
+  later: []u8 = [small for small in 1..4]
+  total: s64 = xs.fold(start: 0, combine: (sum, item) -> sum + item)
+  console.print(
+    f"{xs} {later} {total} {chosen(saved: [21, 3])} {has_byte_ten(word: 2560)} {has_byte_ten(word: 3)}",
+  )
+}

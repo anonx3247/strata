@@ -1,0 +1,124 @@
+//! The members of private sums that nothing uses (R4, SPEC.md 6.1).
+
+use syntax.number.nodes_at
+use syntax.program.Package
+use syntax.tree
+use syntax.tree.{Construct, Definition, Global, Id, NamedPattern, TypeDefinition}
+use syntax.walk.{ExpressionNode, PatternNode}
+
+/// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
+/// in the package uses, one line each, `module: `Blue`, a member of `Colour`,
+/// …`. A warning for `check` and a build, an error for a release build: the
+/// caller decides which.
+pub fn unused_members(stored: Package) -> []String {
+  mut unused: Set[Id] = Set {}
+  for module in stored.modules {
+    for definition in module.module.definitions {
+      for id in private_members(definition) {
+        mut unused.insert(id)
+      }
+    }
+  }
+  if unused.len() == 0 {
+    return []
+  }
+  declared := unused
+  mut given_types: Set[Id] = Set {}
+  mut made_names: Set[String] = Set {}
+  for module in stored.modules {
+    for (place, definition) in module.module.definitions.enumerate() {
+      if unused.len() == 0 {
+        return []
+      }
+      for node in nodes_at(flats: module.flats, place, definition) {
+        match node {
+          ExpressionNode(expression) => match expression.form {
+            Global { key } => mut unused.remove(key),
+            Construct { named, .. } => {
+              mut unused.remove(named)
+              made_used(names: module.module.names, declared, named, mut made_names)
+            },
+            tree.TypeApplication { arguments, .. } => {
+              for argument in arguments {
+                match argument.form {
+                  Global { key } => mut given_types.insert(key),
+                  _ => (),
+                }
+              }
+            },
+            _ => (),
+          },
+          PatternNode(pattern) => match pattern.form {
+            NamedPattern { named, .. } => {
+              mut unused.remove(named)
+              made_used(names: module.module.names, declared, named, mut made_names)
+            },
+            _ => (),
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  for module in stored.modules {
+    for definition in module.module.definitions {
+      if given_types.contains(definition.id) {
+        for id in private_members(definition) {
+          if made_names.contains(module.module.names.get(id) or "") {
+            mut unused.remove(id)
+          }
+        }
+      }
+    }
+  }
+  mut lines: []String = []
+  for module in stored.modules {
+    place := join(parts: module.path.path, separator: ".")
+    for definition in module.module.definitions {
+      sum := module.module.names.get(definition.id) or "?"
+      for id in private_members(definition) {
+        if unused.contains(id) {
+          name := module.module.names.get(id) or "?"
+          mut lines.push(
+            f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",
+          )
+        }
+      }
+    }
+  }
+  lines
+}
+
+/// Adds the name of `named` to `made_names` when it is no member a sum of the package declares: a made member, such as `View[T]`'s, which a type function built from a sum's members.
+fn made_used(names: Dict[Id, String], declared: Set[Id], named: Id, mut made_names: Set[String]) {
+  if !declared.contains(named) {
+    match names.get(named) {
+      Some(name) => mut made_names.insert(name),
+      None => (),
+    }
+  }
+}
+
+/// The types and atoms a private sum declares: none for any other definition.
+fn private_members(definition: Definition) -> []Id {
+  if definition.public {
+    return []
+  }
+  match definition.form {
+    TypeDefinition { value, .. } => match value.form {
+      tree.SumType { members } => {
+        mut ids: []Id = []
+        for member in members {
+          match member.form {
+            tree.Named { id, .. } => mut ids.push(id),
+            tree.Atom { id } => mut ids.push(id),
+            _ => (),
+          }
+        }
+        ids
+      },
+      _ => [],
+    },
+    _ => [],
+  }
+}

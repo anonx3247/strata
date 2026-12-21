@@ -1,0 +1,128 @@
+//! Type functions applied (SPEC.md 6.7): what one makes for its arguments, worked out the first time the type's shape is asked for and kept by the application.
+
+use interning.table.{NodeId as TypeId}
+use stored.evaluate.{Evaluated, made_type_once, unevaluated_text}
+use stored.index.{Index, MadeField, MadeRecord, MadeSum}
+use syntax.tree.{Expression, Id}
+use typecheck.meanings.{
+  AtomPayload,
+  FieldMeaning,
+  FunctionShape,
+  MemberMeaning,
+  MemberMeant,
+  RecordPayload,
+  RecordShape,
+  Shape,
+  SumShape,
+  WrapperPayload,
+  keep_meaning,
+  keep_name,
+}
+use typecheck.reading.closed_stored_type
+use typecheck.relations.{Solver, settled}
+use typecheck.stored_types.{Binders, stored_type}
+use typecheck.type_forms.{NamedForm, form_of, holds_structural, is_settled, named_type}
+
+/// The application `type_` of a type function, its known variables put in, after working out what it makes; `type_` itself while an argument is not known.
+pub fn made_application(mut _solver: Solver, type_: TypeId) -> TypeId {
+  applied := settled(mut _solver, type_)
+  if !is_settled(_solver.types, type_: applied)
+    || holds_structural(_solver.types, type_: applied)
+    || _solver.meanings.made.contains(applied) {
+    return applied
+  }
+  index := _solver.meanings.index or {
+    _solver.unmade_met = true
+    return applied
+  }
+  match form_of(_solver.types, type_: applied) {
+    NamedForm { key, arguments } => match making(
+      solver: mut _solver,
+      index,
+      applied,
+      function: key,
+      arguments,
+    ) {
+      Ok(shape) => mut _solver.meanings.made.insert(key: applied, value: shape),
+      Err(reason) => {
+        mut _solver.meanings.made.insert(key: applied, value: FunctionShape {})
+        mut _solver.meanings.unmade.insert(key: applied, value: reason)
+      },
+    },
+    _ => (),
+  }
+  applied
+}
+
+/// The shape a type function makes for its arguments, the members it makes kept among the meanings.
+fn making(
+  mut solver: Solver,
+  index: Index,
+  applied: TypeId,
+  function: Id,
+  arguments: []TypeId,
+) -> Shape ! String {
+  binders := Binders { all: [], self_generic: false }
+  stored := [stored_type(
+    types:    solver.types,
+    meanings: solver.meanings,
+    binders,
+    type_: argument,
+  ) for argument in arguments]
+  mut evaluated := Evaluated {}
+  made := made_type_once(index, function, arguments: stored, mut evaluated) except reason {
+    return unevaluated_text(reason)
+  }
+  match made {
+    MadeRecord(fields) => RecordShape { fields: made_fields(mut solver, fields) },
+    MadeSum { members, made: own_members } => {
+      mut read: []TypeId = list_with_room(room: members.len() + own_members.len())
+      for member in members {
+        mut read.push(closed_type(mut solver, stored: member))
+      }
+      for member in own_members {
+        payload := match (member.payload, member.fields) {
+          (Some(inner), _) => WrapperPayload { inner: closed_type(mut solver, stored: inner) },
+          (None, Some(fields)) => RecordPayload { fields: made_fields(mut solver, fields) },
+          (None, None) => AtomPayload,
+        }
+        meant := MemberMeaning {
+          key: member.id,
+          name: member.name,
+          public: true,
+          sum: function,
+          generics: 0,
+          payload,
+          made_in: applied,
+        }
+        keep_meaning(mut solver.meanings, key: member.id, meaning: MemberMeant(meant))
+        keep_name(mut solver.meanings, key: member.id, name: member.name)
+        mut read.push(named_type(mut solver.types, key: member.id, arguments: []))
+      }
+      SumShape { members: read }
+    },
+  }
+}
+
+/// The fields of a made record or member.
+fn made_fields(mut solver: Solver, fields: []MadeField) -> []FieldMeaning {
+  mut read: []FieldMeaning = list_with_room(room: fields.len())
+  for field in fields {
+    mut read.push(
+      FieldMeaning {
+        key: field.id,
+        name: field.name,
+        public: field.public,
+        type_: closed_type(mut solver, stored: field.type_),
+        has_default: false,
+      },
+    )
+  }
+  read
+}
+
+/// A stored type with no type parameter in scope.
+fn closed_type(mut solver: Solver, stored: Expression) -> TypeId {
+  meanings := solver.meanings
+  closed_stored_type(mut solver.types, meanings, stored)
+}

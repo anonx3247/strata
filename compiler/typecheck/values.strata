@@ -1,0 +1,864 @@
+//! Names as values, fields, and types read as values (SPEC.md 6.4, 6.7).
+
+use interning.table.{NodeId as TypeId}
+use stored.types.structural_id
+use syntax.tree.{Expression, FieldAccess, Global, Id, Local, Plain, TypeApplication}
+use syntax.written.{WrittenBracket, WrittenExpression, WrittenMember, WrittenName}
+use typecheck.calls.place_root
+use typecheck.expressions.{check, infer, law_value}
+use typecheck.meanings.{
+  AtomPayload,
+  ConditionBound,
+  ConstantMeaning,
+  ConstantStorage,
+  ContractBound,
+  DeriveBound,
+  DistinctShape,
+  FieldMeaning,
+  FunctionMeaning,
+  MemberBound,
+  MemberMeaning,
+  ModelMeaning,
+  MutableGlobalStorage,
+  PresentBound,
+  RecordBound,
+  RecordPayload,
+  SumBound,
+  SumShape,
+  TuplePayload,
+  WrapperPayload,
+  constant_meaning,
+  contract_meaning,
+  function_meaning,
+  member_meaning,
+  module_of,
+  name_of,
+  type_meaning,
+}
+use typecheck.names.{
+  ConstantEntry,
+  ContractEntry,
+  Entry,
+  FunctionEntry,
+  LawEntry,
+  MemberEntry,
+  TestEntry,
+  TypeEntry,
+  module_text,
+  structural_key,
+}
+use typecheck.questions.{
+  bound_contracts,
+  fields_in,
+  is_never,
+  is_of,
+  meets,
+  members_of,
+  method_named,
+  reads_through,
+  with_arguments,
+}
+use typecheck.relations.{fresh_types, head, head_form, settled}
+use typecheck.rewritten.written_form
+use typecheck.state.{
+  State,
+  Typed,
+  failed,
+  find_global,
+  find_in_module,
+  find_local,
+  kind_type,
+  make,
+  plain_type,
+  refuse,
+  remember_derived,
+  remember_structural,
+  report,
+  show,
+}
+use typecheck.stored_types.required_arguments
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  ParameterForm,
+  RecordForm,
+  SumForm,
+  form_of,
+  type_for,
+}
+use typecheck.written_types.{
+  apply_type_function,
+  generics_of,
+  module_written,
+  type_entry,
+  type_node,
+}
+
+/// Whether the type expected is core's `Type`, so a sum's member written there is read as a type (SPEC.md 6.7).
+pub fn expects_type(mut state: State, expected: TypeId?) -> Bool {
+  type_ := expected or { return false }
+  key := state.core.type_of_types
+  is_of(mut state, type_, key)
+}
+
+/// A use of a definition as a value: an atom, a constant, a function, or a
+/// member's constructor as a function (SPEC.md 6.4).
+pub fn global_value(mut state: State, position: usize, entry: Entry, expected: TypeId?) -> Typed {
+  key := entry.key
+  match entry.kind {
+    MemberEntry => if expects_type(mut state, expected) {
+      type_ := kind_type(mut state)
+      Typed { expression: make(mut state, position, type_, form: Global { key }), type_ }
+    } else {
+      match member_meaning(state.solver.meanings, key) {
+        Some(member) => {
+          arguments := member_arguments(mut state, member, expected)
+          own := type_for(mut state.solver.types, form: NamedForm { key, arguments })
+          type_ := match member.payload {
+            AtomPayload => own,
+            WrapperPayload { inner } => {
+              form_here := FunctionForm {
+                parameters: [
+                  ParameterForm {
+                    id: structural_id("_0"),
+                    name: "_0",
+                    type_: with_arguments(mut state, type_: inner, arguments),
+                    mode: Plain,
+                  },
+                ],
+                result: own,
+              }
+              type_for(mut state.solver.types, form: form_here)
+            },
+            TuplePayload { elements } => {
+              mut parameters: []ParameterForm = []
+              for element in elements {
+                value := ParameterForm {
+                  id: structural_id(f"_{parameters.len()}"),
+                  name: f"_{parameters.len()}",
+                  type_: with_arguments(mut state, type_: element, arguments),
+                  mode: Plain,
+                }
+                mut parameters.push(value)
+              }
+              type_for(mut state.solver.types, form: FunctionForm { parameters, result: own })
+            },
+            RecordPayload { fields } => {
+              mut parameters: []ParameterForm = list_with_room(room: fields.len())
+              for field in fields {
+                mut parameters.push(
+                  ParameterForm {
+                    id: structural_id(field.name),
+                    name: field.name,
+                    type_: with_arguments(mut state, type_: field.type_, arguments),
+                    mode: Plain,
+                  },
+                )
+              }
+              type_for(mut state.solver.types, form: FunctionForm { parameters, result: own })
+            },
+          }
+          Typed { expression: make(mut state, position, type_, form: Global { key }), type_ }
+        },
+        None => refuse(mut state, position, message: "this member is not known"),
+      }
+    },
+    FunctionEntry => match function_meaning(state.solver.meanings, key) {
+      Some(info) => {
+        arguments_here_2 := fresh_types(mut state.solver, count: info.generics)
+        type_ := function_value_type(mut state, info, arguments: arguments_here_2)
+        Typed { expression: make(mut state, position, type_, form: Global { key }), type_ }
+      },
+      None => refuse(mut state, position, message: "this function is not known"),
+    },
+    ConstantEntry => match constant_meaning(state.solver.meanings, key) {
+      Some(info) => {
+        mutable_in_task(mut state, position, info)
+        Typed {
+          expression: make(mut state, position, type_: info.type_, form: Global { key }),
+          type_: info.type_,
+        }
+      },
+      None => refuse(mut state, position, message: "this constant is not known"),
+    },
+    TypeEntry => if generics_of(state, key) > 0 {
+      refuse(
+        mut state,
+        position,
+        message: "a generic type as a value takes its arguments (types applied as values are not built yet)",
+      )
+    } else {
+      type_ := kind_type(mut state)
+      Typed { expression: make(mut state, position, type_, form: Global { key }), type_ }
+    },
+    ContractEntry => refuse(
+      mut state,
+      position,
+      message: "this names a contract where a value is expected",
+    ),
+    TestEntry => refuse(mut state, position, message: "a test is not a value"),
+    LawEntry => match function_meaning(state.solver.meanings, key) {
+      Some(info) => {
+        arguments_here := fresh_types(mut state.solver, count: info.generics)
+        type_ := function_value_type(mut state, info, arguments: arguments_here)
+        Typed { expression: make(mut state, position, type_, form: Global { key }), type_ }
+      },
+      None => refuse(mut state, position, message: "this law is not known"),
+    },
+  }
+}
+
+/// The type arguments a member's value takes at a place: those of the
+/// expected type when that is the member's sum or the member itself, else new
+/// variables.
+pub fn member_arguments(mut state: State, member: MemberMeaning, expected: TypeId?) -> []TypeId {
+  match expected {
+    Some(wanted) => match head_form(mut state.solver, type_: wanted) {
+      NamedForm { key, arguments } => if (key == member.sum || key == member.key)
+        && arguments.len() == member.generics {
+        return arguments
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  fresh_types(mut state.solver, count: member.generics)
+}
+
+/// A function's type, its type parameters replaced by `arguments`.
+pub fn function_value_type(mut state: State, info: FunctionMeaning, arguments: []TypeId) -> TypeId {
+  mut parameters: []ParameterForm = list_with_room(room: info.parameters.len())
+  for parameter in info.parameters {
+    mut parameters.push(
+      ParameterForm {
+        id: structural_id(parameter.name),
+        name: parameter.name,
+        type_: with_arguments(mut state, type_: parameter.type_, arguments),
+        mode: parameter.mode,
+      },
+    )
+  }
+  result := with_arguments(mut state, type_: info.result, arguments)
+  type_for(mut state.solver.types, form: FunctionForm { parameters, result })
+}
+
+/// Whether an expression is the name of a type or of a sum's member, no local: read as a `Type` where a type is read (SPEC.md 6.7).
+pub fn names_type_or_member(mut state: State, written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenName { name } => !(find_local(state, name) is Some(_))
+      && match find_global(mut state, name) {
+        Some(entry) => entry.kind == TypeEntry || entry.kind == MemberEntry,
+        None => false,
+      },
+    _ => false,
+  }
+}
+
+/// Whether `name` after a type's name reads the type itself, a field of core's `TypeView` (SPEC.md 6.7).
+pub fn is_type_read(name: String) -> Bool {
+  ["name", "doc", "parameters", "kind", "fields", "members", "key"].any(read -> read == name)
+}
+
+/// `base.name` as a value: a definition of a module, a read of a type, or a field.
+pub fn member_value(
+  mut state: State,
+  position: usize,
+  base: WrittenExpression,
+  name: String,
+  expected: TypeId?,
+) -> Typed {
+  match module_written(mut state, written: base) {
+    Some(module) => return match find_in_module(mut state, position, module, name) {
+      Some(entry) => global_value(mut state, position, entry, expected),
+      None => refuse(
+        mut state,
+        position,
+        message: f"module `{module_text(module)}` has no `{name}` to use here",
+      ),
+    },
+    None => (),
+  }
+  match base.form {
+    WrittenName { name: base_name } => if !(find_local(state, name: base_name) is Some(_)) {
+      match find_global(mut state, name: base_name) {
+        Some(entry) => if entry.kind == TypeEntry || entry.kind == ContractEntry {
+          match bound_law(mut state, name, only: entry.key) {
+            Some(stated) => return law_value(mut state, position, stated),
+            None => (),
+          }
+          if !(entry.kind == TypeEntry && is_type_read(name)) {
+            if entry.kind == TypeEntry {
+              return refuse(
+                mut state,
+                position,
+                message: f"`{base_name}.{name}`: after a type's name `.` reads the type (`name`, `doc`, `parameters`, `kind`, `fields`, `members`, `key`) or calls a method; a field is read on a value, and passed as a lambda (`(x) -> x.{name}`)",
+              )
+            }
+            return refuse(
+              mut state,
+              position,
+              message: f"`{base_name}.{name}` as a value (methods as values): not built yet",
+            )
+          }
+        },
+        None => (),
+      }
+    },
+    _ => (),
+  }
+  used_before := state.used_capabilities
+  base_expected: TypeId? = if is_type_read(name) && names_type_or_member(mut state, written: base) {
+    kind_type(mut state)
+  } else {
+    None
+  }
+  subject := infer(mut state, written: base, expected: base_expected)
+  match base.form {
+    WrittenName { name: base_name } => match find_local(state, name: base_name) {
+      Some(binding) => {
+        is_record := match head_form(mut state.solver, type_: binding.type_) {
+          RecordForm { .. } => true,
+          _ => false,
+        }
+        if binding.capability && is_record {
+          state.used_capabilities = used_before
+          mut state.used_fields.push(f"{binding.binder}.{name}")
+        }
+      },
+      None => (),
+    },
+    _ => (),
+  }
+  field_access(mut state, position, subject, name)
+}
+
+pub fn field_access(mut state: State, position: usize, subject: Typed, name: String) -> Typed {
+  if is_never(mut state, type_: subject.type_) {
+    return failed(mut state, position)
+  }
+  whole := match head_form(mut state.solver, type_: subject.type_) {
+    GenericForm { index } => {
+      mut bounded := head(mut state.solver, type_: subject.type_)
+      match state.generics.get(index) {
+        Some(generic) => {
+          for bound in generic.bounds {
+            match bound {
+              RecordBound { type_, .. } => {
+                bounded = type_
+              },
+              ContractBound { .. } => (),
+              SumBound => (),
+              MemberBound { .. } => (),
+              ConditionBound { .. } => (),
+              PresentBound => (),
+              DeriveBound { .. } => (),
+            }
+          }
+        },
+        None => (),
+      }
+      bounded
+    },
+    NamedForm { key, arguments } => if key == state.core.type_of_types
+      || key == state.core.type_field && (name == "key" || name == "doc") {
+      key_here_2 := state.core.type_view
+      plain_type(mut state, key: key_here_2)
+    } else {
+      type_here_2 := type_for(mut state.solver.types, form: NamedForm { key, arguments })
+      settled(mut state.solver, type_: type_here_2)
+    },
+    _ => head(mut state.solver, type_: subject.type_),
+  }
+  member_read := name == "kind"
+    && match subject.expression.form {
+      Local { binder } => state.generics.any(
+        generic -> generic.binder == binder && generic.member_of is Some(_),
+      ),
+      _ => false,
+    }
+  match fields_in(mut state, type_: whole) {
+    Some(fields) => {
+      for field in fields {
+        if field.name == name && member_read {
+          key_here := state.core.member_kind
+          type_ := plain_type(mut state, key: key_here)
+          return Typed {
+            expression: make(
+              mut state,
+              position,
+              type_,
+              form: FieldAccess { record: subject.expression, field: field.key },
+            ),
+            type_,
+          }
+        }
+        if field.name == name {
+          name_made_field(mut state, position, field)
+          if !field.public && field.key.module_id != state.module_id {
+            home := module_text(module_of(state.solver.meanings, key: field.key))
+            report(
+              mut state,
+              position,
+              message: f"the field `{name}` is private to module `{home}`",
+            )
+          }
+          return Typed {
+            expression: make(
+              mut state,
+              position,
+              type_: field.type_,
+              form:  FieldAccess { record: subject.expression, field: field.key },
+            ),
+            type_: field.type_,
+          }
+        }
+      }
+    },
+    None => (),
+  }
+  match members_of(mut state, type_: whole) {
+    Some(members) => {
+      mut shared: FieldMeaning? = None
+      mut in_all := members.len() > 0
+      for member in members {
+        mut here: FieldMeaning? = None
+        type_here := head(mut state.solver, type_: member)
+        for field in fields_in(mut state, type_: type_here) or [] {
+          if field.name == name {
+            here = Some(field)
+          }
+        }
+        match here {
+          Some(field) => match shared {
+            Some(first) => if first.key != field.key {
+              in_all = false
+            },
+            None => {
+              shared = Some(field)
+            },
+          },
+          None => {
+            in_all = false
+          },
+        }
+      }
+      match shared {
+        Some(field) => if in_all {
+          return Typed {
+            expression: make(
+              mut state,
+              position,
+              type_: field.type_,
+              form:  FieldAccess { record: subject.expression, field: field.key },
+            ),
+            type_: field.type_,
+          }
+        },
+        None => (),
+      }
+    },
+    None => (),
+  }
+  match distinct_underlying(mut state, wanted: whole) {
+    Some(over) => if name == "value" {
+      _ := remember_structural(mut state, position, name: "value")
+      return Typed {
+        expression: make(
+          mut state,
+          position,
+          type_: over.underlying,
+          form:  FieldAccess { record: subject.expression, field: structural_key("value") },
+        ),
+        type_: over.underlying,
+      }
+    },
+    None => (),
+  }
+  if state.in_clause {
+    match ghost_of(mut state, type_: subject.type_, name) {
+      Some(model) => return Typed {
+        expression: make(
+          mut state,
+          position,
+          type_: model.type_,
+          form:  FieldAccess { record: subject.expression, field: model.key },
+        ),
+        type_: model.type_,
+      },
+      None => (),
+    }
+  } else if ghost_of(mut state, type_: subject.type_, name) is Some(_) {
+    return refuse(
+      mut state,
+      position,
+      message: f"`{name}` is ghost state: contracts and laws read it, code does not",
+    )
+  }
+  match through_value(mut state, position, subject) {
+    Some(inner) => return field_access(mut state, position, subject: inner, name),
+    None => (),
+  }
+  message := f"`{show(mut state, type_: subject.type_)}` has no field `{name}`"
+  refuse(mut state, position, message)
+}
+
+/// The `T` inside a wrapper that reads through (`Owned`, `Frozen`, `Arc`, SPEC.md 10.4, 10.5, 10.7), read from `subject`: None when `subject` is none of them.
+pub fn through_value(mut state: State, position: usize, subject: Typed) -> Typed? {
+  if !reads_through(mut state, type_: subject.type_) {
+    return None
+  }
+  inner := match head_form(mut state.solver, type_: subject.type_) {
+    NamedForm { arguments, .. } => arguments.get(0)?,
+    _ => return None,
+  }
+  type_here := head(mut state.solver, type_: subject.type_)
+  for field in fields_in(mut state, type_: type_here) or [] {
+    if field.name == "value" {
+      return Typed {
+        expression: make(
+          mut state,
+          position,
+          type_: inner,
+          form:  FieldAccess { record: subject.expression, field: field.key },
+        ),
+        type_: inner,
+      }
+    }
+  }
+  None
+}
+
+pub fn distinct_underlying(mut state: State, wanted: TypeId) -> Underlying? {
+  match form_of(state.solver.types, type_: wanted) {
+    NamedForm { key, arguments } => match type_meaning(state.solver.meanings, key) {
+      Some(info) => match info.shape {
+        DistinctShape { underlying } => Underlying {
+          key,
+          underlying: with_arguments(mut state, type_: underlying, arguments),
+        },
+        _ => None,
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// The ghost state named `name` of a contract a type is known to implement, its
+/// type as that type has it.
+pub fn ghost_of(mut state: State, type_: TypeId, name: String) -> ModelMeaning? {
+  subject := head(mut state.solver, type_)
+  mut candidates: []Id = []
+  match form_of(state.solver.types, type_: subject) {
+    GenericForm { index } => {
+      for through in bound_contracts(mut state, index) {
+        mut candidates.push(through.contract_)
+      }
+    },
+    _ => {
+      for contract_key in state.solver.meanings.contracts {
+        contract_info := contract_meaning(state.solver.meanings, key: contract_key) or continue
+        if contract_info.models.any(model -> model.name == name)
+          && meets(
+            mut state,
+            type_: subject,
+            bound: ContractBound { contract_: contract_info.key, arguments: [] },
+            depth: 0,
+          ) {
+          mut candidates.push(contract_info.key)
+        }
+      }
+    },
+  }
+  for contract_key in candidates {
+    match contract_meaning(state.solver.meanings, key: contract_key) {
+      Some(contract_info) => {
+        for model in contract_info.models {
+          if model.name == name {
+            mut arguments := [subject]
+            for extra in fresh_types(mut state.solver, count: contract_info.generics - 1) {
+              mut arguments.push(extra)
+            }
+            return ModelMeaning {
+              name,
+              key: model.key,
+              type_: with_arguments(mut state, type_: model.type_, arguments),
+            }
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  None
+}
+
+/// For a plain name, a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type; else `type_entry`. A made member comes before a global of the same name.
+pub fn type_entry_expected(
+  mut state: State,
+  written: WrittenExpression,
+  expected: TypeId?,
+) -> Entry? {
+  match written.form {
+    WrittenName { name } => match made_member_entry(
+      mut state,
+      position: written.position,
+      name,
+      expected,
+    ) {
+      Some(entry) => return entry,
+      None => (),
+    },
+    _ => (),
+  }
+  type_entry(mut state, written)
+}
+
+/// A member named `name` the expected type's type function makes, else `find_global`.
+pub fn global_or_made(
+  mut state: State,
+  position: usize,
+  name: String,
+  expected: TypeId?,
+) -> Entry? {
+  match made_member_entry(mut state, position, name, expected) {
+    Some(entry) => entry,
+    None => find_global(mut state, name),
+  }
+}
+
+/// The member named `name` that the type function applied in `expected` makes in its sum (SPEC.md 6.7), or among `expected`'s members when it is a sum of them, as what a match leaves after its first arms: None when there is no such member.
+pub fn made_member_entry(
+  mut state: State,
+  position: usize,
+  name: String,
+  expected: TypeId?,
+) -> Entry? {
+  type_here := head(mut state.solver, type_: expected?)
+  applied := settled(mut state.solver, type_: type_here)
+  members := match form_of(state.solver.types, type_: applied) {
+    NamedForm { key, arguments } => {
+      if member_meaning(state.solver.meanings, key) is Some(_) {
+        return member_named(mut state, members: [applied], name)
+      }
+      apply_type_function(mut state, position, function: key, arguments)
+      match state.solver.meanings.made.get(applied)? {
+        SumShape { members } => members,
+        _ => return None,
+      }
+    },
+    SumForm { members } => members,
+    _ => return None,
+  }
+  member_named(mut state, members, name)
+}
+
+/// The made member named `name` among `members`.
+fn member_named(mut state: State, members: []TypeId, name: String) -> Entry? {
+  for member in members {
+    match form_of(state.solver.types, type_: member) {
+      NamedForm { key: member_key, .. } => match member_meaning(
+        state.solver.meanings,
+        key: member_key,
+      ) {
+        Some(info) => if info.made_in is Some(_) && info.name == name {
+          mut state.names.insert(key: member_key, value: name)
+          return Entry { key: member_key, public: true, kind: MemberEntry }
+        },
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+/// Whether a type takes `count` arguments: all its parameters, or all but some of its trailing optional value parameters (SPEC.md 6.7).
+pub fn written_arity(mut state: State, key: Id, count: usize) -> Bool {
+  generics := generics_of(state, key)
+  required := match type_meaning(state.solver.meanings, key) {
+    Some(info) => if info.parameter_types.len() == generics {
+      required_arguments(
+        state.solver.types,
+        core:            state.core,
+        parameter_types: info.parameter_types,
+      )
+    } else {
+      generics
+    },
+    None => generics,
+  }
+  required <= count <= generics
+}
+
+/// Puts the name of a field a type function made (its id derived from its name, SPEC.md 6.7) in the module's names, as a structural record's field's is.
+pub fn name_made_field(mut state: State, position: usize, field: FieldMeaning) {
+  if field.key.id >= 2147483648 {
+    remember_derived(mut state, position, id: field.key, name: field.name)
+  }
+}
+
+/// Whether a name written before `[…]` is a type's rather than a variable's.
+pub fn names_type(mut state: State, written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenName { name } => if find_local(state, name) is Some(_) {
+      false
+    } else {
+      match find_global(mut state, name) {
+        Some(entry) => entry.kind is TypeEntry,
+        None => false,
+      }
+    },
+    _ => false,
+  }
+}
+
+/// Whether a written type argument starts from a variable, or applies a type to one that does: `k` and `[..]Row[T, k]` for a `Type` value `k` (SPEC.md 6.7).
+pub fn mentions_variable(mut state: State, written: WrittenExpression) -> Bool {
+  if place_root(mut state, written) is Some(_) {
+    return true
+  }
+  match written.form {
+    WrittenBracket { items, .. } => one_mentions_variable(mut state, items),
+    _ => false,
+  }
+}
+
+/// A generic type applied to arguments as a value of type `Type` (SPEC.md 6.7): `List[Int]`, or `Change[f.type_]`, whose argument is a value known while compiling. An argument that starts from a variable is a `Type` value; any other is a type.
+pub fn applied_type_value(
+  mut state: State,
+  position: usize,
+  base: WrittenExpression,
+  items: []WrittenExpression,
+) -> Typed {
+  kind := kind_type(mut state)
+  if !one_mentions_variable(mut state, items) {
+    typed := type_node(
+      mut state,
+      written: written_form(position, form: WrittenBracket { base, items }),
+    )
+    return Typed { expression: typed.expression, type_: kind }
+  }
+  entry := type_entry(mut state, written: base) or {
+    return refuse(mut state, position, message: "no such type is in scope")
+  }
+  wanted := generics_of(state, key: entry.key)
+  parameter_types := match type_meaning(state.solver.meanings, key: entry.key) {
+    Some(info) => info.parameter_types,
+    None => [],
+  }
+  required := if parameter_types.len() == wanted {
+    required_arguments(state.solver.types, core: state.core, parameter_types)
+  } else {
+    wanted
+  }
+  if items.len() > wanted || items.len() < required {
+    message := f"`{name_of(state.solver.meanings, key: entry.key) or "?"}` takes {wanted} type arguments, and {items.len()} are written"
+    report(mut state, position, message)
+  }
+  generic := make(mut state, position: base.position, type_: kind, form: Global { key: entry.key })
+  mut arguments: []Expression = []
+  for item in items {
+    if place_root(mut state, written: item) is Some(_) {
+      mut arguments.push(check(mut state, written: item, expected: kind))
+    } else if mentions_variable(mut state, written: item) {
+      match item.form {
+        WrittenBracket { base: inner, items: inner_items } => mut arguments.push(
+          applied_type_value(
+            mut state,
+            position: item.position,
+            base:     inner,
+            items:    inner_items,
+          ).expression,
+        ),
+        _ => mut arguments.push(check(mut state, written: item, expected: kind)),
+      }
+    } else {
+      mut arguments.push(type_node(mut state, written: item).expression)
+    }
+  }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_: kind,
+      form:  TypeApplication { generic, arguments },
+    ),
+    type_: kind,
+  }
+}
+
+/// The law named `name` of a contract: of the one given, or of a contract some type parameter in scope is bound by (SPEC.md 8.4: a generic law follows from its bounds' laws).
+pub fn bound_law(mut state: State, name: String, only: Id?) -> Id? {
+  mut contracts: []Id = []
+  match only {
+    Some(key) => mut contracts.push(key),
+    None => {
+      mut index: usize = 0
+      for _ in state.generics {
+        for through in bound_contracts(mut state, index) {
+          mut contracts.push(through.contract_)
+        }
+        index += 1
+      }
+    },
+  }
+  for key in contracts {
+    match contract_meaning(state.solver.meanings, key) {
+      Some(info) => match method_named(info.laws, name) {
+        Some(stated) => return stated,
+        None => (),
+      },
+      None => (),
+    }
+  }
+  None
+}
+
+/// The underlying type of a `distinct` type, with its key.
+/// A `distinct` type's key and what it is over.
+pub type Underlying = { pub key: Id, pub underlying: TypeId }
+
+/// The `global` or `global mut` an assignment's place names, None when it names none (SPEC.md 2.3).
+pub fn global_place(mut state: State, place: WrittenExpression) -> ConstantMeaning? {
+  entry := match place.form {
+    WrittenName { name } => if find_local(state, name) is Some(_) {
+      None
+    } else {
+      find_global(mut state, name)
+    },
+    WrittenMember { base, name } => match module_written(mut state, written: base) {
+      Some(module) => find_in_module(mut state, position: place.position, module, name),
+      None => None,
+    },
+    _ => None,
+  }
+  info := constant_meaning(state.solver.meanings, key: entry?.key)?
+  if info.storage is ConstantStorage {
+    None
+  } else {
+    info
+  }
+}
+
+/// Reports a `global mut` reached in a spawned task's body: only the task running `main` reaches one (SPEC.md 10.4).
+pub fn mutable_in_task(mut state: State, position: usize, info: ConstantMeaning) {
+  if state.task_depth > 0 && info.storage is MutableGlobalStorage {
+    report(
+      mut state,
+      position,
+      message: f"`{info.name}` is a `global mut`: a spawned task does not reach it",
+    )
+  }
+}
+
+/// Whether one of `items` mentions a variable.
+pub fn one_mentions_variable(mut state: State, items: []WrittenExpression) -> Bool {
+  for item in items {
+    if mentions_variable(mut state, written: item) {
+      return true
+    }
+  }
+  false
+}

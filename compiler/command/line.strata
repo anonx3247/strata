@@ -801,6 +801,17 @@ type Command =
     /// The backend: `llvm`, the one there is, accepted for older scripts.
     backend: String?,
   }
+  /// Compiles a C file straight to LLVM, to compare what compiling Strata costs with.
+  | C {
+    /// The C file.
+    file: String,
+    /// -o The executable written (else `a.out`).
+    output: String?,
+    /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
+    emit_llvm: Bool,
+    /// Say how many instructions each step took.
+    times: Bool,
+  }
   /// Times reading the package's stored trees, a check of the compiler.
   | TreeCodec {
     /// The package's folder.

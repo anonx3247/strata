@@ -1,0 +1,643 @@
+//! Methods (SPEC.md 5.3, 6.6): those a receiver's type has, and the calls of them.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{Bound as BoundTarget, Dynamic, Id, Static, Target}
+use syntax.written.{ArgumentMark, WrittenArgument}
+use typecheck.calls.{call_function, call_value, method_as_function}
+use typecheck.expressions.infer_all
+use typecheck.following.PendingSend
+use typecheck.meanings.{
+  ContractMeaning,
+  ContractMethod,
+  FreeFunction,
+  FunctionHome,
+  FunctionMeaning,
+  ImplMethod,
+  apart_head,
+  contract_meaning,
+  function_meaning,
+  name_of,
+}
+use typecheck.memory.region_closed
+use typecheck.questions.{
+  BoundContract,
+  bound_contracts,
+  bounds_met,
+  contract_chain,
+  fields_in,
+  impls_for,
+  is_never,
+  is_of,
+  is_open_literal,
+  is_unknown,
+  method_named,
+  named_head,
+  targets,
+  top,
+  with_arguments,
+}
+use typecheck.records.{contract_bound_by_method, field_get}
+use typecheck.relations.{fits, fresh_types, head, mark, settled, undo}
+use typecheck.state.{State, Typed, failed, is_key, refuse, show, variable}
+use typecheck.tasks.lock_body_checked
+use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, form_of, holds_generic, parts_of}
+use typecheck.values.{field_access, through_value}
+
+/// A method found for a call: what it is, what the call runs, and how the receiver's type reaches it.
+pub type MethodChoice = { pub info: FunctionMeaning, pub target: Target, pub reached: Reached }
+
+/// How a receiver's type has a method: through a contract it is known to implement, by an impl's own method, by a contract's method with a body that an impl leaves as it is, or as every type has core's structural ones.
+pub type Reached =
+  | ByContract(BoundContract)
+  | ByImpl { place: usize }
+  | ByDefault { place: usize }
+  | ByStructure
+
+/// The methods named `name` a value of type `receiver` has: its type's own, and those of each contract its type implements (of `only`, when given).
+pub fn methods_of(mut state: State, receiver: TypeId, name: String, only: Id?) -> []MethodChoice {
+  subject := head(mut state.solver, type_: receiver)
+  match form_of(state.solver.types, type_: subject) {
+    GenericForm { index } => {
+      binder := state.generics[index].binder
+      through := contract_with_method(
+        state,
+        contracts: bound_contracts(mut state, index),
+        name,
+        only,
+      ) or { return [] }
+      (contract_, info) := through
+      return [
+        MethodChoice {
+          info,
+          target: BoundTarget { type_parameter: binder, method: info.key },
+          reached: ByContract(contract_),
+        },
+      ]
+    },
+    NamedForm { key, arguments } => if contract_meaning(state.solver.meanings, key) is Some(_) {
+      match contract_with_method(
+        state,
+        contracts: contract_chain(mut state, start: key, subject, arguments),
+        name,
+        only: None,
+      ) {
+        Some((contract_, info)) => return [
+          MethodChoice {
+            info,
+            target: Dynamic { method: info.key },
+            reached: ByContract(contract_),
+          },
+        ],
+        None => (),
+      }
+    },
+    _ => (),
+  }
+  mut found: []MethodChoice = []
+  if only is None {
+    for own in state.solver.meanings.own_methods.get(name) or [] {
+      info := function_meaning(state.solver.meanings, key: own.method) or continue
+      choice := MethodChoice {
+        info,
+        target: Static { definition: own.method, written_as: None },
+        reached: ByImpl { place: own.implementation },
+      }
+      if has_method(mut state, choice, subject) {
+        mut found.push(choice)
+      }
+    }
+  }
+  form := form_of(state.solver.types, type_: subject)
+  for contract_method in state.solver.meanings.contract_methods.get(name) or [] {
+    if only is Some(_) && only != Some(contract_method.contract_) {
+      continue
+    }
+    for place in impls_for(state, contract_key: contract_method.contract_, form) {
+      choice := impl_choice(state, place, method: contract_method.method, name) or continue
+      if has_method(mut state, choice, subject) {
+        mut found.push(choice)
+      }
+    }
+  }
+  if found.len() == 0 {
+    structural_methods(state, name, only)
+  } else {
+    found
+  }
+}
+
+/// The first of these contracts with a method of that name.
+pub fn contract_with_method(
+  state: State,
+  contracts: []BoundContract,
+  name: String,
+  only: Id?,
+) -> (BoundContract, FunctionMeaning)? {
+  for through in contracts {
+    if only is None || only == Some(through.contract_) {
+      of_contract := contract_meaning(state.solver.meanings, key: through.contract_) or continue
+      method := method_named(of_contract.methods, name) or continue
+      info := function_meaning(state.solver.meanings, key: method) or continue
+      return (through, info)
+    }
+  }
+  None
+}
+
+/// An impl's method for a contract's: its own, or the contract's when that has a body.
+pub fn impl_choice(state: State, place: usize, method: Id, name: String) -> MethodChoice? {
+  match method_named(state.solver.meanings.impls[place].methods, name) {
+    Some(own) => MethodChoice {
+      info: function_meaning(state.solver.meanings, key: own)?,
+      target: Static { definition: own, written_as: method },
+      reached: ByImpl { place },
+    },
+    None => {
+      info := function_meaning(state.solver.meanings, key: method)?
+      if info.has_body {
+        MethodChoice {
+          info,
+          target: Static { definition: method, written_as: method },
+          reached: ByDefault { place },
+        }
+      } else {
+        None
+      }
+    },
+  }
+}
+
+/// Whether an impl's target is the receiver's type itself, or that type's name over type parameters that each stand once: `[]T` for a `[]s64`.
+fn reached_by_name(state: State, receiver, target: TypeId) -> Bool {
+  if receiver == target {
+    return true
+  }
+  match (form_of(state.solver.types, type_: receiver), form_of(state.solver.types, type_: target)) {
+    (NamedForm { key, .. }, NamedForm { key: wanted, arguments }) => {
+      if key != wanted {
+        return false
+      }
+      mut met: []usize = []
+      for argument in arguments {
+        match form_of(state.solver.types, type_: argument) {
+          GenericForm { index } => if met.contains(index) {
+            return false
+          } else {
+            mut met.push(index)
+          },
+          _ => return false,
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+/// Whether an impl's method is one of this receiver's, the solver left as it was.
+pub fn has_method(mut state: State, choice: MethodChoice, subject: TypeId) -> Bool {
+  place := match choice.reached {
+    ByImpl { place } => place,
+    ByDefault { place } => place,
+    _ => return true,
+  }
+  implementation := state.solver.meanings.impls[place]
+  if are_apart(state, receiver: subject, target: implementation.target) {
+    return false
+  }
+  if (choice.reached is ByDefault { .. } || implementation.bounds.len() == 0)
+    && reached_by_name(state, receiver: subject, target: implementation.target) {
+    return true
+  }
+  at := mark(mut state.solver)
+  instantiation := fresh_types(mut state.solver, count: implementation.generics)
+  target := with_arguments(mut state, type_: implementation.target, arguments: instantiation)
+  reaches := targets(mut state, receiver: subject, target)
+    && (choice.reached is ByDefault { .. }
+      || bounds_met(mut state, bounds: implementation.bounds, instantiation, depth: 0))
+  undo(mut state.solver, to: at)
+  reaches
+}
+
+/// Whether two types are named types that no value can both have.
+pub fn are_apart(state: State, receiver, target: TypeId) -> Bool {
+  (types, meanings) := (state.solver.types, state.solver.meanings)
+  match (apart_head(types, meanings, target: receiver), apart_head(types, meanings, target)) {
+    (Some(one), Some(other)) => one != other,
+    _ => false,
+  }
+}
+
+/// The type arguments of a chosen method for this receiver, what its type says of them kept in the solver.
+pub fn method_arguments(mut state: State, choice: MethodChoice, receiver: TypeId) -> []TypeId {
+  subject := head(mut state.solver, type_: receiver)
+  given := match choice.reached {
+    ByContract(through) => match contract_meaning(state.solver.meanings, key: through.contract_) {
+      Some(of_contract) => contract_arguments(
+        mut state,
+        of_contract,
+        given: [subject] + through.arguments,
+      ),
+      None => [subject],
+    },
+    ByImpl { place } => {
+      implementation := state.solver.meanings.impls[place]
+      instantiation := fresh_types(mut state.solver, count: choice.info.generics)
+      target := with_arguments(mut state, type_: implementation.target, arguments: instantiation)
+      _ := targets(mut state, receiver: subject, target)
+      _ := bounds_met(mut state, bounds: implementation.bounds, instantiation, depth: 0)
+      return instantiation
+    },
+    ByDefault { place } => {
+      implementation := state.solver.meanings.impls[place]
+      of_impl := fresh_types(mut state.solver, count: implementation.generics)
+      target := with_arguments(mut state, type_: implementation.target, arguments: of_impl)
+      _ := targets(mut state, receiver: subject, target)
+      mut written := [target]
+      for argument in implementation.arguments {
+        mut written.push(with_arguments(mut state, type_: argument, arguments: of_impl))
+      }
+      match implementation.contract_ {
+        Some(key) => match contract_meaning(state.solver.meanings, key) {
+          Some(of_contract) => contract_arguments(mut state, of_contract, given: written),
+          None => written,
+        },
+        None => written,
+      }
+    },
+    ByStructure => [subject],
+  }
+  if given.len() < choice.info.generics {
+    given + fresh_types(mut state.solver, count: choice.info.generics - given.len())
+  } else {
+    given
+  }
+}
+
+/// A contract's type arguments, `Self` first: those given, then each default, and a variable for any other.
+pub fn contract_arguments(
+  mut state: State,
+  of_contract: ContractMeaning,
+  given: []TypeId,
+) -> []TypeId {
+  mut arguments := given
+  for index in given.len()..of_contract.generics {
+    default := of_contract.defaults.get(index) or None
+    next := match default {
+      Some(type_) => with_arguments(mut state, type_, arguments),
+      None => variable(mut state),
+    }
+    mut arguments.push(next)
+  }
+  arguments
+}
+
+/// The methods every type has with no impl written: `Eq.eq`, `Display.text`, `Debug.debug` and `Hash.hash`, each stored as its contract's own method (SPEC.md 6.6).
+pub fn structural_methods(state: State, name: String, only: Id?) -> []MethodChoice {
+  mut found: []MethodChoice = []
+  for method in [
+    state.core.equal,
+    state.core.display_text,
+    state.core.debug_text,
+    state.core.hash,
+  ] {
+    if only is None || only == Some(method.contract_) {
+      info := function_meaning(state.solver.meanings, key: method.method) or continue
+      if info.name == name {
+        mut found.push(
+          MethodChoice {
+            info,
+            target: Static { definition: method.method, written_as: method.method },
+            reached: ByStructure,
+          },
+        )
+      }
+    }
+  }
+  found
+}
+
+/// A call of a chosen method.
+pub fn call_method(
+  mut state: State,
+  position: usize,
+  choice: MethodChoice,
+  of: TypeId,
+  receiver: Typed?,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+  inferred: []Typed = [],
+) -> Typed {
+  instantiation := method_arguments(mut state, choice, receiver: of)
+  call_function(
+    mut state,
+    position,
+    info: choice.info,
+    instantiation,
+    target: choice.target,
+    receiver,
+    call_mark,
+    arguments,
+    inferred,
+  )
+}
+
+/// A method called on a receiver already checked. With no such method, a field holding a function is called.
+pub fn method_call(
+  mut state: State,
+  position: usize,
+  receiver: Typed,
+  name: String,
+  only: Id?,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+) -> Typed {
+  if is_never(mut state, type_: receiver.type_) {
+    return failed(mut state, position)
+  }
+  if name == "close" {
+    region_closed(mut state, position, receiver)
+  }
+  if name == "send" {
+    mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
+  }
+  field_key := state.core.type_field
+  if (name == "get" || name == "take" || name == "set")
+    && is_of(mut state, type_: receiver.type_, key: field_key) {
+    return field_get(mut state, position, name, receiver, only, call_mark, arguments)
+  }
+  mut choices := methods_of(mut state, receiver: receiver.type_, name, only)
+  mut inferred: []Typed = []
+  if choices.len() > 1 && is_open_literal(state, type_: receiver.type_) {
+    inferred = infer_all(mut state, arguments)
+    choices = literal_methods(mut state, choices, receiver: receiver.type_, inferred)
+  }
+  if choices.len() > 1 {
+    homes := [home_shown(state, home: choice.info.home) for choice in choices]
+    message := f"`{show(mut state, type_: receiver.type_)}` has several methods `{name}` ({join(parts: homes, separator: ", ")}): name the contract, `Contract.{name}(…)`"
+    return refuse(mut state, position, message)
+  }
+  match choices {
+    [choice] => {
+      if !choice.info.has_self {
+        return refuse(
+          mut state,
+          position,
+          message: f"`{name}` takes no `self`: it is called on its type, `Type.{name}(…)`",
+        )
+      }
+      called := call_method(
+        mut state,
+        position,
+        choice,
+        of:       receiver.type_,
+        receiver: receiver,
+        call_mark,
+        arguments,
+        inferred,
+      )
+      mutex := state.core.mutex
+      if name == "lock" && is_of(mut state, type_: receiver.type_, key: mutex) {
+        lock_body_checked(mut state, position, call: called.expression)
+      }
+      return called
+    },
+    _ => (),
+  }
+  if name == "copy" && arguments.len() == 0 && only is None {
+    copied := state.core.copied
+    match function_meaning(state.solver.meanings, key: copied) {
+      Some(info) => {
+        instantiation := fresh_types(mut state.solver, count: info.generics)
+        return call_function(
+          mut state,
+          position,
+          info,
+          instantiation,
+          target:   Static { definition: copied, written_as: None },
+          receiver: receiver,
+          call_mark,
+          arguments,
+        )
+      },
+      None => (),
+    }
+  }
+  match top(mut state, type_: receiver.type_) {
+    GenericForm { index } => {
+      match contract_bound_by_method(mut state, index, name, only) {
+        Some(bounded) => {
+          state.generics = bounded
+          return method_call(mut state, position, receiver, name, only, call_mark, arguments)
+        },
+        None => (),
+      }
+      message := f"`{show(mut state, type_: receiver.type_)}` is a type parameter with no bound that has a method `{name}`"
+      return refuse(mut state, position, message)
+    },
+    _ => (),
+  }
+  match known_contract_call(mut state, receiver: receiver.type_, name, only) {
+    Some(choice) => return call_method(
+      mut state,
+      position,
+      choice,
+      of:       receiver.type_,
+      receiver: receiver,
+      call_mark,
+      arguments,
+    ),
+    None => (),
+  }
+  match fields_in(mut state, type_: receiver.type_) {
+    Some(fields) => if fields.any(field -> field.name == name) && only is None {
+      callee := field_access(mut state, position, subject: receiver, name)
+      return call_value(mut state, position, callee, arguments)
+    },
+    None => (),
+  }
+  match through_value(mut state, position, subject: receiver) {
+    Some(inner) => return method_call(
+      mut state,
+      position,
+      receiver: inner,
+      name,
+      only,
+      call_mark,
+      arguments,
+    ),
+    None => (),
+  }
+  message := f"`{show(mut state, type_: receiver.type_)}` has no method `{name}`"
+  refuse(mut state, position, message)
+}
+
+/// Of the methods an integer or decimal literal may have, those that take these arguments; when several do, the one of `Int` or `Real`.
+pub fn literal_methods(
+  mut state: State,
+  choices: []MethodChoice,
+  receiver: TypeId,
+  inferred: []Typed,
+) -> []MethodChoice {
+  mut taking: []MethodChoice = []
+  mut plain: []MethodChoice = []
+  for choice in choices {
+    if !choice.info.has_self || choice.info.parameters.len() < inferred.len() + 1 {
+      continue
+    }
+    at := mark(mut state.solver)
+    instantiation := method_arguments(mut state, choice, receiver)
+    mut takes := true
+    for (argument, parameter) in inferred.zip(choice.info.parameters.drop(1)) {
+      wanted := with_arguments(mut state, type_: parameter.type_, arguments: instantiation)
+      takes = takes && fits(mut state.solver, actual: argument.type_, expected: wanted)
+    }
+    is_plain := is_plain_number(mut state, type_: receiver)
+    undo(mut state.solver, to: at)
+    if takes {
+      mut taking.push(choice)
+      if is_plain {
+        mut plain.push(choice)
+      }
+    }
+  }
+  if taking.len() > 1 && plain.len() == 1 {
+    plain
+  } else if taking.len() > 0 {
+    taking
+  } else {
+    choices
+  }
+}
+
+/// Whether a type is `Int` or `Real`.
+pub fn is_plain_number(mut state: State, type_: TypeId) -> Bool {
+  (integer, decimal) := (state.core.int, state.core.real)
+  found := settled(mut state.solver, type_)
+  is_key(state, type_: found, key: integer) || is_key(state, type_: found, key: decimal)
+}
+
+/// What declares a method, as a message names it.
+pub fn home_shown(state: State, home: FunctionHome) -> String {
+  match home {
+    ContractMethod { contract_ } => name_of(state.solver.meanings, key: contract_) or "?",
+    ImplMethod { implementation } => {
+      for candidate in state.solver.meanings.impls {
+        if candidate.key == implementation {
+          return match candidate.contract_ {
+            Some(key) => name_of(state.solver.meanings, key) or "?",
+            None => "the type's own",
+          }
+        }
+      }
+      "the type's own"
+    },
+    FreeFunction => "a function",
+  }
+}
+
+/// A call of the contract method `name` on a receiver whose type is built from a type known while compiling that no contract bounds, as `[]T` of a field's type `T` (SPEC.md 6.6): the one contract with such a method (`only` when given), its `Self` the receiver's type, the impl taken in each unrolled pass. `None` when the receiver's type mentions no such type, or no contract or several have the method.
+pub fn known_contract_call(
+  mut state: State,
+  receiver: TypeId,
+  name: String,
+  only: Id?,
+) -> MethodChoice? {
+  if !mentions_unbound_known(state, type_: settled(mut state.solver, type_: receiver)) {
+    return None
+  }
+  mut found: []MethodChoice = []
+  for contract_method in state.solver.meanings.contract_methods.get(name) or [] {
+    if only is None || only == Some(contract_method.contract_) {
+      info := function_meaning(state.solver.meanings, key: contract_method.method) or continue
+      mut found.push(
+        MethodChoice {
+          info,
+          target: Static { definition: contract_method.method, written_as: None },
+          reached: ByContract(BoundContract { contract_: contract_method.contract_, arguments: [] }),
+        },
+      )
+    }
+  }
+  match found {
+    [only_one] => only_one,
+    _ => None,
+  }
+}
+
+/// Whether a type mentions a type known while compiling that no contract bounds: a field's or member's type outside a `derived impl`.
+pub fn mentions_unbound_known(state: State, type_: TypeId) -> Bool {
+  if !holds_generic(state.solver.types, type_) {
+    return false
+  }
+  match form_of(state.solver.types, type_) {
+    GenericForm { index } => {
+      generic := state.generics[index]
+      generic.known && generic.bounds.len() == 0
+    },
+    FunctionForm { .. } => false,
+    form => parts_of(form).any(part -> mentions_unbound_known(state, type_: part)),
+  }
+}
+
+/// `Contract.function(…)` for a function of the contract with no `self` (SPEC.md 6.6): the impl is the expected type's, a type parameter's through its bound. `None` when the function takes `self` or no type is expected.
+pub fn chosen_by_expected(
+  mut state: State,
+  position: usize,
+  contract_: Id,
+  name: String,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+  expected: TypeId?,
+) -> Typed? {
+  wanted := expected?
+  of_contract := contract_meaning(state.solver.meanings, key: contract_)?
+  method := method_named(of_contract.methods, name)?
+  info := function_meaning(state.solver.meanings, key: method)?
+  if info.has_self {
+    return None
+  }
+  result := state.core.result
+  subject := match named_head(mut state, type_: wanted) {
+    Some((key, wanted_arguments)) => if key == result
+      && is_of(mut state, type_: info.result, key: result) {
+      wanted_arguments.get(0) or wanted
+    } else {
+      wanted
+    },
+    None => wanted,
+  }
+  if is_unknown(state, type_: subject) {
+    return None
+  }
+  choices := methods_of(mut state, receiver: subject, name, only: contract_)
+  choice := choices.get(0)?
+  call_method(mut state, position, choice, of: subject, receiver: None, call_mark, arguments)
+}
+
+/// `Type.name(…)`: a method of a type's own impl or of a contract it implements, called on the type.
+pub fn static_call(
+  mut state: State,
+  position: usize,
+  type_: TypeId,
+  name: String,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+) -> Typed {
+  choices := methods_of(mut state, receiver: type_, name, only: None)
+  match choices {
+    [] => {
+      message := f"`{show(mut state, type_)}` has no method `{name}`"
+      refuse(mut state, position, message)
+    },
+    [choice] => if choice.info.has_self {
+      method_as_function(mut state, position, name, only: None, call_mark, arguments)
+    } else {
+      call_method(mut state, position, choice, of: type_, receiver: None, call_mark, arguments)
+    },
+    _ => {
+      message := f"`{show(mut state, type_)}` has several methods `{name}`: name the contract"
+      refuse(mut state, position, message)
+    },
+  }
+}
