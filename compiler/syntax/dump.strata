@@ -61,9 +61,9 @@ pub fn lines_of(packages: []Package, stored: Package, name: String) -> []String 
       if module.module.names.get(definition.id) == Some(name) {
         return definition_lines(
           names,
-          path:  module.path,
+          path:   module.path,
           module: module.module,
-          types: module.types,
+          types:  module.types,
           definition,
         )
       }

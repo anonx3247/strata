@@ -211,11 +211,11 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
   for package in packages {
     for placed in package.modules {
       own := Own {
-        path:      placed.path,
+        path: placed.path,
         module_id: placed.module_id,
         table,
         names,
-        types:     placed.types,
+        types: placed.types,
       }
       for definition in placed.module.definitions {
         mut hashes.push(entry_hashes(own, definition).code_hash)
@@ -245,12 +245,12 @@ pub fn folder_hash(
             left -> path.len() >= left.len() && path.slice(from: 0, to: left.len()) == left,
           ) {
           own := Own {
-        path:      placed.path,
-        module_id: placed.module_id,
-        table,
-        names,
-        types:     placed.types,
-      }
+            path: placed.path,
+            module_id: placed.module_id,
+            table,
+            names,
+            types: placed.types,
+          }
           for definition in placed.module.definitions {
             take_hash(mut hash, taken: entry_hashes(own, definition).code_hash)
           }
@@ -288,11 +288,11 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
   for package in packages {
     for placed in package.modules {
       own := Own {
-        path:      placed.path,
+        path: placed.path,
         module_id: placed.module_id,
         table,
         names,
-        types:     placed.types,
+        types: placed.types,
       }
       for definition in placed.module.definitions {
         if !names.contains(definition.id) {

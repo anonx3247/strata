@@ -382,7 +382,7 @@ impl Rewrite for Closing {
 fn closed_type(closing: Closing, typed: TypeIndex?) -> TypeIndex? {
   match marked_type(typed) {
     Some(type_) => match closing.stored.get(type_.value) {
-      Some(place) => Some(place),
+      Some(place) => place,
       None => typed,
     },
     None => typed,

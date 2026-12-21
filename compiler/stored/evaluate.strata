@@ -242,7 +242,11 @@ pub fn is_refused(_reason: Unevaluated) -> Bool {
 }
 
 /// The value of the constant at `home`, written back as a literal of its declared type, its node types placed in `table`.
-pub fn evaluate_constant(index: Index, home: Home, mut table: TypeTable) -> Expression ! Unevaluated {
+pub fn evaluate_constant(
+  index: Index,
+  home: Home,
+  mut table: TypeTable,
+) -> Expression ! Unevaluated {
   match home.top.form {
     Constant { type_: declared, value } => {
       mut e := new_evaluation(index, node_types: types_at(index, path: home.module))
@@ -253,7 +257,7 @@ pub fn evaluate_constant(index: Index, home: Home, mut table: TypeTable) -> Expr
         _ => return NotYet { what: "a `break` or `continue` outside a loop" },
       }
       written := literal(index, value: given, mut table)!
-      Expression { type_: Some(type_place(mut table, tree: declared)), form: written.form }
+      Expression { type_: type_place(mut table, tree: declared), form: written.form }
     },
     _ => NotYet { what: "a constant whose definition was not found" },
   }
@@ -315,7 +319,10 @@ pub fn literal(index: Index, value: Value, mut table: TypeTable) -> Expression !
     },
     TextValue(text_) => Text { value: text_ },
     AtomValue(key) => Global { key },
-    MemberValue { named, payload } => Construct { named, value: literal(index, value: payload, mut table)! },
+    MemberValue { named, payload } => Construct {
+      named,
+      value: literal(index, value: payload, mut table)!,
+    },
     RecordValue { fields } => {
       mut written: []FieldValue = list_with_room(room: fields.len())
       for field in fields {
@@ -330,7 +337,7 @@ pub fn literal(index: Index, value: Value, mut table: TypeTable) -> Expression !
     TypeValue(type_) => type_.form,
     LambdaValue { .. } => return NotYet { what: "a function as a constant's value" },
   }
-  Expression { type_: Some(type_place(mut table, tree: value.type_)), form }
+  Expression { type_: type_place(mut table, tree: value.type_), form }
 }
 
 fn literals(index: Index, values: []Value, mut table: TypeTable) -> []Expression ! Unevaluated {
@@ -458,9 +465,14 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
   first := starts.get(0) or start
   match expression.form {
     Integer { value } => Gave(
-      Value { type_: node_type(e, expression) or expression, form: IntegerValue(number_value(value)) },
+      Value {
+        type_: node_type(e, expression) or expression,
+        form: IntegerValue(number_value(value)),
+      },
     ),
-    Text { value } => Gave(Value { type_: node_type(e, expression) or expression, form: TextValue(value) }),
+    Text { value } => Gave(
+      Value { type_: node_type(e, expression) or expression, form: TextValue(value) },
+    ),
     Local { binder } => match e.locals.get(binder) {
       Some(found) => Gave(found),
       None => match e.types.get(binder) {
@@ -480,17 +492,24 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
     Call { target, arguments } => call(mut e, expression, target, arguments, starts),
     Construct { named, value } => match evaluate(mut e, expression: value, start: first) {
       Gave(payload) => Gave(
-        Value { type_: node_type(e, expression) or expression, form: MemberValue { named, payload } },
+        Value {
+          type_: node_type(e, expression) or expression,
+          form: MemberValue { named, payload },
+        },
       ),
       other => other,
     },
     RecordLiteral { base, fields } => record(mut e, expression, base, fields, starts),
     Tuple { elements } => match all_values(mut e, expressions: elements, starts) {
-      Ok(values) => Gave(Value { type_: node_type(e, expression) or expression, form: TupleValue(values) }),
+      Ok(values) => Gave(
+        Value { type_: node_type(e, expression) or expression, form: TupleValue(values) },
+      ),
       Err(flow) => flow,
     },
     ListLiteral { elements } => match all_values(mut e, expressions: elements, starts) {
-      Ok(values) => Gave(Value { type_: node_type(e, expression) or expression, form: ListValue(values) }),
+      Ok(values) => Gave(
+        Value { type_: node_type(e, expression) or expression, form: ListValue(values) },
+      ),
       Err(flow) => flow,
     },
     FieldAccess { record, field } => match evaluate(mut e, expression: record, start: first) {
@@ -620,7 +639,12 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
     Lambda { .. } => Gave(
       Value {
         type_: node_type(e, expression) or expression,
-        form: LambdaValue { lambda: expression, start, captured: e.locals, node_types: e.node_types },
+        form: LambdaValue {
+          lambda: expression,
+          start,
+          captured: e.locals,
+          node_types: e.node_types,
+        },
       },
     ),
     TypeApplication { generic, arguments } => applied_type(
@@ -661,10 +685,7 @@ fn applied_type(
     Value {
       type_: type_of_types(e),
       form: TypeValue(
-        Expression {
-          type_: Some(TYPE_OF_TYPES),
-          form: TypeApplication { generic, arguments: written },
-        },
+        Expression { type_: TYPE_OF_TYPES, form: TypeApplication { generic, arguments: written } },
       ),
     },
   )
@@ -742,7 +763,9 @@ fn record(
     values = with_field(fields: values, field: field.field, value: given)
     position += 1
   }
-  Gave(Value { type_: node_type(e, expression) or expression, form: RecordValue { fields: values } })
+  Gave(
+    Value { type_: node_type(e, expression) or expression, form: RecordValue { fields: values } },
+  )
 }
 
 /// The fields with `field` set to `value`, added last when it is not there.
@@ -1942,7 +1965,12 @@ law literal_evaluates(index: Index, value: Value, table: TypeTable)
   holds {
     mut placed := table
     match literal(index, value, table: mut placed) {
-      Ok(written) => match evaluate_closed(index, expression: written, start: 0, types: placed.trees) {
+      Ok(written) => match evaluate_closed(
+        index,
+        expression: written,
+        start:      0,
+        types:      placed.trees,
+      ) {
         Ok(found) => same(left: found, right: value),
         Err(_) => false,
       },
@@ -2182,8 +2210,8 @@ fn members_of_type(e: Evaluation, value: Expression) -> Value {
     SumType { members } => {
       for member in members {
         named := match member.form {
-          Named { id, .. } => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: id } },
-          Atom { id } => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: id } },
+          Named { id, .. } => Expression { type_: TYPE_OF_TYPES, form: Global { key: id } },
+          Atom { id } => Expression { type_: TYPE_OF_TYPES, form: Global { key: id } },
           _ => member,
         }
         mut values.push(Value { type_: type_of_types(e), form: TypeValue(named) })
@@ -2286,7 +2314,7 @@ fn read_as_type(e: Evaluation, expression: Expression) -> Bool {
 /// The type core's module `types` declares as `name`.
 fn core_type(e: Evaluation, name: String) -> Expression ! Unevaluated {
   match core_key(index: e.index, name: "core:types." + name) {
-    Some(key) => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key } },
+    Some(key) => Expression { type_: TYPE_OF_TYPES, form: Global { key } },
     None => NotYet { what: f"core's `{name}`" },
   }
 }
@@ -2294,7 +2322,7 @@ fn core_type(e: Evaluation, name: String) -> Expression ! Unevaluated {
 /// A `String` value.
 fn core_text(e: Evaluation, text_: String) -> Value {
   string := match core_key(index: e.index, name: "core:text.String") {
-    Some(key) => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key } },
+    Some(key) => Expression { type_: TYPE_OF_TYPES, form: Global { key } },
     None => type_of_types(e),
   }
   Value { type_: string, form: TextValue(text_) }
@@ -2316,9 +2344,9 @@ fn core_list(e: Evaluation, element: String, values: []Value) -> Value {
   }
   type_ := match core_key(index: e.index, name: "core:collections.List") {
     Some(key) => Expression {
-      type_: Some(TYPE_OF_TYPES),
+      type_: TYPE_OF_TYPES,
       form: TypeApplication {
-        generic: Expression { type_: Some(TYPE_OF_TYPES), form: Global { key } },
+        generic: Expression { type_: TYPE_OF_TYPES, form: Global { key } },
         arguments: [item],
       },
     },
@@ -2335,7 +2363,7 @@ fn core_record(e: Evaluation, name: String, values: []Value) -> Value ! Unevalua
 /// A value of the record core's module `module` declares as `name`, its fields given in their written order.
 fn core_record_in(e: Evaluation, name: String, values: []Value) -> Value ! Unevaluated {
   type_ := match core_key(index: e.index, name) {
-    Some(key) => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key } },
+    Some(key) => Expression { type_: TYPE_OF_TYPES, form: Global { key } },
     None => return NotYet { what: f"core's `{name}`" },
   }
   key := match type_.form {
@@ -2487,7 +2515,10 @@ fn made_type_after(
     TypeDefinition { value, .. } => value,
     _ => return NotYet { what: "a type function whose definition was not found" },
   }
-  mut e := new_evaluation(index, node_types: types_at(index, path: key_module(index, key: function)))
+  mut e := new_evaluation(
+    index,
+    node_types: types_at(index, path: key_module(index, key: function)),
+  )
   parameters := match definition.form {
     TypeDefinition { type_parameters, .. } => type_parameters,
     _ => [],
@@ -2793,15 +2824,15 @@ pub fn value_text(table: Modules, value: Value) -> String {
 /// A key as a value of core's `Key` (SPEC.md 3.1, 12.10): its module's package and path, and its id.
 fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   text_type := match core_key(index: e.index, name: "core:text.String") {
-    Some(found) => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: found } },
+    Some(found) => Expression { type_: TYPE_OF_TYPES, form: Global { key: found } },
     None => return NotYet { what: "core's `String`" },
   }
   path := [core_text(e, text_: part) for part in key_module(index: e.index, key).path]
   list_type := match core_key(index: e.index, name: "core:collections.List") {
     Some(found) => Expression {
-      type_: Some(TYPE_OF_TYPES),
+      type_: TYPE_OF_TYPES,
       form: TypeApplication {
-        generic: Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: found } },
+        generic: Expression { type_: TYPE_OF_TYPES, form: Global { key: found } },
         arguments: [text_type],
       },
     },
@@ -2816,7 +2847,7 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
     ],
   )!
   id_type := match core_key(index: e.index, name: "core:keys.Id") {
-    Some(found) => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: found } },
+    Some(found) => Expression { type_: TYPE_OF_TYPES, form: Global { key: found } },
     None => return NotYet { what: "core's `Id`" },
   }
   core_member_in(
@@ -2841,9 +2872,9 @@ fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
       argument_type := core_type_in(e, name: "core:keys.Argument")!
       list_type := match core_key(index: e.index, name: "core:collections.List") {
         Some(found) => Expression {
-          type_: Some(TYPE_OF_TYPES),
+          type_: TYPE_OF_TYPES,
           form: TypeApplication {
-            generic: Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: found } },
+            generic: Expression { type_: TYPE_OF_TYPES, form: Global { key: found } },
             arguments: [argument_type],
           },
         },
@@ -2870,7 +2901,12 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
         module: "keys",
         sum:    "Argument",
         member: "ValueArgument",
-        values: [Value { type_: node_type(e, expression: argument) or argument, form: IntegerValue(Int(number)) }],
+        values: [
+          Value {
+            type_: node_type(e, expression: argument) or argument,
+            form: IntegerValue(Int(number)),
+          },
+        ],
       ),
       Large { .. } => NotYet { what: "a made type's large integer argument" },
     },
@@ -2887,7 +2923,7 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
 /// A type core's module `module` declares as `name`.
 fn core_type_in(e: Evaluation, name: String) -> Expression ! Unevaluated {
   match core_key(index: e.index, name) {
-    Some(key) => Expression { type_: Some(TYPE_OF_TYPES), form: Global { key } },
+    Some(key) => Expression { type_: TYPE_OF_TYPES, form: Global { key } },
     None => NotYet { what: f"core's `{name}`" },
   }
 }

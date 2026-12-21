@@ -371,7 +371,7 @@ pub fn take_node_payload(
   type_: TypeIndex? = if placed == 0 {
     None
   } else if usize(placed - 1) < types.len() {
-    Some(TypeIndex(placed - 1))
+    TypeIndex(placed - 1)
   } else {
     return UnknownType
   }

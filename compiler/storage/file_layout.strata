@@ -95,8 +95,14 @@ fn add_ids_below(
   match stored_type(node) {
     Some(place) => if !table.seen_types.contains(place) {
       mut table.seen_types.insert(key: place, value: true)
-      match type_tree(types, place: Some(place)) {
-        Some(stored) => add_ids_below(mut table, types, node: ExpressionNode(stored), owner, mut pending),
+      match type_tree(types, place: place) {
+        Some(stored) => add_ids_below(
+          mut table,
+          types,
+          node: ExpressionNode(stored),
+          owner,
+          mut pending,
+        ),
         None => (),
       }
     },

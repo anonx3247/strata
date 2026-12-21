@@ -261,7 +261,12 @@ pub fn new_predicate(mut _types: Types) -> usize {
 }
 
 /// Keeps the predicate checked for its place.
-pub fn keep_predicate(mut _types: Types, predicate: usize, checked: Expression, table: []Expression) {
+pub fn keep_predicate(
+  mut _types: Types,
+  predicate: usize,
+  checked: Expression,
+  table: []Expression,
+) {
   mut _types.predicate_tables.insert(key: predicate, value: table)
   shared := _types.shared_predicates.len()
   if predicate < shared {

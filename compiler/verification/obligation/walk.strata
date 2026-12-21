@@ -318,7 +318,7 @@ type FrameOrigin =
 
 /// One definition being run on terms: the term of each binder's node, the terms before the call (for `old`), `it`, the condition of reaching this point, the facts so far, the values returned so far with the condition of each and the binders' terms there, and how deep in callees' bodies the frame is.
 type Frame = {
-  module:   ModulePath,
+  module: ModulePath,
   /// The module's node types, by place.
   types:    []Expression,
   name:     String,
@@ -1049,7 +1049,13 @@ fn record_root(root: Expression, mut found: Dict[Int, Expression]) {
 }
 
 /// Adds, for each local the nodes at and below `node` change (as `changed_locals` finds them), the fields of it written (`top_field`), by binder; a local written whole, or passed whole to a `mut` parameter, goes into `whole`.
-fn written_fields(walk: Walk, types: []Expression, node: Node, mut fields: Dict[Int, []Expression], mut whole: []Int) {
+fn written_fields(
+  walk: Walk,
+  types: []Expression,
+  node: Node,
+  mut fields: Dict[Int, []Expression],
+  mut whole: []Int,
+) {
   match node {
     StatementNode(Assign { place, .. }) => note_written(place, mut fields, mut whole),
     ExpressionNode(expression) => match expression.form {
@@ -1830,7 +1836,10 @@ fn named_refinement_claims(
           mut inner := frame_for(
             caller: frame,
             module: key_module(index: walk.logic.index, key),
-            types:  types_at(index: walk.logic.index, path: key_module(index: walk.logic.index, key)),
+            types:  types_at(
+              index: walk.logic.index,
+              path:  key_module(index: walk.logic.index, key),
+            ),
             name,
             origin: TypeFrame { refined: name },
             stamp,
@@ -2741,7 +2750,13 @@ fn root_local(_place: Expression) -> Int? {
 }
 
 /// The mode of a callee's parameter; `when_unknown` when the callee's signature is not found.
-fn takes_mutably(walk: Walk, types: []Expression, target: Target, parameter: Id, when_unknown: Bool = true) -> Bool {
+fn takes_mutably(
+  walk: Walk,
+  types: []Expression,
+  target: Target,
+  parameter: Id,
+  when_unknown: Bool = true,
+) -> Bool {
   match target {
     Static { definition, .. } => match walk.places.get(
       key_text(definition, table: walk.logic.index.table),
@@ -2958,7 +2973,7 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
       Some(body) => scan_calls(
         mut walk,
         types: body_types,
-        node: ExpressionNode(body),
+        node:  ExpressionNode(body),
         own,
         in_lambda: false,
         mut calls,
@@ -3076,7 +3091,14 @@ fn is_known_function(_value: Expression, own: []Int) -> Bool {
 }
 
 /// Adds what the nodes at and below `node` call. `in_lambda`: a loop here states no termination line of its own.
-fn scan_calls(mut walk: Walk, types: []Expression, node: Node, own: []Int, in_lambda: Bool, mut calls: Calls) {
+fn scan_calls(
+  mut walk: Walk,
+  types: []Expression,
+  node: Node,
+  own: []Int,
+  in_lambda: Bool,
+  mut calls: Calls,
+) {
   mut below_lambda := in_lambda
   match node {
     StatementNode(statement) => match statement {
@@ -3605,7 +3627,8 @@ fn eval_call(
           },
           _ => (),
         }
-        if is_chunk(walk, types: frame.types, expression: arguments[0].value) || is_chunk(walk, types: frame.types, expression) {
+        if is_chunk(walk, types: frame.types, expression: arguments[0].value)
+          || is_chunk(walk, types: frame.types, expression) {
           return values[0]
         }
         if primitive == "word_of" {
@@ -3614,7 +3637,8 @@ fn eval_call(
             None => (),
           }
         }
-        if primitive == "word_of" && is_list_buffer(walk, types: frame.types, expression: arguments[0].value) {
+        if primitive == "word_of"
+          && is_list_buffer(walk, types: frame.types, expression: arguments[0].value) {
           return values[0]
         }
         result_sort := match node_type(frame, place: expression.type_) {
@@ -4439,7 +4463,10 @@ fn is_chunk(walk: Walk, types: []Expression, expression: Expression) -> Bool {
 }
 
 fn machine_integer_of(walk: Walk, types: []Expression, expression: Expression) -> IntegerKind? {
-  machine_integer(index: walk.logic.index, type_: unrefined(type_tree(types, place: expression.type_)?))
+  machine_integer(
+    index: walk.logic.index,
+    type_: unrefined(type_tree(types, place: expression.type_)?),
+  )
 }
 
 /// A term that holds where the frame's guard does.
@@ -4532,7 +4559,13 @@ fn havoc_arguments(
         },
         None => (),
       }
-      if takes_mutably(walk, types: frame.types, target, parameter: argument.parameter, when_unknown: false) {
+      if takes_mutably(
+        walk,
+        types: frame.types,
+        target,
+        parameter:    argument.parameter,
+        when_unknown: false,
+      ) {
         oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
       }
     }
@@ -5721,7 +5754,12 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           mut given_by_field: Dict[String, Int] = Dict {}
           for field in fields {
             given := eval(mut walk, mut frame, expression: field.value, start: next)
-            match declared_field_type(walk, whole: node_type(frame, place: expression.type_), named, field: field.field) {
+            match declared_field_type(
+              walk,
+              whole: node_type(frame, place: expression.type_),
+              named,
+              field: field.field,
+            ) {
               Some(declared) => oblige_type(
                 mut walk,
                 frame,
@@ -5793,7 +5831,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
     },
     FieldAccess { record, field } => {
       whole := eval(mut walk, mut frame, expression: record, start)
-      if field == structural_key("value") && is_distinct(walk, type_: node_type(frame, place: record.type_)) {
+      if field == structural_key("value")
+        && is_distinct(walk, type_: node_type(frame, place: record.type_)) {
         match node_type(frame, place: expression.type_) {
           Some(declared) => take_type_facts(
             mut walk,
@@ -7044,7 +7083,13 @@ fn run_loop(
   changed_roots(walk, types: frame.types, node: StatementNode(statement), found: mut roots)
   mut fields: Dict[Int, []Expression] = Dict {}
   mut wholly: []Int = []
-  written_fields(walk, types: frame.types, node: StatementNode(statement), mut fields, whole: mut wholly)
+  written_fields(
+    walk,
+    types: frame.types,
+    node:  StatementNode(statement),
+    mut fields,
+    whole: mut wholly,
+  )
   mut counters: [](Int, Int, Int) = []
   mut writes: Dict[Int, usize] = Dict {}
   mut increments: Dict[Int, usize] = Dict {}
@@ -8248,7 +8293,12 @@ type WrittenStep =
   | KeyStep { key: Expression, start: usize?, width: Int }
 
 /// A `modifies` place whose nodes start at `start`, as its root binder and its steps from it outward.
-fn footprint_path(walk: Walk, types: []Expression, place: Expression, start: usize?) -> (Int, []WrittenStep)? {
+fn footprint_path(
+  walk: Walk,
+  types: []Expression,
+  place: Expression,
+  start: usize?,
+) -> (Int, []WrittenStep)? {
   match place.form {
     Local { binder } => Some((binder.to_int(), [])),
     FieldAccess { record, field } => {
@@ -8975,8 +9025,10 @@ fn rebuilds_list(walk: Walk, types: []Expression, expression: Expression) -> Boo
     _ => false,
   }
   writes
-    && head_key(unrefined(type_tree(types, place: key.type_) or { return true })) == walk.logic.keys.range
-    && head_key(unrefined(type_tree(types, place: list.type_) or { return true })) == walk.logic.keys.list
+    && head_key(unrefined(type_tree(types, place: key.type_) or { return true }))
+      == walk.logic.keys.range
+    && head_key(unrefined(type_tree(types, place: list.type_) or { return true }))
+      == walk.logic.keys.list
 }
 
 /// The values an item write, `xs[k] = v`, writes, after its list and key, each with the start of its nodes.
@@ -10287,7 +10339,13 @@ fn take_count_facts(mut walk: Walk, mut frame: Frame, before, now, passes: Int, 
 }
 
 /// Counts, for each local, the writes at and below `node` (assignments to it or a part of it, and arguments of it to a `mut` parameter) in `writes`, and its statements `local += 1` outside any loop or closure below the loop's body in `increments`. A local with one of each is a counter: it grows by at most one a pass.
-fn count_writes(walk: Walk, types: []Expression, node: Node, inner: Bool, mut writes, increments: Dict[Int, usize]) {
+fn count_writes(
+  walk: Walk,
+  types: []Expression,
+  node: Node,
+  inner: Bool,
+  mut writes, increments: Dict[Int, usize],
+) {
   mut nested := inner
   match node {
     StatementNode(Assign { place, value }) => match root_local(place) {

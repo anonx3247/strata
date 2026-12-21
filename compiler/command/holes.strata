@@ -55,7 +55,11 @@ fn binders_of(types: []Expression, node: Node, first: usize, mut found: []Binder
     PatternNode(pattern) => {
       match pattern.form {
         Binding { .. } => mut found.push(
-          Binder { node: first + size(node) - 1, type_: type_tree(types, place: pattern.type_), named: None },
+          Binder {
+            node: first + size(node) - 1,
+            type_: type_tree(types, place: pattern.type_),
+            named: None,
+          },
         ),
         _ => (),
       }
@@ -225,7 +229,10 @@ fn holes_of(
                 NodeKey { definition: definition.id, node: index },
               ) or "",
               choices: choices.len(),
-              goal: shown_type(world, type_: type_tree(types: member.types, place: expression.type_)),
+              goal: shown_type(
+                world,
+                type_: type_tree(types: member.types, place: expression.type_),
+              ),
               in_scope,
               interface: interface_text,
             },

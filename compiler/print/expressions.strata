@@ -426,7 +426,11 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
           }
         },
         None => match callee {
-          NamedCallee(name) => match array_type_called(site, name, called: node_type(site, place: part.written.type_)) {
+          NamedCallee(name) => match array_type_called(
+            site,
+            name,
+            called: node_type(site, place: part.written.type_),
+          ) {
             Some(owner) => {
               mut parts.push(
                 type_document(site, part: Placed { written: owner, start: part.start }, place),
@@ -2165,7 +2169,12 @@ fn with_type_arguments(site: Site, part: Placed, place: Place) -> Document? {
       }
     }
   }
-  bind_type_parameters(nodes, declared: result, actual: node_type(site, place: part.written.type_)?, mut found)
+  bind_type_parameters(
+    nodes,
+    declared: result,
+    actual:   node_type(site, place: part.written.type_)?,
+    mut found,
+  )
   mut written: []Document = []
   inner := Place { ...inside(place), chained: false }
   for node in nodes {
@@ -3022,7 +3031,8 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       signature := signature_of(site, key) or { return false }
       if signature.target == Some("Array")
         && !signature.parameters.any(parameter -> parameter.name == "self")
-        && array_type_called(site, name: "Array.", called: node_type(site, place: written.type_)) != None {
+        && array_type_called(site, name: "Array.", called: node_type(site, place: written.type_))
+          != None {
         return true
       }
       if signature.generic {
@@ -3079,7 +3089,11 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
     },
     // a block read with no expected type is stored with its result's type
     Block { result, .. } => synthesizes(site, written: result) && written.type_ == result.type_,
-    If { then, otherwise, .. } => branch_settles(site, branch: then, whole: node_type(site, place: written.type_))
+    If { then, otherwise, .. } => branch_settles(
+      site,
+      branch: then,
+      whole:  node_type(site, place: written.type_),
+    )
       && branch_settles(site, branch: otherwise, whole: node_type(site, place: written.type_))
       && (branch_anchors(site, branch: then) || branch_anchors(site, branch: otherwise)),
     Match { arms, .. } => {
@@ -3380,7 +3394,8 @@ fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
       // that type
       FallbackBlock(body) => binder == None
         && synthesizes(site, written: subject.written)
-        && (is_literal_branch(body.written) && node_type(site, place: body.written.type_) != Some(given)
+        && (is_literal_branch(body.written)
+          && node_type(site, place: body.written.type_) != Some(given)
           || synthesizes(site, written: alone(body.written))
             && held_type(subject.written, site) == Some(given)),
       FallbackSomeArms(arms) => {

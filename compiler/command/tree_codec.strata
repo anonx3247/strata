@@ -111,7 +111,7 @@ fn flat_difference(context: (), position: usize, placed: PackageModule) -> Strin
   types := placed.types
   mut writer := PayloadWriter {}
   for (at, top) in module.definitions.enumerate() {
-    written := with_payloads(flat: flatten(_definition: top), mut writer)
+    written := with_payloads(flat: flatten(top), mut writer)
     name := match module.definitions.get(at) {
       Some(definition) => (module.names.get(definition.id) or "?")
         + " "

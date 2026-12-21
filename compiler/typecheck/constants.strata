@@ -25,8 +25,8 @@ pub fn constant_problems(
         mut table := table_of(trees: module.types)
         match evaluate_constant(
           index,
-          home:  Home { module: module.path, top: definition, method: 0 },
-          table: mut table,
+          home: Home { module: module.path, top: definition, method: 0 },
+          mut table,
         ) {
           Err(reason) => if is_refused(reason) {
             mut problems.push(

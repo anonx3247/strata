@@ -636,7 +636,11 @@ pub fn makes_record_field(mut state: State, record: TypeId) -> Bool {
     TypeApplication { generic, .. } => match generic.form {
       Global { key: made } => match type_meaning(state.solver.meanings, key: made) {
         Some(info) => match info.shape {
-          FunctionShape { value: Some(made_value) } => builds_record(mut state, value: made_value, function: made),
+          FunctionShape { value: Some(made_value) } => builds_record(
+            mut state,
+            value:    made_value,
+            function: made,
+          ),
           _ => false,
         },
         None => false,

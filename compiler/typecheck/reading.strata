@@ -152,7 +152,14 @@ pub fn read_module(mut _types: Types, mut meanings: Meanings, placed: PackageMod
         _ => (),
       }
     }
-    read_definition(mut _types, mut meanings, path: placed.path, definition, all, table: placed.types)
+    read_definition(
+      mut _types,
+      mut meanings,
+      path: placed.path,
+      definition,
+      all,
+      table: placed.types,
+    )
   }
 }
 

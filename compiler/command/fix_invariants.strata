@@ -213,7 +213,12 @@ fn add_candidate(mut found: []Expression, candidate: Expression?) {
 }
 
 /// The candidates a condition gives: for each part joined by `&&` that is one comparison, the comparison made non-strict, which still holds when the loop ends.
-fn condition_candidates(operators: Operators, types: []Expression, condition: Expression, mut found: []Expression) {
+fn condition_candidates(
+  operators: Operators,
+  types: []Expression,
+  condition: Expression,
+  mut found: []Expression,
+) {
   truth := condition.type_
   match condition.form {
     And { left, right } => {
@@ -253,7 +258,7 @@ fn condition_candidates(operators: Operators, types: []Expression, condition: Ex
             left,
             right:  operation(
               operators,
-              name:   "add",
+              name: "add",
               types,
               left:   right,
               right:  number_like(operand: right, number: 1),
@@ -277,7 +282,7 @@ fn condition_candidates(operators: Operators, types: []Expression, condition: Ex
             left,
             right:  operation(
               operators,
-              name:   "sub",
+              name: "sub",
               types,
               left:   right,
               right:  number_like(operand: right, number: 1),
@@ -330,7 +335,12 @@ fn bound_value(ordered: []Node, binder: usize) -> Expression? {
 }
 
 /// The candidates of a loop: from its condition, then for each variable its body assigns.
-fn loop_candidates(operators: Operators, types: []Expression, ordered: []Node, statement: Statement) -> []Expression {
+fn loop_candidates(
+  operators: Operators,
+  types: []Expression,
+  ordered: []Node,
+  statement: Statement,
+) -> []Expression {
   mut found: []Expression = []
   (condition, body) := match statement {
     While { condition, body, .. } => (condition, body),
@@ -348,7 +358,7 @@ fn loop_candidates(operators: Operators, types: []Expression, ordered: []Node, s
       mut found,
       candidate: operation(
         operators,
-        name:   "ge",
+        name: "ge",
         types,
         left:   variable,
         right:  number_like(operand: variable, number: 0),
@@ -363,11 +373,25 @@ fn loop_candidates(operators: Operators, types: []Expression, ordered: []Node, s
       Some(bound) => if bound.form != (Integer { value: Small(0) }) {
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "ge", types, left: variable, right: bound, result: truth),
+          candidate: operation(
+            operators,
+            name: "ge",
+            types,
+            left:   variable,
+            right:  bound,
+            result: truth,
+          ),
         )
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "le", types, left: variable, right: bound, result: truth),
+          candidate: operation(
+            operators,
+            name: "le",
+            types,
+            left:   variable,
+            right:  bound,
+            result: truth,
+          ),
         )
       },
       None => (),
@@ -378,7 +402,14 @@ fn loop_candidates(operators: Operators, types: []Expression, ordered: []Node, s
       if name.form != other.form && name.type_ == other.type_ {
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "le", types, left: name, right: other, result: truth),
+          candidate: operation(
+            operators,
+            name: "le",
+            types,
+            left:   name,
+            right:  other,
+            result: truth,
+          ),
         )
       }
     }
@@ -403,7 +434,12 @@ fn loops_under(node: Node, start: usize, mut found: []Loop) {
 }
 
 /// The loops of a top-level definition's functions, each with its candidates.
-fn loops_of(operators: Operators, types: []Expression, functions: []Placed, top: Definition) -> []Loop {
+fn loops_of(
+  operators: Operators,
+  types: []Expression,
+  functions: []Placed,
+  top: Definition,
+) -> []Loop {
   ordered := nodes(top)
   mut found: []Loop = []
   for placed in functions {

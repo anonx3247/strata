@@ -330,7 +330,7 @@ pub fn settled_package(
       PackageModule {
         ...member,
         module: renumbered(path: member.path, module: member.module, maps),
-        types:  renumbered_types(path: member.path, types: member.types, maps),
+        types: renumbered_types(path: member.path, types: member.types, maps),
       },
     )
   }

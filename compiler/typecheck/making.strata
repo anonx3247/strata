@@ -69,20 +69,24 @@ fn making(
   )
   mut stored: []Expression = list_with_room(room: arguments.len())
   for argument in arguments {
-    mut stored.push(stored_type(
-      types:    solver.types,
-      meanings: solver.meanings,
-      binders,
-      mut table,
-      type_:    argument,
-    ))
+    mut stored.push(
+      stored_type(
+        types:    solver.types,
+        meanings: solver.meanings,
+        binders,
+        mut table,
+        type_: argument,
+      ),
+    )
   }
   mut evaluated := Evaluated {}
   made := made_type_once(index, function, arguments: stored, mut evaluated) except reason {
     return unevaluated_text(reason)
   }
   match made {
-    MadeRecord(fields) => RecordShape { fields: made_fields(mut solver, fields, table: table.trees) },
+    MadeRecord(fields) => RecordShape {
+      fields: made_fields(mut solver, fields, table: table.trees),
+    },
     MadeSum { members, made: own_members } => {
       mut read: []TypeId = list_with_room(room: members.len() + own_members.len())
       for member in members {
@@ -90,8 +94,12 @@ fn making(
       }
       for member in own_members {
         payload := match (member.payload, member.fields) {
-          (Some(inner), _) => WrapperPayload { inner: closed_type(mut solver, stored: inner, table: table.trees) },
-          (None, Some(fields)) => RecordPayload { fields: made_fields(mut solver, fields, table: table.trees) },
+          (Some(inner), _) => WrapperPayload {
+            inner: closed_type(mut solver, stored: inner, table: table.trees),
+          },
+          (None, Some(fields)) => RecordPayload {
+            fields: made_fields(mut solver, fields, table: table.trees),
+          },
           (None, None) => AtomPayload,
         }
         meant := MemberMeaning {

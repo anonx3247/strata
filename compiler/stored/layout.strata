@@ -142,7 +142,7 @@ pub fn interfaces(_top: Definition) -> []Interface {
       Interface {
         type_parameters: [],
         parameters,
-        result: Expression { type_: Some(TYPE_OF_TYPES), form: TupleType { elements: [] } },
+        result: Expression { type_: TYPE_OF_TYPES, form: TupleType { elements: [] } },
         contracts: [],
         body: body,
       },

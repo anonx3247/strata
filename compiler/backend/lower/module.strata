@@ -853,9 +853,9 @@ fn node_type(l: Lowering, place: TypeIndex?) -> Expression? {
 fn made_place(mut l: Lowering, tree: Expression) -> TypeIndex? {
   place := type_place(table: mut l.made_types, tree)
   if place.value <= INT_TYPE.value {
-    Some(place)
+    place
   } else {
-    Some(TypeIndex(place.value + MADE_BASE))
+    TypeIndex(place.value + MADE_BASE)
   }
 }
 
@@ -1279,7 +1279,10 @@ fn given_frozen_region(mut l: Lowering, expression: Expression) -> Bool {
     Call { target: Static { .. }, arguments } => {
       region := l.index.core.frozen_region
       for argument in arguments {
-        if same_key(left: head_key(concrete_at(mut l, place: argument.value.type_)), right: region) {
+        if same_key(
+          left:  head_key(concrete_at(mut l, place: argument.value.type_)),
+          right: region,
+        ) {
           return true
         }
       }
@@ -2984,7 +2987,10 @@ fn load_element(
 
 /// The slot of the element at `position` of the tuple `tuple`.
 fn element_slot(mut l: Lowering, tuple: Expression, position: usize) -> FieldSlot {
-  elements := match without_names(index: l.index, type_: concrete_at(mut l, place: tuple.type_)).form {
+  elements := match without_names(
+    index: l.index,
+    type_: concrete_at(mut l, place: tuple.type_),
+  ).form {
     TupleType { elements } => elements,
     _ => [],
   }
@@ -9265,7 +9271,10 @@ fn lower_field_change(
     return constant(b: mut f.builder, value: 0)
   }
   skip(mut l, node: ExpressionNode(record))
-  place := Expression { type_: made_place(mut l, tree: field_.declared), form: FieldAccess { record, field: field_.id } }
+  place := Expression {
+    type_: made_place(mut l, tree: field_.declared),
+    form: FieldAccess { record, field: field_.id },
+  }
   if taking {
     taken := read_place(mut l, mut f, place)
     held := kept(mut f, value: taken)
@@ -10764,18 +10773,33 @@ fn member_value(mut l: Lowering, mut f: Frame, expression: Expression, key: Id) 
               mut values.push(
                 FieldValue {
                   field: field.id,
-                  value: Expression { type_: made_place(mut l, tree: field.type_), form: Local { binder: at } },
+                  value: Expression {
+                    type_: made_place(mut l, tree: field.type_),
+                    form: Local { binder: at },
+                  },
                 },
               )
               index += 1
             }
-            Expression { type_: made_place(mut l, tree: found), form: RecordLiteral { base: None, fields: values } }
+            Expression {
+              type_: made_place(mut l, tree: found),
+              form: RecordLiteral { base: None, fields: values },
+            }
           },
-          _ => Expression { type_: made_place(mut l, tree: parameters[0].type_), form: Local { binder: 0 } },
+          _ => Expression {
+            type_: made_place(mut l, tree: parameters[0].type_),
+            form: Local { binder: 0 },
+          },
         },
-        None => Expression { type_: made_place(mut l, tree: parameters[0].type_), form: Local { binder: 0 } },
+        None => Expression {
+          type_: made_place(mut l, tree: parameters[0].type_),
+          form: Local { binder: 0 },
+        },
       }
-      member := Expression { type_: made_place(mut l, tree: result), form: Construct { named: key, value: payload } }
+      member := Expression {
+        type_: made_place(mut l, tree: result),
+        form: Construct { named: key, value: payload },
+      }
       next := l.next
       built := lower_construct(mut l, f: mut inner, expression: member, named: key, value: payload)
       l.next = next
@@ -13096,12 +13120,7 @@ fn lower_call(
           subject := method_subject(mut l, home, expression, arguments)
           values := lower_method_arguments(mut l, mut f, home, arguments)
           read_type := node_type(l, place: expression.type_)
-          method_arguments := bound_method_arguments(
-            mut l,
-            home,
-            arguments,
-            result: read_type,
-          )
+          method_arguments := bound_method_arguments(mut l, home, arguments, result: read_type)
           made := call_method(mut l, mut f, implemented, name, subject, values, method_arguments)
           note_chunk_read(mut l, mut f, expression, definition, arguments, value: made)
           made
@@ -13168,12 +13187,7 @@ fn lower_call(
           ContractMethodEntry { implemented, name, home, .. } => {
             values := lower_method_arguments(mut l, mut f, home, arguments)
             read_type := node_type(l, place: expression.type_)
-            method_arguments := bound_method_arguments(
-              mut l,
-              home,
-              arguments,
-              result: read_type,
-            )
+            method_arguments := bound_method_arguments(mut l, home, arguments, result: read_type)
             call_method(mut l, mut f, implemented, name, subject, values, method_arguments)
           },
           _ => {
@@ -14801,7 +14815,10 @@ fn index_arguments(mut l: Lowering, arguments: []Argument, key: Id) -> []Argumen
       mut typed_arguments.push(
         Argument {
           parameter: argument.parameter,
-          value: Expression { type_: made_place(mut l, tree: index_type), form: argument.value.form },
+          value: Expression {
+            type_: made_place(mut l, tree: index_type),
+            form: argument.value.form,
+          },
         },
       )
     } else {
@@ -17840,7 +17857,12 @@ fn make_applied_types(mut l: Lowering, instance: Instance) {
       Some(known) => known,
       None => {
         mut found: []Expression = []
-        open_applications_in(index: l.index, types: l.stored.trees, node: DefinitionNode(instance.home.top), mut found)
+        open_applications_in(
+          index: l.index,
+          types: l.stored.trees,
+          node:  DefinitionNode(instance.home.top),
+          mut found,
+        )
         mut l.batch.open_applications.insert(key: top, value: found)
         found
       },
@@ -18686,7 +18708,11 @@ fn lower_constant_instance(mut l: Lowering, instance: Instance) {
       f.builder.result_kind = kind_read_at(mut l, place: value.type_)
       l.next = constant_value_start(instance.home.top)
       mut stored_table := l.stored
-      built := match evaluate_constant(index: l.index, home: instance.home, table: mut stored_table) {
+      built := match evaluate_constant(
+        index: l.index,
+        home:  instance.home,
+        table: mut stored_table,
+      ) {
         Ok(written) => {
           l.next = 0
           written
@@ -21097,7 +21123,7 @@ fn started_lowering(
     module_tables: module_tables(packages),
     made_types: first_table(
       type_of_types: index.core.type_type or Id { module_id: 0, id: 0 },
-      int: index.core.int or Id { module_id: 0, id: 0 },
+      int:           index.core.int or Id { module_id: 0, id: 0 },
     ),
   }
   enter_module(mut l, path: module, fallback: source)

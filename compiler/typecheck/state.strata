@@ -601,7 +601,7 @@ pub fn marked_node_type(_typed: Expression) -> TypeId? {
 
 /// What stands in a node's type for a type not known yet: its number with `OPEN_MARK` set.
 fn open_mark(_type: TypeId) -> TypeIndex {
-  TypeIndex(OPEN_MARK | _type.value)
+  OPEN_MARK | _type.value
 }
 
 /// The bit marking a node type as an open type's number (`open_mark`) instead of a place.
@@ -611,7 +611,7 @@ pub let OPEN_MARK: u32 = 2147483648
 pub fn marked_type(_typed: TypeIndex?) -> TypeId? {
   match _typed {
     Some(mark) => if mark.value & OPEN_MARK != 0 {
-      TypeId(mark.value & (OPEN_MARK - 1))
+      TypeId(mark.value & OPEN_MARK - 1)
     } else {
       None
     },
@@ -641,13 +641,7 @@ pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Ty
   solver_types := _state.solver.types
   meanings := _state.solver.meanings
   binders := binders_of(_state)
-  unplaced := stored_type(
-    types: solver_types,
-    meanings,
-    binders,
-    table: mut _state.types,
-    type_,
-  )
+  unplaced := stored_type(types: solver_types, meanings, binders, table: mut _state.types, type_)
   stored := type_place(table: mut _state.types, tree: unplaced)
   if closed {
     while _state.stored_closed.len() <= at {

@@ -441,7 +441,9 @@ pub fn read_call(site: Site, part: Placed) -> Reading? {
             _ => (),
           }
           Called {
-            callee: NamedCallee(function_name(site, target, key, called: node_type(site, place: part.written.type_))),
+            callee: NamedCallee(
+              function_name(site, target, key, called: node_type(site, place: part.written.type_)),
+            ),
             receiver: None,
             marked: false,
             arguments: named,

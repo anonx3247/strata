@@ -273,8 +273,12 @@ law stored_has_no_markers(
   definition: Definition,
 )
   requires stores(written, dependencies, stored, member, definition)
-  holds !held_expressions(DefinitionNode(definition), types: member.types).any(expression -> is_deferred(expression))
-    && !held_types(DefinitionNode(definition), types: member.types).any(declared -> declared.form is tree.Hole { .. })
+  holds !held_expressions(DefinitionNode(definition), types: member.types).any(
+    expression -> is_deferred(expression),
+  )
+    && !held_types(DefinitionNode(definition), types: member.types).any(
+      declared -> declared.form is tree.Hole { .. },
+    )
 
 /// Whether each number of a list is above the one before it.
 pub fn strictly_increasing[T: Ord](_numbers: []T) -> Bool {

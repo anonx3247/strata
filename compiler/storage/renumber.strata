@@ -437,11 +437,7 @@ pub fn renumbered_types(path: ModulePath, types: []Expression, maps: Dict[Id, Id
 }
 
 /// A node with the ids and keys at and below it changed; its type's place stays.
-fn rekeyed(
-  node: Node,
-  path: ModulePath,
-  maps: Dict[Id, Id],
-) -> Node {
+fn rekeyed(node: Node, path: ModulePath, maps: Dict[Id, Id]) -> Node {
   below := map_children(node, change: child -> rekeyed(node: child, path, maps))
   own := maps
   match below {

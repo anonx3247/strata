@@ -310,7 +310,7 @@ type FuelRecursion = { measure: NamedTerm, step: NamedTerm, again: String }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
 type Frame = {
-  module:     Module,
+  module: Module,
   /// The module's node types, by place.
   types:      []Expression,
   path:       ModulePath,
@@ -966,7 +966,12 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
             return unsupported(f"the generic alias `{name}`")
           }
           key_home := key_module(index: t.index, key)
-          alias_frame := frame_of(index: t.index, module: found.0, path: key_home, definition: found.1.id)
+          alias_frame := frame_of(
+            index:      t.index,
+            module:     found.0,
+            path:       key_home,
+            definition: found.1.id,
+          )
           type_term(mut t, frame: alias_frame, type_: value)
         },
       },
@@ -1531,7 +1536,12 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
       )
     }
     key_home := key_module(index: t.index, key: member)
-    member_frame := frame_of(index: t.index, module: definition.0, path: key_home, definition: definition.1.id)
+    member_frame := frame_of(
+      index:      t.index,
+      module:     definition.0,
+      path:       key_home,
+      definition: definition.1.id,
+    )
     made := constructors_of(
       mut t,
       module:  definition.0,
@@ -4789,7 +4799,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         if qualified(t, key: definition) == "core:collections.len"
           || Some(definition) == core_key(index: t.index, name: "core:collections.List.len") {
           items := if arguments.len() > 0 {
-            type_arguments(mut t, frame: f, type_: node_type(frame: f, place: arguments[0].value.type_))!
+            type_arguments(
+              mut t,
+              frame: f,
+              type_: node_type(frame: f, place: arguments[0].value.type_),
+            )!
           } else {
             []
           }
@@ -4799,13 +4813,21 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         if qualified(t, key: definition) == "core:numbers.convert"
           && arguments.len() == 1
           && type_term(mut t, frame: f, type_: e_type or e)! == Name("Integer")
-          && type_term(mut t, frame: f, type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value)!
+          && type_term(
+            mut t,
+            frame: f,
+            type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value,
+          )!
             == Name("Integer") {
           return value(mut t, mut f, e: arguments[0].value)
         }
         if qualified(t, key: definition) == "core:numbers.convert"
           && arguments.len() == 1
-          && type_term(mut t, frame: f, type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value)!
+          && type_term(
+            mut t,
+            frame: f,
+            type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value,
+          )!
             == Name("Integer") {
           match checked_range(t, type_: e_type) {
             Some(range) => {
@@ -4816,7 +4838,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         }
         if qualified(t, key: definition) == "core:text.starts_with" && arguments.len() == 2 {
           if !(t.library.table.get("String.starts_with") is Some(_)) {
-            _ := type_term(mut t, frame: f, type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value)!
+            _ := type_term(
+              mut t,
+              frame: f,
+              type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value,
+            )!
             t.library = with_string_starts_with(library: t.library)!
           }
           operands := values(mut t, mut f, arguments)!
@@ -4849,7 +4875,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         if arguments.len() == 2
           && (is_list_index(mut t, f, key: definition, arguments, method: "at")
             || is_list_index(mut t, f, key: definition, arguments, method: "item")) {
-          items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: arguments[0].value.type_))!
+          items := type_arguments(
+            mut t,
+            frame: f,
+            type_: node_type(frame: f, place: arguments[0].value.type_),
+          )!
           operands := values(mut t, mut f, arguments)!
           fallback := inhabitant(t, type_: items[0]) except error {
             parameter_of_type(t, f, type_: items[0]) or { return error }
@@ -5124,7 +5154,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                   },
                   None => match field.default {
                     Some(default) => {
-                      mut home := frame_of(index: t.index, 
+                      mut home := frame_of(
+                        index:      t.index,
                         module:     declared.0,
                         path:       key_module(index: t.index, key: declared.1),
                         definition: declared.1,
@@ -5172,7 +5203,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       subject := value(mut t, mut f, e: record)!
       info := type_info(mut t, frame: f, type_: node_type(frame: f, place: record.type_))!
       wanted := field_name(t, field)
-      domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: record.type_) or record)!
+      domain := type_term(
+        mut t,
+        frame: f,
+        type_: node_type(frame: f, place: record.type_) or record,
+      )!
       result := type_term(mut t, frame: f, type_: e_type or e)!
       items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: record.type_))!
       mut arms: []NamedArm = []
@@ -5279,7 +5314,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       matched := value(mut t, mut f, e: subject)!
       changed := changed_on_paths(mut t, f, branches: [arm.body for arm in arms], start)!
       if changed.len() > 0 {
-        domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: subject.type_) or subject)!
+        domain := type_term(
+          mut t,
+          frame: f,
+          type_: node_type(frame: f, place: subject.type_) or subject,
+        )!
         result := type_term(mut t, frame: f, type_: e_type or e)!
         info := type_info(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
         items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
@@ -5300,7 +5339,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         return chosen_ahead(mut t, mut f, choice, changed, result)
       }
       f.may_go_ahead = false
-      domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: subject.type_) or subject)!
+      domain := type_term(
+        mut t,
+        frame: f,
+        type_: node_type(frame: f, place: subject.type_) or subject,
+      )!
       result := type_term(mut t, frame: f, type_: e_type or e)!
       saved := f
       match flat_match(mut t, mut f, subject, arms, matched, domain, result) {
@@ -5335,7 +5378,11 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
     },
     Is { subject, pattern } => {
       matched := value(mut t, mut f, e: subject)!
-      domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: subject.type_) or subject)!
+      domain := type_term(
+        mut t,
+        frame: f,
+        type_: node_type(frame: f, place: subject.type_) or subject,
+      )!
       tested := read_pattern(mut t, mut f, pattern)!
       all_conversions_ready(mut t)!
       arms: [](Tested, NamedTerm) = [(tested, Name("true")), (Anything, Name("false"))]
@@ -5674,7 +5721,11 @@ fn returning_bind_value(
   end := start + size(StatementNode(statements[place])).to_int()
   name := local_name(frame: f, index: start)
   mut f.binders.insert(key: start, value: name)
-  domain := type_term(mut t, frame: f, type_: pattern_type or { node_type(frame: f, place: given.type_) or given })!
+  domain := type_term(
+    mut t,
+    frame: f,
+    type_: pattern_type or { node_type(frame: f, place: given.type_) or given },
+  )!
   returned := type_term(mut t, frame: f, type_)!
   f.next = end
   rest_value := block_value(
@@ -5693,7 +5744,11 @@ fn returning_bind_value(
         return unsupported("a named match")
       }
       matched := value(mut t, mut f, e: subject)!
-      matched_type := type_term(mut t, frame: f, type_: node_type(frame: f, place: subject.type_) or subject)!
+      matched_type := type_term(
+        mut t,
+        frame: f,
+        type_: node_type(frame: f, place: subject.type_) or subject,
+      )!
       info := type_info(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
       items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
       read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmContinue { rest })!
@@ -5777,7 +5832,11 @@ fn guard_value(
       },
       Match { subject, arms, .. } => {
         matched := value(mut t, mut f, e: subject)!
-        matched_type := type_term(mut t, frame: f, type_: node_type(frame: f, place: subject.type_) or subject)!
+        matched_type := type_term(
+          mut t,
+          frame: f,
+          type_: node_type(frame: f, place: subject.type_) or subject,
+        )!
         info := type_info(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
         items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
         read_arms := arms_of(
@@ -6075,7 +6134,11 @@ fn updated_root(
       }
       constructor := info.constructors[0]
       items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: record.type_))!
-      domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: record.type_) or record)!
+      domain := type_term(
+        mut t,
+        frame: f,
+        type_: node_type(frame: f, place: record.type_) or record,
+      )!
       wanted := field_name(t, field)
       conversions_ready(mut t, constructor, read: true)!
       conversions_ready(mut t, constructor, read: false)!
@@ -6341,7 +6404,12 @@ fn after_block(
       if split < statements.len() && is_leaving_bind(statements[split], f) {
         entries := entries_of(mut t, mut f, statements: statements.take(split), result: last)!
         (given, domain_type) := match statements[split] {
-          Bind { pattern, value: given } => (given, node_type(frame: f, place: pattern.type_) or { node_type(frame: f, place: given.type_) or given }),
+          Bind { pattern, value: given } => (
+            given,
+            node_type(frame: f, place: pattern.type_) or {
+              node_type(frame: f, place: given.type_) or given
+            },
+          ),
           _ => {
             return unsupported("a binding that leaves a loop's step")
           },
@@ -6584,7 +6652,11 @@ fn effect_inside(
       }
       with_returned(mut t, f, mut changed)!
       matched := value(mut t, mut f, e: subject)!
-      domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: subject.type_) or subject)!
+      domain := type_term(
+        mut t,
+        frame: f,
+        type_: node_type(frame: f, place: subject.type_) or subject,
+      )!
       info := type_info(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
       items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: subject.type_))!
       read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmEffect { changed })!
@@ -7311,7 +7383,11 @@ fn read_before(mut t: Translator, f: Frame, node: Node, before: Int, mut found: 
     ExpressionNode(expression) => match expression.form {
       Local { binder } => {
         if binder.to_int() < before && !found.any(known -> known.binder == binder.to_int()) {
-          match type_term(mut t, frame: f, type_: node_type(frame: f, place: expression.type_) or expression) {
+          match type_term(
+            mut t,
+            frame: f,
+            type_: node_type(frame: f, place: expression.type_) or expression,
+          ) {
             Ok(domain) => mut found.push(
               Changed {
                 binder: binder.to_int(),
@@ -7524,7 +7600,9 @@ fn entries_of(
         + size(StatementNode(statements[position])).to_int()
         + size(StatementNode(statements[position + 1])).to_int()
       made_type := match statements[position] {
-        Bind { pattern, value: given } => node_type(frame: f, place: pattern.type_) or { node_type(frame: f, place: given.type_) or given },
+        Bind { pattern, value: given } => node_type(frame: f, place: pattern.type_) or {
+          node_type(frame: f, place: given.type_) or given
+        },
         _ => result,
       }
       match mapping_loop(
@@ -7576,7 +7654,13 @@ fn entries_of(
             name := local_name(frame: f, index: f.next)
             mut f.binders.insert(key: f.next, value: name)
             f.next += 1
-            domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: pattern.type_) or { node_type(frame: f, place: given.type_) or given })!
+            domain := type_term(
+              mut t,
+              frame: f,
+              type_: node_type(frame: f, place: pattern.type_) or {
+                node_type(frame: f, place: given.type_) or given
+              },
+            )!
             if pattern.type_ is Some(_) {
               mut f.declared.insert(key: f.next - 1, value: domain)
             }
@@ -7614,7 +7698,11 @@ fn entries_of(
           },
           _ => {
             info := type_info(mut t, frame: f, type_: node_type(frame: f, place: pattern.type_))!
-            items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: pattern.type_))!
+            items := type_arguments(
+              mut t,
+              frame: f,
+              type_: node_type(frame: f, place: pattern.type_),
+            )!
             read := shape_of(t, mut f, info, pattern)!
             shape := if read.position is Some(place) {
               conversions_ready(
@@ -7626,7 +7714,13 @@ fn entries_of(
             } else {
               read
             }
-            domain := type_term(mut t, frame: f, type_: node_type(frame: f, place: pattern.type_) or { node_type(frame: f, place: given.type_) or given })!
+            domain := type_term(
+              mut t,
+              frame: f,
+              type_: node_type(frame: f, place: pattern.type_) or {
+                node_type(frame: f, place: given.type_) or given
+              },
+            )!
             one := value_ahead(mut t, mut f, e: given, mut entries)!
             mut entries.push(
               Entry { name: "_", domain, term: one, parts: (info, items, shape.names) },
@@ -8147,7 +8241,9 @@ fn made_of(
 ) -> Tested ! ProofError {
   info := type_info(mut t, frame: f, type_: node_type(frame: f, place: pattern.type_))!
   items := type_arguments(mut t, frame: f, type_: node_type(frame: f, place: pattern.type_))!
-  given := node_type(frame: f, place: pattern.type_) or { return unsupported("a pattern with no type") }
+  given := node_type(frame: f, place: pattern.type_) or {
+    return unsupported("a pattern with no type")
+  }
   domain := type_term(mut t, frame: f, type_: given)!
   constructor := constructor_of(info, position)!
   mut parts_ := parts
@@ -8182,7 +8278,9 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
     Binding { .. } => {
       name := local_name(frame: f, index: f.next)
       mut f.binders.insert(key: f.next, value: name)
-      given := node_type(frame: f, place: pattern.type_) or { return unsupported("a binding with no type") }
+      given := node_type(frame: f, place: pattern.type_) or {
+        return unsupported("a binding with no type")
+      }
       domain := type_term(mut t, frame: f, type_: given)!
       Taken { name, domain }
     },
@@ -9141,7 +9239,11 @@ fn integer_measure(
         scratch.next = contract_nodes[position]
         match value(mut t, f: mut scratch, e: measures[0]) {
           Ok(measure) => {
-            counted := type_term(mut t, frame: scratch, type_: node_type(frame, place: measures[0].type_) or measures[0])
+            counted := type_term(
+              mut t,
+              frame: scratch,
+              type_: node_type(frame, place: measures[0].type_) or measures[0],
+            )
             if counted is Ok(Name("Integer")) {
               return measure
             }
@@ -9323,7 +9425,11 @@ fn comparison(
   }
   operands := values(mut t, mut f, arguments)!
   if operator == "eq" {
-    carrier := type_term(mut t, frame: f, type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value)!
+    carrier := type_term(
+      mut t,
+      frame: f,
+      type_: node_type(frame: f, place: arguments[0].value.type_) or arguments[0].value,
+    )!
     if equality_differs(t, term: carrier) {
       return unsupported(
         f"`==` on `{term_text(carrier) or "a type"}`, whose equality is not the structural one,",
@@ -9519,7 +9625,12 @@ fn refinements(
           },
           Refinement { base, .. } => if type_parameters.len() == 0 {
             key_home := key_module(index: t.index, key)
-            home := frame_of(index: t.index, module: found.0, path: key_home, definition: found.1.id)
+            home := frame_of(
+              index:      t.index,
+              module:     found.0,
+              path:       key_home,
+              definition: found.1.id,
+            )
             own := refinements(mut t, f: home, type_: value, name)!
             own + field_refinements(mut t, f: home, key, record: base, name)!
           } else {
@@ -9527,14 +9638,13 @@ fn refinements(
           },
           RecordType { .. } => if type_parameters.len() == 0 {
             key_home := key_module(index: t.index, key)
-            record_frame := frame_of(index: t.index, module: found.0, path: key_home, definition: found.1.id)
-            field_refinements(
-              mut t,
-              f: record_frame,
-              key,
-              record: value,
-              name,
+            record_frame := frame_of(
+              index:      t.index,
+              module:     found.0,
+              path:       key_home,
+              definition: found.1.id,
             )
+            field_refinements(mut t, f: record_frame, key, record: value, name)
           } else {
             Ok([])
           },
@@ -9628,7 +9738,8 @@ fn dictionary(
   match found.1.form {
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       mut binders: [](String, NamedTerm) = []
-      mut frame := frame_of(index: t.index, 
+      mut frame := frame_of(
+        index:      t.index,
         module:     found.0,
         path:       key_module(index: t.index, key),
         definition: found.1.id,
@@ -12138,7 +12249,8 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
   }
   match found.1.form {
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
-      mut frame := frame_of(index: t.index, 
+      mut frame := frame_of(
+        index:      t.index,
         module:     found.0,
         path:       key_module(index: t.index, key),
         definition: found.1.id,

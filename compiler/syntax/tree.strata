@@ -254,9 +254,9 @@ pub type TypeTable = { pub trees: []Expression, pub places: Dict[Expression, Typ
 /// A table holding core's `Type` and `Int` at `TYPE_OF_TYPES` and `INT_TYPE`.
 pub fn first_table(type_of_types, int: Id) -> TypeTable {
   type_tree := Expression { type_: None, form: Global { key: type_of_types } }
-  int_tree := Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: int } }
+  int_tree := Expression { type_: TYPE_OF_TYPES, form: Global { key: int } }
   TypeTable {
-    trees:  [type_tree, int_tree],
+    trees: [type_tree, int_tree],
     places: Dict { type_tree: TYPE_OF_TYPES, int_tree: INT_TYPE },
   }
 }

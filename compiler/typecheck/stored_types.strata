@@ -91,12 +91,12 @@ pub fn type_node_of(_core: CoreKeys, form: ExpressionForm) -> Expression {
     },
     _ => (),
   }
-  Expression { type_: Some(TYPE_OF_TYPES), form }
+  Expression { type_: TYPE_OF_TYPES, form }
 }
 
 /// A value argument's node, an `Int`.
 fn value_node_of(core: CoreKeys, form: ExpressionForm) -> Expression {
-  Expression { type_: Some(INT_TYPE), form }
+  Expression { type_: INT_TYPE, form }
 }
 
 /// The stored expression of a settled type, its value arguments left out dropped (SPEC.md 6.7). A variable left in it gives a hole.
@@ -162,9 +162,7 @@ pub fn stored_type(
     ),
     SumForm { members } => type_node_of(
       core,
-      form: SumType {
-        members: stored_all(types, meanings, binders, mut table, parts: members),
-      },
+      form: SumType { members: stored_all(types, meanings, binders, mut table, parts: members) },
     ),
     FunctionForm { parameters, result } => {
       stored_parameters := stored_all(
@@ -194,8 +192,12 @@ pub fn stored_type(
         Some(checked) => type_node_of(
           core,
           form: Refinement {
-            base:      stored_base,
-            predicate: re_placed(expression: checked, from: predicate_table(types, predicate), into: mut table),
+            base: stored_base,
+            predicate: re_placed(
+              expression: checked,
+              from:       predicate_table(types, predicate),
+              into:       mut table,
+            ),
           },
         ),
         None => stored_base,
@@ -308,7 +310,12 @@ pub fn re_placed(expression: Expression, from: []Expression, mut into: TypeTable
 }
 
 /// Adds to `places` the new place of each node type under `node` that `from` holds past `INT_TYPE`, its tree re-placed first.
-fn add_places(node: Node, from: []Expression, mut into: TypeTable, mut places: Dict[u32, TypeIndex]) {
+fn add_places(
+  node: Node,
+  from: []Expression,
+  mut into: TypeTable,
+  mut places: Dict[u32, TypeIndex],
+) {
   own := match node {
     ExpressionNode(expression) => expression.type_,
     PatternNode(pattern) => pattern.type_,
@@ -390,7 +397,11 @@ fn map_types(expression: Expression, change: Retyped) -> Expression {
 }
 
 /// The new place of each node type under `node` that `change` turns into another tree, the tree changed and placed in `table`.
-pub fn retyped_places(node: Node, mut table: TypeTable, change: (Expression) -> Expression) -> Dict[u32, TypeIndex] {
+pub fn retyped_places(
+  node: Node,
+  mut table: TypeTable,
+  change: (Expression) -> Expression,
+) -> Dict[u32, TypeIndex] {
   mut places: Dict[u32, TypeIndex] = Dict {}
   add_retyped(node, mut table, change, mut places)
   places
@@ -412,9 +423,9 @@ fn add_retyped(
     Some(place) => if place.value > INT_TYPE.value && !places.contains(place.value) {
       match table.trees.get(usize(place.value)) {
         Some(tree) => {
-          changed := change(tree)
+          changed: Expression = change(tree)
           if changed != tree {
-            mut places.insert(key: place.value, value: type_place(table: mut table, tree: changed))
+            mut places.insert(key: place.value, value: type_place(mut table, tree: changed))
           }
         },
         None => (),

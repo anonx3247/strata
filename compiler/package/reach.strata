@@ -140,10 +140,12 @@ fn facts_of(
   package := packages[at]
   found := match package.pending {
     Some(entry) => pending_facts(entry, module_id, index)?,
-    None => packed_facts(facts: module_facts(
-      module: package.modules[index].module,
-      types:  package.modules[index].types,
-    )),
+    None => packed_facts(
+      facts: module_facts(
+        module: package.modules[index].module,
+        types:  package.modules[index].types,
+      ),
+    ),
   }
   mut facts.insert(key: module_id, value: found)
   found
