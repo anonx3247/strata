@@ -926,6 +926,16 @@ fn owning_of(results: Dict[String, Kind]) -> Set[String] {
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Code) -> Code {
+  mut scratch := arena()
+  counted: Code = scratch (counting, position, function) {
+    counted_in_place(counting, position, function)
+  }
+  mut scratch.close()
+  counted
+}
+
+/// `counted_at`'s work, run in an arena of its own: its tables die with it, and the routine it gives is built outside.
+fn counted_in_place(counting: Counting, position: usize, function: Code) -> Code {
   mut counted_code := counted_flat(
     results:  counting.results,
     keeping:  counting.keeping,
