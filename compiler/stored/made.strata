@@ -71,6 +71,7 @@ pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade)
               applications_in(index: made, node: ExpressionNode(member), found: mut pending)
             }
             for member in made_members {
+              mut made.made_owners.insert(key: member.id, value: applied)
               for field in member.fields or [] {
                 applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
               }

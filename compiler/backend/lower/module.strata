@@ -407,6 +407,8 @@ use stored.index.{
   head_key,
   core_key,
   entry_of,
+  MadeSum,
+  MadeRecord,
   name_of,
   integer_name,
   primitive_for_subject,
@@ -697,6 +699,8 @@ type Lowering = {
   held: []Dict[Id, usize] = [],
   /// The words of each sum held in place (`sum_in_place`), by its key: made before the waves (`fill_tables`), then only read.
   sum_words: Dict[Id, usize] = Dict {},
+  /// The words of each sum a type function makes (SPEC.md 6.7) held in place, by one of its members: 0 for one held in blocks.
+  made_words: Dict[Id, usize] = Dict {},
   /// The words of the sum held in place each member tag of one is of: its values are built in those words, with no block.
   tag_words: Dict[Int, usize] = Dict {},
   /// The kinds and release routines the instances lowered before this one found, read along `kinds` and `released`, which hold this instance's own.
@@ -1339,10 +1343,7 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
     }
   }
   owner := sum_of(l, type_)
-  if match head_key(owner) {
-    Some(key) => l.sum_words.contains(key),
-    None => false,
-  } {
+  if definition_words(l, owner) > 0 {
     return in_place_sum_kind(mut l, owner)
   }
   match pointer_member(mut l, shapes) {
@@ -1382,6 +1383,7 @@ fn in_block(shape: MemberShape) -> Bool {
     && (shape.held is InBlock
       || shape.held is InWideBlock
       || shape.held is InAggregateBlock
+      || shape.held is InVectorBlock
       || shape.held is AsPointer)
 }
 
@@ -2509,7 +2511,9 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     return ListItem { width: Whole, bit_width: 1, signed: false }
   }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
-    Some(kind) => if kind.width >= 64 {
+    Some(kind) => if kind.width > 64 {
+      ListItem { width: Whole, bit_width: 128, signed: false }
+    } else if kind.width == 64 {
       ListItem { width: Whole, bit_width: 64, signed: false }
     } else if kind.width == 8 || kind.width == 16 || kind.width == 32 {
       ListItem {
@@ -2855,6 +2859,26 @@ fn lone_element_wrapper(mut l: Lowering, elements: []Expression) -> Wrapper {
   }
 }
 
+/// The element `index`, of the type `type_`, of the tuple `tuple` whose value is `base`: a `simd` vector read whole, in its own type, any other element by its slot.
+fn load_element(
+  mut l: Lowering,
+  mut f: Frame,
+  base: ValueIndex,
+  tuple: Expression,
+  index: usize,
+  type_: Expression?,
+) -> ValueIndex {
+  slot := element_slot(mut l, tuple, position: index)
+  held := machine_type(mut l, type_)
+  match held {
+    Vector { .. } => if !is_aggregate(value_type(b: f.builder, value: base)) {
+      return emit_load(b: mut f.builder, gives: held, address: base, offset: slot.word)
+    },
+    _ => {},
+  }
+  load_slot(mut f, address: base, slot)
+}
+
 /// The slot of the element at `position` of the tuple `tuple`.
 fn element_slot(mut l: Lowering, tuple: Expression, position: usize) -> FieldSlot {
   elements := match without_names(index: l.index, type_: concrete(mut l, type_: tuple.type_)).form {
@@ -3197,6 +3221,8 @@ type Wrapper =
   | InWideBlock
   /// In a block: the tag, then a value held in place in `words` words, as an option held in place (`pair_option`).
   | InAggregateBlock { words: usize }
+  /// In a block: the tag, then a `simd` vector in the words its lanes take, read back whole as `held`.
+  | InVectorBlock { held: ValueType }
   /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
   | InWord { signed: Bool }
   /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
@@ -3224,6 +3250,9 @@ fn wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper {
     match machine_type(mut l, type_: payload) {
       Aggregate { words } => {
         return InAggregateBlock { words }
+      },
+      Vector { .. } => {
+        return InVectorBlock { held: machine_type(mut l, type_: payload) }
       },
       _ => {},
     }
@@ -3280,8 +3309,13 @@ fn word_wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper 
     },
     None => {},
   }
-  if !(entry_of(index: l.index, key: member) is Some(MemberEntry { .. })) {
-    return InBlock
+  match entry_of(index: l.index, key: member) {
+    Some(MemberEntry { tag, .. }) => if l.tag_words.contains(tag) {
+      return InBlock
+    },
+    _ => {
+      return InBlock
+    },
   }
   plain := without_names(index: l.index, type_: payload)
   if same_key(left: member, right: l.index.core.some_member)
@@ -3295,10 +3329,7 @@ fn word_wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper 
     return InWord { signed: false }
   }
   if same_key(left: member, right: l.index.core.some_member) {
-    if match head_key(sum_of(l, type_: payload_sum)) {
-      Some(key) => l.sum_words.contains(key),
-      None => false,
-    }
+    if definition_words(l, owner: sum_of(l, type_: payload_sum)) > 0
       && !l.boxed.contains(payload_layout_key(l, payload: concrete_payload)) {
       return AsPayload
     }
@@ -3632,11 +3663,11 @@ fn sum_limit() -> usize {
 fn sum_of(l: Lowering, type_: Expression) -> Expression {
   match type_.form {
     SumType { members } => {
-      mut owner: Id? = None
+      mut owner: Expression? = None
       for member in members {
-        found := head_key(atom_owner(l, type_: member) or { return type_ }) or { return type_ }
+        found := atom_owner(l, type_: member) or { return type_ }
         match owner {
-          Some(known) => if known != found {
+          Some(known) => if !same_type(first: known, second: found) {
             return type_
           },
           None => {
@@ -3644,10 +3675,7 @@ fn sum_of(l: Lowering, type_: Expression) -> Expression {
           },
         }
       }
-      match owner {
-        Some(key) => Expression { type_: None, form: Global { key } },
-        None => type_,
-      }
+      owner or type_
     },
     _ => match atom_owner(l, type_) {
       Some(owner) => owner,
@@ -3674,29 +3702,48 @@ fn distinct_stored_as(l: Lowering, type_: Expression) -> Expression? {
 
 /// The words a sum held in place takes (SPEC.md 10.2): its tag, then the words of its widest member as its block would hold them; 0 for a type that is not one. A member and an atom of such a sum take its words.
 fn sum_in_place(l: Lowering, type_: Expression) -> usize {
-  if l.sum_words.len() == 0 {
+  if l.sum_words.len() == 0 && l.made_words.len() == 0 {
     return 0
   }
-  key := match head_key(sum_of(l, type_)) {
+  owner := sum_of(l, type_)
+  key := match head_key(owner) {
     Some(found) => found,
     None => {
       return 0
     },
   }
-  match l.sum_words.get(key) {
-    Some(words) => words,
-    None => if in_core_module(index: l.index, key, module: "types")
+  match definition_words(l, owner) {
+    0 => if in_core_module(index: l.index, key, module: "types")
       && ["Option", "Some"].contains(name_of(index: l.index, key)) {
       match option_payload(type_) {
-        Some(payload) => match head_key(sum_of(l, type_: payload)) {
-          Some(payload_key) => l.sum_words.get(payload_key) or 0,
-          None => 0,
-        },
+        Some(payload) => definition_words(l, owner: sum_of(l, type_: payload)),
         None => 0,
       }
     } else {
       0
     },
+    words => words,
+  }
+}
+
+/// The words of a sum, as `sum_of` gives it, that its definition or a type function holds in place; 0 for any other type, an option of one included.
+fn definition_words(l: Lowering, owner: Expression) -> usize {
+  key := head_key(owner) or { return 0 }
+  match l.sum_words.get(key) {
+    Some(words) => {
+      return words
+    },
+    None => {},
+  }
+  if l.made_words.len() == 0 || !(entry_of(index: l.index, key) is Some(TypeEntry { .. })) {
+    return 0
+  }
+  match l.index.made.get(identity_of(owner)) {
+    Some(MadeSum { made, .. }) => match made.get(0) {
+      Some(member) => l.made_words.get(member.id) or 0,
+      None => 0,
+    },
+    _ => 0,
   }
 }
 
@@ -3875,6 +3922,7 @@ fn sum_definition_words(mut l: Lowering, key: Id) -> usize {
     _ => return 0,
   }
   mut widest: usize = 0
+  mut needs_block := false
   for member in members {
     match member.form {
       Atom { .. } => {},
@@ -3885,8 +3933,14 @@ fn sum_definition_words(mut l: Lowering, key: Id) -> usize {
             type_: Expression { type_: None, form: Global { key: id } },
             key:   id,
           ) or { return 0 }
-          words := member_words(mut l, member: id, payload)
+          words := member_words(mut l, payload)
           if words == 0 {
+            return 0
+          }
+          needs_block = needs_block
+            || payload.form is RecordType { .. }
+            || word_wrapper_of(mut l, member: id, payload) is InBlock
+          if counted_fields(mut l, payload) > counted_limit() {
             return 0
           }
           if words > widest {
@@ -3898,14 +3952,14 @@ fn sum_definition_words(mut l: Lowering, key: Id) -> usize {
       _ => return 0,
     }
   }
-  if widest == 0 || widest + 1 > sum_limit() {
+  if !needs_block || widest + 1 > sum_limit() {
     return 0
   }
   widest + 1
 }
 
 /// The words a member's block holds after its tag, when a sum held in place may hold it: a record member's fields, else its payload held in a block (`word_wrapper_of`) in its words; 0 when it may not.
-fn member_words(mut l: Lowering, member: Id, payload: Expression) -> usize {
+fn member_words(mut l: Lowering, payload: Expression) -> usize {
   match payload.form {
     RecordType { fields, .. } => {
       for field in fields {
@@ -3916,13 +3970,34 @@ fn member_words(mut l: Lowering, member: Id, payload: Expression) -> usize {
       slot_words(declared_slots(mut l, fields))
     },
     TupleType { .. } => 0,
-    _ => if word_wrapper_of(mut l, member, payload) is InBlock
-      && stored_in_words(mut l, type_: payload) {
+    _ => if stored_in_words(mut l, type_: payload) {
       stored_words(mut l, type_: payload)
     } else {
       0
     },
   }
+}
+
+/// How many counted words a member's contents hold in its block: those of its record's fields, else of the one value it wraps.
+fn counted_fields(mut l: Lowering, payload: Expression) -> usize {
+  match payload.form {
+    RecordType { fields, .. } => counted_among(mut l, types: [field.type_ for field in fields]),
+    _ => counted_among(mut l, types: [payload]),
+  }
+}
+
+/// How many counted words values of `types` hold, each held in place or one word.
+fn counted_among(mut l: Lowering, types: []Expression) -> usize {
+  mut counted: usize = 0
+  for type_ in types {
+    plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
+    if held_words(mut l, type_: plain, depth: 0) > 0 {
+      counted += counted_held(mut l, type_: plain, depth: 0)
+    } else if !plain_scalar(mut l, type_: plain, depth: 0) && counted_word(mut l, type_: plain) {
+      counted += 1
+    }
+  }
+  counted
 }
 
 /// Whether a member of a sum held in place may hold a value of a type in its words: not a wide integer, a vector, nor a sum held in place.
@@ -3950,22 +4025,137 @@ fn stored_words(mut l: Lowering, type_: Expression) -> usize {
   }
 }
 
-/// Fills `sum_words` and `tag_words` for the sum definitions among `types`, then `held` again: a record with a field of a sum held in place is a block, which may let more sums be held in place, until neither changes.
-fn fill_sum_words(mut l: Lowering, types: []Id) {
-  mut rounds: usize = 0
-  while rounds < 4 {
-    rounds += 1
-    mut found: Dict[Id, usize] = Dict {}
-    for key in types {
-      words := sum_definition_words(mut l, key)
-      if words > 0 {
-        mut found.insert(key, value: words)
+/// The words of each made sum whose members are all made, by the key of its first member (`made_words`): its tag and its widest member's fields, 0 when a member's fields can't be held so or it takes more than `sum_limit` words.
+fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
+  mut found: Dict[Id, usize] = Dict {}
+  for made_type in l.index.made.values() {
+    match made_type {
+      MadeSum { members, made } => match made.get(0) {
+        Some(first) => {
+          mut widest: usize = 0
+          mut fits := members.len() == 0
+          for member in made {
+            match member.fields {
+              Some(fields) => {
+                mut types: []Expression = []
+                for field in fields {
+                  fits = fits && stored_in_words(mut l, type_: field.type_)
+                  mut types.push(field.type_)
+                }
+                widest = record_slots(mut l, types) |> slot_words |> widest.max
+              },
+              None => {},
+            }
+          }
+          boxed := match l.index.made_owners.get(first.id) {
+            Some(owner) => match head_key(owner) {
+              Some(key) => l.tagged.contains(key),
+              None => true,
+            },
+            None => true,
+          }
+          mut found.insert(
+            key:   first.id,
+            value: if fits && !boxed && widest > 0 && widest + 1 <= sum_limit() {
+              widest + 1
+            } else {
+              0
+            },
+          )
+        },
+        None => {},
+      },
+      MadeRecord(_) => {},
+    }
+  }
+  found
+}
+
+/// Fills `made_words` for the sums made since it was filled: one held in place in one round and not in the next, as one that reaches itself, is held in blocks.
+fn settle_made_sums(mut l: Lowering) {
+  settled := l.made_words
+  mut refused: Set[Id] = Set {}
+  loop {
+    mut made := made_sum_words(mut l)
+    for first in made.keys() {
+      match settled.get(first) {
+        Some(words) => mut made.insert(key: first, value: words),
+        None => if refused.contains(first) {
+          mut made.insert(key: first, value: 0)
+        },
       }
     }
-    if found == l.sum_words {
+    if made == l.made_words {
+      return
+    }
+    for (first, words) in l.made_words.items() {
+      if words > 0 && made.get(first) != Some(words) {
+        mut refused.insert(first)
+      }
+    }
+    l.made_words = made
+  }
+}
+
+/// Adds to `tag_words` the members of the made sums held in place.
+fn tag_made_members(mut l: Lowering) {
+  for made_type in l.index.made.values() {
+    match made_type {
+      MadeSum { made, .. } => {
+        words := match made.get(0) {
+          Some(first) => l.made_words.get(first.id) or 0,
+          None => 0,
+        }
+        if words > 0 {
+          for member in made {
+            match entry_of(index: l.index, key: member.id) {
+              Some(MemberEntry { tag, .. }) => {
+                mut l.tag_words.insert(key: tag, value: words)
+              },
+              _ => {},
+            }
+          }
+        }
+      },
+      MadeRecord(_) => {},
+    }
+  }
+}
+
+/// Fills `sum_words` and `tag_words` for the sum definitions among `types`, then `held` again: a record with a field of a sum held in place is a block, which may let more sums be held in place, until neither changes. A sum held so in one round and not in the next, as one that reaches itself, is held in blocks from then on (`refused`), so the rounds end.
+fn fill_sum_words(mut l: Lowering, types: []Id) {
+  mut refused: Set[Id] = Set {}
+  loop {
+    mut found: Dict[Id, usize] = Dict {}
+    for key in types {
+      if !refused.contains(key) {
+        words := sum_definition_words(mut l, key)
+        if words > 0 {
+          mut found.insert(key, value: words)
+        }
+      }
+    }
+    mut made := made_sum_words(mut l)
+    for first in made.keys() {
+      if refused.contains(first) {
+        mut made.insert(key: first, value: 0)
+      }
+    }
+    if found == l.sum_words && made == l.made_words {
       break
     }
+    for former in l.sum_words.keys() {
+      if !found.contains(former) {
+        mut refused.insert(former)
+      }
+    }
+    for (first, words) in l.made_words.items() {
+      if words > 0 && made.get(first) != Some(words) {
+        mut refused.insert(first)
+      }
+    }
     l.sum_words = found
+    l.made_words = made
     layouts_forgotten(mut l)
     fill_held(mut l, types)
   }
@@ -3982,6 +4172,7 @@ fn fill_sum_words(mut l: Lowering, types: []Id) {
     }
   }
   l.tag_words = tags
+  tag_made_members(mut l)
   layouts_forgotten(mut l)
 }
 
@@ -3990,14 +4181,14 @@ fn layouts_forgotten(mut l: Lowering) {
   l.answers = StoredAnswers {}
   l.batch = BatchTypes { overlay: l.batch.overlay, machine: Dict {} }
   l.kind_keys = Dict {}
-  l.field_slots = Dict {}
-  l.member_slots = Dict {}
   l.member_shapes = Dict {}
+  l.member_slots = Dict {}
+  l.field_slots = Dict {}
 }
 
 /// The most counted words a record held in place holds: each copy of it counts each of them, where a block is counted once.
 fn counted_limit() -> usize {
-  4
+  1
 }
 
 /// Whether a value of a type is one word that may be the address of a counted block, which a record held in place can hold: a text, an `Int`, a list, a record or tuple held in a block, a sum, a function. Not a channel's end, whose count is the runtime's, nor a type parameter.
@@ -4387,6 +4578,12 @@ fn payload_in_word(mut l: Lowering, type_: Expression) -> Bool {
 
 /// The sum a type is one member of, when it is one (an atom, or a member as `Some(CMark("("))` types it): `Some` of the member is held as `Some` of its sum is, so that the two compare.
 fn atom_owner(l: Lowering, type_: Expression) -> Expression? {
+  match l.index.made_owners.get(head_key(type_)?) {
+    Some(owner) => {
+      return owner
+    },
+    None => {},
+  }
   match entry_of(index: l.index, key: head_key(type_)?) {
     Some(AtomEntry { owner, .. }) => Expression { type_: None, form: Global { key: owner.id } },
     Some(MemberEntry { owner, .. }) => Expression { type_: None, form: Global { key: owner.id } },
@@ -4758,6 +4955,7 @@ fn wrap(mut l: Lowering, mut f: Frame, tag: Int, value: ValueIndex, held: Wrappe
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWideBlock => make_block(mut l, mut f, tag, values: [value]),
     InAggregateBlock { .. } => make_block(mut l, mut f, tag, values: [value]),
+    InVectorBlock { .. } => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
       high := constant(b: mut f.builder, value: 32)
       raised := emit_word_arithmetic(
@@ -4795,6 +4993,12 @@ fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
     InPair => emit_extract_word(b: mut f.builder, gives: Word, aggregate: whole, word: 1),
     InBlock => emit_load(b: mut f.builder, gives: Word, address: whole, offset: 1),
     InWideBlock => emit_load(b: mut f.builder, gives: Wide, address: whole, offset: 1),
+    InVectorBlock { held: vector } => emit_load(
+      b:       mut f.builder,
+      gives:   vector,
+      address: whole,
+      offset:  1,
+    ),
     InAggregateBlock { words } => emit_load(
       b:       mut f.builder,
       gives:   Aggregate { words },
@@ -7225,7 +7429,7 @@ fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
     },
     TupleElement { tuple, index } => {
       base := read_place(mut l, mut f, place: tuple)
-      load_slot(mut f, address: base, slot: element_slot(mut l, tuple, position: index))
+      load_element(mut l, mut f, base, tuple, index, type_: place.type_)
     },
     _ => {
       report(mut l, message: "a place that is not a variable, a field or an element")
@@ -9119,7 +9323,7 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
     },
     TupleElement { tuple, index } => {
       base := lower_expression(mut l, mut f, expression: tuple)
-      load_slot(mut f, address: base, slot: element_slot(mut l, tuple, position: index))
+      load_element(mut l, mut f, base, tuple, index, type_: expression.type_)
     },
     Block { statements, result } => {
       outer := f.open_block
@@ -16507,6 +16711,8 @@ fn made_if_missing(mut l: Lowering, type_: Expression) {
   }
   mut unmade: []Unmade = []
   l.index = made_from(index: l.index, applications: [type_], mut unmade)
+  settle_made_sums(mut l)
+  tag_made_members(mut l)
   report_unmade(mut l, unmade)
 }
 
@@ -17695,6 +17901,12 @@ fn payload_parts(mut l: Lowering, payload: Expression) -> []Part {
 /// The counted words of the blocks of a type's values, by the tag a block holds. Nothing for a type whose blocks the backend does not know the words of.
 fn parts_of(mut l: Lowering, subject: Expression) -> ([]TaggedParts)? {
   made_if_missing(mut l, type_: subject)
+  match made_value(index: l.index, type_: subject) {
+    Some(written) => if written.form is (SumType { .. }) {
+      return parts_of(mut l, subject: written)
+    },
+    None => {},
+  }
   match subject.form {
     TupleType { .. } => Some(
       [TaggedParts { tag: -1, parts: payload_parts(mut l, payload: subject) }],
