@@ -8874,6 +8874,25 @@ fn lower_payload(
         0
       },
     ),
+    "member_count" => constant(b: mut f.builder, value: shapes.len()),
+    "shape_at" => {
+      alike := shapes.get(0) or KEPT_SHAPE
+      if shapes.all(shape -> shape == alike) {
+        return constant(b: mut f.builder, value: alike)
+      }
+      characters := [String.from_code_point(shape) or "" for shape in shapes]
+      table := text_address(mut l, mut f, text: join(parts: characters, separator: ""))
+      header := constant(b: mut f.builder, value: 16)
+      start := operate(mut f, operator: WrappingAdd, left: table, right: header)
+      address := operate(mut f, operator: WrappingAdd, left: start, right: second)
+      emit_load(
+        b:     mut f.builder,
+        gives: Word,
+        address,
+        offset: 0,
+        width:  Narrow { size: 8, signed: false },
+      )
+    },
     "member_shape" => {
       alike := shapes.get(0) or KEPT_SHAPE
       if shapes.all(shape -> shape == alike) {
@@ -12158,7 +12177,13 @@ fn lower_call(
             )
           } else if ["member_shape", "payload_word", "payload_store"].contains(name) {
             lower_payload(mut l, mut f, name, made_sum: subject, values)
-          } else if ["some_in_words", "some_kept", "kept_address"].contains(name) {
+          } else if [
+            "some_in_words",
+            "some_kept",
+            "kept_address",
+            "member_count",
+            "shape_at",
+          ].contains(name) {
             made_sum := type_arguments(subject).get(0) or unknown_type()
             lower_payload(mut l, mut f, name, made_sum, values)
           } else if ["payload_of_word", "payload_at"].contains(name) {

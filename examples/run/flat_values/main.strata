@@ -31,9 +31,34 @@ fn read_back() -> String {
     last = mut tree.push(node: Wide { a: 2, b: at, c: -1, next: last })
   }
   columns := tree.columns() or { return "some node is kept" }
-  mut again: Flat[Chain, Never] = of_columns(columns)
+  read: Flat[Chain, Never] ! ColumnsRefused = of_columns(columns)
+  mut again := read except {
+    _ => return "refused",
+  }
+  mut wild := columns
+  wild.nodes[3] = Node { head: 5, payload: 0 }
+  wild_read: Flat[Chain, Never] ! ColumnsRefused = of_columns(columns: wild)
+  refused := match wild_read {
+    Ok(_) => "kept",
+    Err(why) => if why.reason == UnknownKind {
+      f"unknown kind at {why.node}"
+    } else {
+      "other"
+    },
+  }
+  mut later := columns
+  later.nodes[1] = later.nodes[5]
+  later_read: Flat[Chain, Never] ! ColumnsRefused = of_columns(columns: later)
+  pointing := match later_read {
+    Ok(_) => "kept",
+    Err(why) => if why.reason == ChildNotBefore {
+      f"not before at {why.node}"
+    } else {
+      "other"
+    },
+  }
   again[last] = End
-  f"{length(tree, id: last)} {length(tree: again, id: last)} {length(tree: again, id: last - 1)} {again.len()}"
+  f"{length(tree, id: last)} {length(tree: again, id: last)} {length(tree: again, id: last - 1)} {again.len()} {refused} {pointing}"
 }
 
 /// An expression of numbers.

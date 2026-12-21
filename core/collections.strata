@@ -89,6 +89,17 @@ pub fn some_kept[S](_kept: []S) -> Bool {
   ?primitive
 }
 
+/// How many members the made sum `S` has. The backend gives its code, a constant.
+pub fn member_count[S](_kept: []S) -> s64 where it >= 0 {
+  ?primitive
+}
+
+/// `member_shape` of the member of the made sum `S` at `_place`. The backend gives its code: one load from a table of the members, or a constant where all are alike.
+pub fn shape_at[S](_kept: []S, _place: s64 where 0 <= it) -> s64 where 0 <= it < 128
+  requires _place < member_count(_kept) {
+  ?primitive
+}
+
 /// The first word after the tag of a made sum's value. The backend gives its code.
 pub fn payload_word[S](_value: S) -> s64 {
   ?primitive

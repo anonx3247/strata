@@ -2,6 +2,8 @@
 
 use collections.{
   member_shape,
+  member_count,
+  shape_at,
   ONE_PAYLOAD,
   KEPT_PAYLOAD,
   some_in_words,
@@ -339,15 +341,33 @@ fn shape_of(type_: Type, family: []Type) -> ReferenceShape {
 pub contract StoredReference {
   /// The ids the field holds, `children` the tree's list of children ids.
   fn referenced(self, children: []u32) -> []u32
+  /// Whether the field's ids are all below `bound`, its range within `children`.
+  fn below(self, bound: u32, children: []u32) -> Bool
 }
 
 impl StoredReference for u32 {
   fn referenced(self, children: []u32) -> []u32 {
     [self]
   }
+  fn below(self, bound: u32, children: []u32) -> Bool {
+    self < bound
+  }
 }
 
 impl StoredReference for Children {
+  fn below(self, bound: u32, children: []u32) -> Bool {
+    start := usize(self.start)
+    end := start + usize(self.count)
+    if end > children.len() {
+      return false
+    }
+    for at in start..end {
+      if children[at] >= bound {
+        return false
+      }
+    }
+    true
+  }
   fn referenced(self, children: []u32) -> []u32 {
     start := self.start.to_int()
     [children[at] for at in start..start + self.count.to_int()]
@@ -464,14 +484,108 @@ pub fn empty[T, Kept]() -> Flat[T, Kept] {
 /// A tree's lists that hold plain words alone, to write to a file and map back (`columns`, `of_columns`).
 pub type Columns = { pub nodes: []Node, pub words: []s64, pub children: []u32 }
 
-/// The tree `columns` were taken from, in the same layout of `T`'s kinds. A list with room after its items (`readable`) is kept as it is, a mapped one too; any other is copied.
-pub fn of_columns[T, Kept](columns: Columns) -> Flat[T, Kept] {
-  Flat {
+/// Why `of_columns` refused the columns: `node` the first node refused (0 for `TooManyNodes`).
+pub type ColumnsRefused = { pub node: u32, pub reason: Refusal }
+
+/// What is wrong with a node of the columns, or `Fits`.
+pub type Refusal =
+  /// Nothing.
+  | Fits
+  /// Its kind is none of the tree's.
+  | UnknownKind
+  /// Its head marks another layout than its kind's.
+  | OtherLayout
+  /// Its words reach past `words`.
+  | WordsPast
+  /// It refers to a node not before it, or a list field's range reaches past `children`.
+  | ChildNotBefore
+  /// There are more nodes than a `u32` id names.
+  | TooManyNodes
+
+/// The tree `columns` were taken from, in the same layout of `T`'s kinds, after one pass over the nodes: each kind is one of the tree's, laid out as the kind is, its words within `words`, its list ranges within `children`, and its children before it. A list with room after its items (`readable`) is kept as it is, a mapped one too; any other is copied.
+pub fn of_columns[T, Kept](columns: Columns) -> Flat[T, Kept] ! ColumnsRefused {
+  tree: Flat[T, Kept] = Flat {
     count: word_of(columns.nodes.len()),
     nodes: readable(columns.nodes, ahead: NODES_AHEAD),
     words: readable(columns.words, ahead: WORDS_AHEAD),
     kept: [],
     children: columns.children,
+  }
+  if columns.nodes.len() > 4294967295 {
+    return Err(ColumnsRefused { node: 0, reason: TooManyNodes })
+  }
+  none: Tables[T, Kept] = Tables[T, Kept] { r: [] for r in Rows[T, Kept].fields }
+  mut id: u32 = 0
+  for node in columns.nodes {
+    mut reason := tree.layout_refusal(node)
+    if reason == Fits {
+      reason = tree.references_refusal(id, none)
+    }
+    if reason != Fits {
+      return Err(ColumnsRefused { node: id, reason })
+    }
+    id = id.wrapping_add(1)
+  }
+  Ok(tree)
+}
+
+impl[T, Kept] Flat[T, Kept] {
+  /// What is wrong with `node`: its head is not its kind's layout or its words reach past `words`.
+  fn layout_refusal(self, node: Node) -> Refusal {
+    kind := kind_of(head: node.head)
+    if kind >= member_count(self.kept) {
+      return UnknownKind
+    }
+    shape := shape_at(self.kept, kind)
+    if shape == ONE_PAYLOAD {
+      if node.head != kind {
+        return OtherLayout
+      }
+      return Fits
+    }
+    if shape == KEPT_PAYLOAD {
+      return OtherLayout
+    }
+    width := shape & 15
+    if node.head != kind | width << 16 | IN_WORDS {
+      return OtherLayout
+    }
+    if node.payload < 0 || node.payload > word_of(self.words.len()) - width {
+      return WordsPast
+    }
+    Fits
+  }
+  /// What is wrong with node `id`'s references: when a list field's range reaches past `children` or it refers to a node not before it; `none` the tables with no rows, which give each kind's row type.
+  fn references_refusal(self, id: u32, none: Tables[T, Kept]) -> Refusal {
+    kind := kind_of(head: self.nodes[usize(id)].head)
+    node := self[id]
+    mut place: s64 = 0
+    for k in node_kinds(root: T, kept: Kept) {
+      if place == kind {
+        for table in Tables[T, Kept].fields {
+          if table.name == k.name {
+            row := typed_as(table.get(none), Member { name: k.name, kind: AtomKind }.row_of(node))
+            for f in IdReferences[T, k, Kept].fields {
+              if !f.get(row).below(bound: id, children: self.children) {
+                return ChildNotBefore
+              }
+            }
+            for f in OptionalReferences[T, k, Kept].fields {
+              if !f.get(row).below(bound: id.wrapping_add(1), children: self.children) {
+                return ChildNotBefore
+              }
+            }
+            for f in ListReferences[T, k, Kept].fields {
+              if !f.get(row).below(bound: id, children: self.children) {
+                return ChildNotBefore
+              }
+            }
+          }
+        }
+      }
+      place += 1
+    }
+    Fits
   }
 }
 
