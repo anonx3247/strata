@@ -2377,20 +2377,9 @@ fn declared_name_of(e: Evaluation, key: Id) -> String {
   }
 }
 
-/// Whether a type definition's value is an expression that computes a type while compiling (a type function, SPEC.md 6.7) rather than a type written out.
-pub fn is_type_function_value(value: Expression) -> Bool {
-  value.form is Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. }
-}
-
 /// Whether `key` names a type function (SPEC.md 6.7).
 fn is_type_function(index: Index, key: Id) -> Bool {
-  match entry_of(index, key) {
-    Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { value, .. } => is_type_function_value(value),
-      _ => false,
-    },
-    _ => false,
-  }
+  index.type_functions.contains(key)
 }
 
 /// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.

@@ -14,7 +14,7 @@ use syntax.tree.{
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members, module_at}
 use stored.identity.identity_of
-use stored.evaluate.{made_type, is_type_function_value, Unevaluated}
+use stored.evaluate.{made_type, Unevaluated}
 use syntax.tree.{TypeDefinition, path_of}
 
 /// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
@@ -90,13 +90,7 @@ pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade)
 
 /// Whether a type definition of the program computes its type while compiling.
 fn has_type_functions(index: Index) -> Bool {
-  index.entries.values().any(entry -> match entry {
-    TypeEntry { definition, .. } => match definition.form {
-      TypeDefinition { value, .. } => is_type_function_value(value),
-      _ => false,
-    },
-    _ => false,
-  })
+  index.type_functions.len() > 0
 }
 
 /// Adds to `found` each type function applied under a node, its arguments known (no type parameter among them), the types written on its expressions included.
@@ -141,13 +135,7 @@ pub fn open_applications_in(index: Index, node: Node, mut found: []Expression) {
 pub fn applies_type_function(index: Index, expression: Expression) -> Bool {
   match expression.form {
     TypeApplication { generic, .. } => match generic.form {
-      Global { key } => match entry_of(index, key) {
-        Some(TypeEntry { definition, .. }) => match definition.form {
-          TypeDefinition { value, .. } => is_type_function_value(value),
-          _ => false,
-        },
-        _ => false,
-      },
+      Global { key } => index.type_functions.contains(key),
       _ => false,
     },
     _ => false,
@@ -157,23 +145,17 @@ pub fn applies_type_function(index: Index, expression: Expression) -> Bool {
 /// Whether an expression applies a type function to arguments that name no type parameter, or names one whose parameters are all optional value parameters left out (SPEC.md 6.7).
 fn is_made_application(index: Index, expression: Expression) -> Bool {
   match expression.form {
-    Global { key } => match entry_of(index, key) {
-      Some(TypeEntry { definition, .. }) => match definition.form {
-        TypeDefinition { value, type_parameters, .. } => is_type_function_value(value)
-          && type_parameters.len() > 0,
-        _ => false,
-      },
-      _ => false,
-    },
-    TypeApplication { generic, arguments } => match generic.form {
-      Global { key } => match entry_of(index, key) {
+    Global { key } => index.type_functions.contains(key)
+      && match entry_of(index, key) {
         Some(TypeEntry { definition, .. }) => match definition.form {
-          TypeDefinition { value, .. } => is_type_function_value(value)
-            && arguments.all(argument -> is_closed(type_: argument)),
+          TypeDefinition { type_parameters, .. } => type_parameters.len() > 0,
           _ => false,
         },
         _ => false,
       },
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key } => index.type_functions.contains(key)
+        && arguments.all(argument -> is_closed(type_: argument)),
       _ => false,
     },
     _ => false,

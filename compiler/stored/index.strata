@@ -34,6 +34,10 @@ use syntax.tree.{
   Integer,
   Small,
   Field,
+  RecordLiteral,
+  Construct,
+  If,
+  Match,
 }
 use syntax.program.{Package, modules_of}
 use stored.identity.TypeIdentity
@@ -177,8 +181,15 @@ pub type Index = {
   pub refinement_names: Set[Id] = Set {},
   /// The keys of the `distinct` types (SPEC.md 10.2).
   pub distinct_names: Set[Id] = Set {},
+  /// The keys of the type definitions whose value is a type function (SPEC.md 6.7).
+  pub type_functions: Set[Id] = Set {},
   /// The tag the next member a type function makes takes (SPEC.md 6.7): one past every tag given.
   pub next_tag: Int = 2,
+}
+
+/// Whether a type definition's value is an expression that computes a type while compiling (a type function, SPEC.md 6.7) rather than a type written out.
+pub fn is_type_function_value(value: Expression) -> Bool {
+  value.form is Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. }
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
@@ -637,8 +648,13 @@ pub fn build_index(_packages: []Package) -> Index {
     }
     match entry {
       TypeEntry { definition, .. } => match definition.form {
-        TypeDefinition { distinct_: is_distinct, .. } => if is_distinct {
-          mut index.distinct_names.insert(key)
+        TypeDefinition { distinct_: is_distinct, value, .. } => {
+          if is_distinct {
+            mut index.distinct_names.insert(key)
+          }
+          if is_type_function_value(value) {
+            mut index.type_functions.insert(key)
+          }
         },
         _ => {},
       },
