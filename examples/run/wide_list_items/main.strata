@@ -1,0 +1,32 @@
+//! Integers wider than a word as list items, in a dict and in a closure: each item takes its 128 bits.
+
+use std.io.Console
+
+type Slot = { coefficient: s128 }
+
+fn main(cap console: Console) {
+  mut xs: []s128 = []
+  mut xs.push(170141183460469231731687303715884105727)
+  mut xs.push(-5)
+  console.print(f"{xs.item(0)} {xs.item(1)} {xs.len()}")
+  values: []s128 = [0, 1, -1]
+  for x in values {
+    console.print(f"{x}")
+  }
+  mut d: Dict[s64, s128] = Dict {}
+  mut d.insert(key: 1, value: 170141183460469231731687303715884105727)
+  console.print(f"{d.get(1) or 0}")
+  mut us: []u128 = [340282366920938463463374607431768211455, 7]
+  us[1] = 9
+  console.print(f"{us.item(0)} {us.item(1)}")
+  times: s128 = 170141183460469231731687303715
+  slots := [Slot { coefficient: 3 }, Slot { coefficient: -2 }]
+  scaled := [Slot { coefficient: slot.coefficient * times } for slot in slots]
+  for slot in scaled {
+    console.print(f"{slot.coefficient}")
+  }
+  for shift in [0, 1, 5] {
+    wide: u128 = 1
+    console.print(f"{wide << shift}")
+  }
+}

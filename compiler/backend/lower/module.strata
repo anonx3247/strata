@@ -2501,7 +2501,9 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     return ListItem { width: Whole, bit_width: 1, signed: false }
   }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
-    Some(kind) => if kind.width >= 64 {
+    Some(kind) => if kind.width > 64 {
+      ListItem { width: Whole, bit_width: 128, signed: false }
+    } else if kind.width == 64 {
       ListItem { width: Whole, bit_width: 64, signed: false }
     } else if kind.width == 8 || kind.width == 16 || kind.width == 32 {
       ListItem {
