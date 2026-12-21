@@ -3251,13 +3251,17 @@ pub fn calls_named(code: Code, at: usize, name: String) -> Bool {
 }
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
-/// A counted routine as the cache keeps it: the file it belongs in (`module`), its key, and its bytes, or where they are in the files read (`place`) when it was taken from there.
+/// A counted routine as the cache keeps it: the file it belongs in (`module`), its key, and its counting (`counted`), or where its bytes are in the files read (`place`) when it was taken from there.
 pub type KeptEntry = {
-  pub module: String,
-  pub key:    String,
-  pub bytes:  []u8,
-  pub place:  KeptPlace? = None,
+  pub module:  String,
+  pub key:     String,
+  pub counted: KeptCounted? = None,
+  pub place:   KeptPlace? = None,
 }
+
+/// A routine as kept: its code with its texts and integers numbered in the order it reads them, and those texts and integers.
+pub derive TreeEncode, TreeDecode for
+type KeptCounted = { pub code: Code, pub texts: []String, pub integers: []Int }
 
 /// Where a kept instance's bytes are: in which file read, from where, how many.
 pub type KeptPlace = { pub file: usize, pub at: usize, pub length: usize }

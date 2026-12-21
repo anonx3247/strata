@@ -28,6 +28,7 @@ use backend.mir.unwinding.{routine_cleanups, program_unwinds, Unwinds}
 use backend.mir.{
   set_first,
   KeptEntry,
+  KeptCounted,
   KeptPlace,
   CountedWord,
   Whole,
@@ -707,14 +708,14 @@ fn counted_or_kept(running: KeptCountingRun, position: usize, function: Code) ->
         if !running.kept.checks {
           return CountedOrKept {
             code,
-            entry: KeptEntry { module: shard, key, bytes: [], place: place },
+            entry: KeptEntry { module: shard, key, place: place },
             differs: false,
           }
         }
         fresh := counted_at(counting: running.counting, position, function)
         return CountedOrKept {
           code: fresh,
-          entry: KeptEntry { module: shard, key, bytes: [], place: place },
+          entry: KeptEntry { module: shard, key, place: place },
           differs: encoded(value: fresh) != encoded(value: code),
         }
       },
@@ -729,21 +730,15 @@ fn counted_or_kept(running: KeptCountingRun, position: usize, function: Code) ->
     entry: KeptEntry {
       module: shard,
       key,
-      bytes: encoded(
-        value: KeptCounted {
-          code: counted_local,
-          texts: [running.texts.get(text) or "" for text in counted_addresses.texts],
-          integers: [running.integers.get(integer) or 0 for integer in counted_addresses.integers],
-        },
-      ),
+      counted: KeptCounted {
+        code: counted_local,
+        texts: [running.texts.get(text) or "" for text in counted_addresses.texts],
+        integers: [running.integers.get(integer) or 0 for integer in counted_addresses.integers],
+      },
     },
     differs: false,
   }
 }
-
-/// A routine as kept: its code with its texts and integers numbered in the order it reads them, and those texts and integers.
-derive TreeEncode, TreeDecode for
-type KeptCounted = { code: Code, texts: []String, integers: []Int }
 
 /// The texts and integers a routine reads, in the order it reads them.
 derive TreeEncode for

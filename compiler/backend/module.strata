@@ -70,7 +70,7 @@ use backend.llvm.link.{
 }
 use bytes.word_hash.bytes_hash
 use stored.index.Index
-use syntax.codec.{TreeWriter, put_number, put_bytes}
+use syntax.codec.{TreeWriter, put_number, put_bytes, encoded}
 use bytes.read_count
 use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
 
@@ -223,14 +223,23 @@ fn kept_cache(settings: []String, cap disk: Files, cap process: Process) -> Kept
 
 /// The bytes of a file of kept routines, `entries`, those taken from a file read found in `files`: for each routine, its key's length and bytes, then its bytes' length and bytes.
 fn kept_file_bytes(entries: []KeptEntry, files: [][]u8) -> []u8 {
+  mut keys: []String = []
+  mut parts: [][]u8 = []
   mut room: usize = 0
   for entry in entries {
-    room += entry.key.byte_len()
-      + 20
-      + match entry.place {
-        Some(place) => place.length,
-        None => entry.bytes.len(),
-      }
+    bytes := match entry.place {
+      Some(place) => match files.get(place.file) {
+        Some(file) => file.slice(from: place.at, to: place.at + place.length),
+        None => continue,
+      },
+      None => match entry.counted {
+        Some(counted) => encoded(value: counted),
+        None => continue,
+      },
+    }
+    room += entry.key.byte_len() + 20 + bytes.len()
+    mut keys.push(entry.key)
+    mut parts.push(bytes)
   }
   mut writer := TreeWriter {
     out: list_with_room(room),
@@ -239,16 +248,11 @@ fn kept_file_bytes(entries: []KeptEntry, files: [][]u8) -> []u8 {
     key_names: Dict {},
     types: Dict {},
   }
-  for entry in entries {
-    bytes := match entry.place {
-      Some(place) => match files.get(place.file) {
-        Some(file) => file.slice(from: place.at, to: place.at + place.length),
-        None => continue,
-      },
-      None => entry.bytes,
-    }
-    put_number(mut writer, value: u64(entry.key.byte_len()))
-    put_bytes(mut writer, bytes: entry.key.bytes())
+  for at in 0..keys.len() {
+    key := keys.item(at)
+    bytes := parts.item(at)
+    put_number(mut writer, value: u64(key.byte_len()))
+    put_bytes(mut writer, bytes: key.bytes())
     put_number(mut writer, value: u64(bytes.len()))
     put_bytes(mut writer, bytes)
   }
@@ -849,12 +853,46 @@ fn write_and_link(
   counted := finished_program(lowered, checks_mir, kept: kept_counting.counting) except problems {
     return problems
   }
-  write_kept(
-    files: kept_counting.files,
-    read:  kept_counting.counting.files,
-    found: counted.kept_counted,
-    cap disk,
-  )
+  found: Arc[[]KeptEntry] = arc {
+    counted.kept_counted
+  }
+  scope {
+    writing: Task[()] = spawn write_kept(
+      files: kept_counting.files.copy(),
+      read:  kept_counting.counting.files.copy(),
+      found: found.held(),
+      cap disk,
+    )
+    linked := counted_linked(
+      counted: Program { ...counted, kept_counted: [] },
+      runtime_path,
+      output,
+      task_stack,
+      libraries,
+      release,
+      optimizes_code,
+      hot_functions,
+      emits_llvm,
+      cap disk,
+      cap process,
+    )
+    await writing
+    linked
+  }
+}
+
+/// `write_and_link` once the program is counted: the counted program finished, built and linked as `output`.
+fn counted_linked(
+  counted: Program,
+  runtime_path, output: String,
+  task_stack: Int,
+  libraries: []String,
+  release, optimizes_code: Bool,
+  hot_functions: []String,
+  emits_llvm: Bool,
+  cap disk: Files,
+  cap process: Process,
+) -> Program ! []Report {
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
