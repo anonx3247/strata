@@ -77,16 +77,16 @@ pub fn type_keys(type_: Expression) -> Set[Id] {
   found
 }
 
-/// The keys of the type definitions and sum members whose layout may hang on one of `changed`: those, and each that names one of them, at any depth.
+/// The keys of the type definitions and sum members whose layout may hang on one of `changed`: those, each that names one of them, and each member of a sum reached, at any depth.
 pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   mut types: []TypeDefinitionKey = []
   for (key, entry) in index.entries.items() {
     match entry {
       TypeEntry { definition, .. } => {
-        mut types.push(TypeDefinitionKey { key, node: DefinitionNode(definition) })
+        mut types.push(TypeDefinitionKey { key, node: DefinitionNode(definition), owner: None })
       },
-      MemberEntry { inner, .. } => {
-        mut types.push(TypeDefinitionKey { key, node: ExpressionNode(inner) })
+      MemberEntry { inner, owner, .. } => {
+        mut types.push(TypeDefinitionKey { key, node: ExpressionNode(inner), owner: owner.id })
       },
       _ => {},
     }
@@ -96,7 +96,12 @@ pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   while grew {
     grew = false
     for type_ in types {
-      if !reached.contains(type_.key) && mentions(node: type_.node, keys: reached) {
+      if !reached.contains(type_.key)
+        && (mentions(node: type_.node, keys: reached)
+          || match type_.owner {
+            Some(owner) => reached.contains(owner),
+            None => false,
+          }) {
         mut reached.insert(type_.key)
         grew = true
       }
@@ -105,8 +110,8 @@ pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   reached
 }
 
-/// A type definition or a sum's member, with its key: the node its layout is read from.
-type TypeDefinitionKey = { key: Id, node: Node }
+/// A type definition or a sum's member, with its key: the node its layout is read from, and a member's sum.
+type TypeDefinitionKey = { key: Id, node: Node, owner: Id? }
 
 /// The ids of the top-level definitions of the program that name one of `reached`.
 pub fn reached_definitions(index: Index, reached: Set[Id]) -> Set[Id] {
