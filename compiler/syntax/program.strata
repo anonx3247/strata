@@ -1,5 +1,6 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
+use syntax.codec.{TreeEncode, TreeDecode}
 use syntax.flat.FlatDefinition
 use syntax.tree.{
   Expression,
@@ -64,7 +65,8 @@ pub type PackageModule = {
 }
 
 /// Something wrong at a byte offset of a module's text.
-pub type Problem = {
+pub derive TreeEncode, TreeDecode for
+type Problem = {
   pub module:   ModulePath,
   pub position: usize,
   pub message:  String,
@@ -72,7 +74,8 @@ pub type Problem = {
 }
 
 /// What a command can act on in a problem: a function `check` refuses because it only builds a value from its parameters (SPEC.md 6.4), or any other.
-pub type ProblemKind =
+pub derive TreeEncode, TreeDecode for
+type ProblemKind =
   | OnlyBuildsValue { pub function: Id }
   | Other
 

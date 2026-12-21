@@ -1,5 +1,6 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
+use syntax.codec.{TreeEncode, TreeDecode, TreeWriter, TreeReader, TreeDecodeError}
 use backend.mir.slot_flow.{
   SlotRows,
   empty_rows,
@@ -12,7 +13,8 @@ use backend.mir.slot_flow.{
 }
 
 /// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, SIMD lanes, or nothing.
-pub type ValueType =
+pub derive TreeEncode, TreeDecode for
+type ValueType =
   | Word
   | Wide
   /// `words` words, at least 2. A counted aggregate's kind names the counted words it holds in the program's `aggregate_parts`.
@@ -23,13 +25,15 @@ pub type ValueType =
   | Nothing
 
 /// What one lane of a vector holds: a machine integer of `width` bits (8, 16, 32 or 64), signed or not; a float of `width` bits (32 or 64); or a truth bit, a mask's lane.
-pub type Lane =
+pub derive TreeEncode, TreeDecode for
+type Lane =
   | IntegerLane { pub width: usize, pub signed: Bool }
   | FloatLane { pub width: usize }
   | MaskLane
 
 /// What an `OnVectors` instruction does, lane by lane unless it says otherwise. Integer lanes wrap; signedness and floats come from the lanes' type.
-pub type VectorOperator =
+pub derive TreeEncode, TreeDecode for
+type VectorOperator =
   /// One word in every lane (a float lane's word holds a double): the instruction's vector type.
   | Splat
   /// Lane `i` holds `i`.
@@ -99,7 +103,8 @@ impl Indexed for SlotIndex {
   }
 }
 
-pub type ArithmeticOperator =
+pub derive TreeEncode, TreeDecode for
+type ArithmeticOperator =
   | WrappingAdd
   | WrappingSubtract
   | WrappingMultiply
@@ -120,7 +125,8 @@ pub type ArithmeticOperator =
   /// The quotient of two doubles.
   | FloatDivide
 
-pub type Comparison =
+pub derive TreeEncode, TreeDecode for
+type Comparison =
   | Equal
   | NotEqual
   | LessSigned
@@ -133,14 +139,16 @@ pub type Comparison =
   | FloatLessOrEqual
 
 /// Whether a word is counted (SPEC.md 10.1). A `Plain` word is never the address of a counted block as far as its routine goes: an integer, a bit pattern, an atom's tag, an address the code manages by hand, a text of the program. A `Counted` word may be the address of a block; `release` names the routine that takes one holder from a value of its type, and frees the block and lets go of what it holds when none is left.
-pub type Kind =
+pub derive TreeEncode, TreeDecode for
+type Kind =
   | Plain
   | Counted { pub release: String }
   /// Counted, released by the routine whose address the value `release` of the routine holds: one routine shared by many types gives each its own release through a value (a `DropBy`).
   | CountedBy { pub release: ValueIndex }
 
 /// How many bytes a `Load` or `Store` moves, and how they become the word the routine holds.
-pub type MemoryWidth =
+pub derive TreeEncode, TreeDecode for
+type MemoryWidth =
   /// The whole value of the instruction's type: a word, or a wide integer in two words.
   | Whole
   /// An integer of `size` (8, 16 or 32) bits, held in a word extended by its sign when `signed`, else by zeros.
@@ -150,7 +158,8 @@ pub type MemoryWidth =
   /// A whole word at an address that may lie on any byte.
   | Unaligned
 
-pub type Operation =
+pub derive TreeEncode, TreeDecode for
+type Operation =
   /// The integer `value`, of the type the instruction gives: a word or a wide integer.
   | IntegerConstant(Int)
   /// A word as a wide integer, extended by its sign or by zeros.
@@ -239,10 +248,12 @@ pub type Operation =
   | DropBy { pub value: ValueIndex, pub release: ValueIndex }
 
 /// An instruction: the value it defines, that value's type, and what it does.
-pub type Instruction = { pub defines: ValueIndex, pub gives: ValueType, pub operation: Operation }
+pub derive TreeEncode, TreeDecode for
+type Instruction = { pub defines: ValueIndex, pub gives: ValueType, pub operation: Operation }
 
 /// How a block ends.
-pub type Terminator =
+pub derive TreeEncode, TreeDecode for
+type Terminator =
   | Jump(BlockIndex)
   | Branch { pub condition: ValueIndex, pub then: BlockIndex, pub otherwise: BlockIndex }
   | ReturnValue(ValueIndex)
@@ -250,9 +261,11 @@ pub type Terminator =
   /// After a call that never returns.
   | Unreachable
 
-pub type BasicBlock = { pub instructions: []Instruction, pub end: Terminator }
+pub derive TreeEncode, TreeDecode for
+type BasicBlock = { pub instructions: []Instruction, pub end: Terminator }
 
-pub type Routine = {
+pub derive TreeEncode, TreeDecode for
+type Routine = {
   pub name:       String,
   pub parameters: []ValueType,
   pub result:     ValueType,
@@ -289,10 +302,12 @@ pub type Routine = {
 }
 
 /// What a landing pad lets go of: one holder for each of `drops`, of a value, and for each of `slots`, of what a counted slot holds.
-pub type Cleanup = { pub dups: []CleanupDrop, pub drops: []CleanupDrop, pub slots: []CleanupDrop }
+pub derive TreeEncode, TreeDecode for
+type Cleanup = { pub dups: []CleanupDrop, pub drops: []CleanupDrop, pub slots: []CleanupDrop }
 
 /// One holder a landing pad drops, or gives first: of the value or slot `held`, or of its word `word` when it is an aggregate, released by `release`.
-pub type CleanupDrop = {
+pub derive TreeEncode, TreeDecode for
+type CleanupDrop = {
   pub held:    usize,
   pub word:    usize?,
   pub release: String,
@@ -301,7 +316,8 @@ pub type CleanupDrop = {
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
-pub type ForeignFunction = {
+pub derive TreeEncode, TreeDecode for
+type ForeignFunction = {
   pub name:       String,
   pub parameters: []ValueType,
   pub result:     ValueType,
@@ -309,7 +325,8 @@ pub type ForeignFunction = {
 }
 
 /// A C scalar type, as a foreign function's parameter or result has it.
-pub type CScalar =
+pub derive TreeEncode, TreeDecode for
+type CScalar =
   /// `int8_t` … `uint64_t`: `width` of 8, 16, 32 or 64; read back sign-extended when `signed`.
   | CInteger { pub width: u8, pub signed: Bool }
   /// `_Float16`, `float` or `double`: `width` of 16, 32 or 64.
@@ -322,7 +339,8 @@ pub type CScalar =
   | CPointer
 
 /// How one word crosses to a C function, or comes back from it.
-pub type CPassing =
+pub derive TreeEncode, TreeDecode for
+type CPassing =
   /// The word converted to the scalar.
   | ByValue(CScalar)
   /// The word is the address of a word slot: C gets a pointer to a scalar copied from the slot, copied back after the call (a `mut` parameter).
@@ -337,10 +355,12 @@ pub type CPassing =
   | StructResult(CStruct)
 
 /// A C struct, laid out as C lays it out: its fields in order.
-pub type CStruct = { pub fields: []CField }
+pub derive TreeEncode, TreeDecode for
+type CStruct = { pub fields: []CField }
 
 /// A field of a C struct: a scalar, or a struct held inside it.
-pub type CField =
+pub derive TreeEncode, TreeDecode for
+type CField =
   | CLeaf(CScalar)
   | CNested(CStruct)
 
@@ -359,7 +379,8 @@ pub fn struct_leaves(_struct: CStruct) -> []CScalar {
 }
 
 /// The C signature a foreign routine converts words to: one passing for each word it takes.
-pub type Crossing = { pub symbol: String, pub parameters: []CPassing, pub result: CPassing }
+pub derive TreeEncode, TreeDecode for
+type Crossing = { pub symbol: String, pub parameters: []CPassing, pub result: CPassing }
 
 /// A crossing passes nothing through a slot as its result.
 law result_is_no_slot(crossing: Crossing)
@@ -368,7 +389,8 @@ law result_is_no_slot(crossing: Crossing)
     && !(crossing.result is StructThroughPointer(_))
 
 /// Which operation an instruction is: one for each kind of `Operation`.
-pub type Opcode =
+pub derive TreeEncode, TreeDecode for
+type Opcode =
   | IntegerConstantOpcode
   | ExtendOpcode
   | TruncateOpcode
@@ -409,7 +431,8 @@ pub type Opcode =
   | DropByOpcode
 
 /// How a block ends: one for each kind of `Terminator`.
-pub type Ending =
+pub derive TreeEncode, TreeDecode for
+type Ending =
   | JumpEnding
   | BranchEnding
   | ReturnValueEnding
@@ -417,20 +440,23 @@ pub type Ending =
   | UnreachableEnding
 
 /// What lowering knows of who holds a value: nothing yet, a holder of its own (a call's result, a value built here), one the routine borrows (a parameter it does not keep), or one lent out of another value (`lent_from`), good while that value is.
-pub type ValueMark =
+pub derive TreeEncode, TreeDecode for
+type ValueMark =
   | UnmarkedValue
   | OwnedValue
   | BorrowedValue
   | LentValue
 
 /// What lowering knows of a slot: nothing yet, a variable of the source, or a temporary lowering made.
-pub type SlotMark =
+pub derive TreeEncode, TreeDecode for
+type SlotMark =
   | UnmarkedSlot
   | VariableSlot
   | TemporarySlot
 
 /// A routine as arrays. Instruction `i` is `opcodes[i]` with its fields in `defines[i]`, `gives[i]` (a number in `types`), `first[i]`, `second[i]`, `third[i]` and `detail[i]`; what each opcode keeps where is `operation_at`'s. A list of values an instruction takes is `count` numbers of `extra` from `start`; an `Int` is a number in `constants`, a name one in `names`, an operator, comparison or width one in its own list. Block `b` holds the instructions `block_start[b]` up to `block_end[b]` and ends as `endings[b]` with its fields in `end_first[b]`, `end_second[b]` and `end_third[b]`. A kind is 0 for `Plain`, else one more than the number of its release routine in `names`. `header` is the routine with no blocks and no kinds: its other fields.
-pub type Code = {
+pub derive TreeEncode, TreeDecode for
+type Code = {
   pub header:             Routine,
   pub opcodes:            []Opcode,
   pub words:              []usize,
@@ -462,8 +488,10 @@ pub type Code = {
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
 pub type Program = {
   pub functions: []Code,
-  pub externs:   []ForeignFunction,
-  pub texts:     []String,
+  /// The instances lowering kept, by their module's path and their key (`backend.lower.KeptLowering`), for the cache to write.
+  pub kept_lowered: Dict[String, Dict[String, []u8]] = Dict {},
+  pub externs:      []ForeignFunction,
+  pub texts:        []String,
   /// The non-negative integers literals write that a word can't hold, each made once, before the program runs.
   pub integers: []Int,
   pub entry:    String,
@@ -480,7 +508,8 @@ pub type Program = {
 }
 
 /// A counted word of an aggregate: its position among the aggregate's words, and the routine that releases it.
-pub type CountedWord = { pub word: usize, pub release: String }
+pub derive TreeEncode, TreeDecode for
+type CountedWord = { pub word: usize, pub release: String }
 
 /// The routines of a program, decoded: what the laws are stated over.
 pub fn routines_of(program: Program) -> []Routine {
@@ -1526,7 +1555,8 @@ law routines_balance(program: Program where well_formed(it), routine: Routine)
   )
 
 /// An operation whose exact result an `Overflows` asks about.
-pub type OverflowOperator =
+pub derive TreeEncode, TreeDecode for
+type OverflowOperator =
   | AddOverflows
   | SubtractOverflows
   | MultiplyOverflows
@@ -3193,4 +3223,43 @@ pub fn set_first(mut code: Code, at, value: usize) {
 /// Whether instruction `at` calls the routine named `name`.
 pub fn calls_named(code: Code, at: usize, name: String) -> Bool {
   opcode_at(code, at) == CallNamedOpcode && name_at(code, number: first_of(code, at)) == name
+}
+
+/// A value's index is written as its number.
+impl TreeEncode for ValueIndex {
+  fn encode(self, mut writer: TreeWriter) {
+    self.value.encode(mut writer)
+  }
+}
+
+impl TreeDecode for ValueIndex {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(ValueIndex(usize.decode(mut reader)!))
+  }
+}
+
+/// A block's index is written as its number.
+impl TreeEncode for BlockIndex {
+  fn encode(self, mut writer: TreeWriter) {
+    self.value.encode(mut writer)
+  }
+}
+
+impl TreeDecode for BlockIndex {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(BlockIndex(usize.decode(mut reader)!))
+  }
+}
+
+/// A slot's index is written as its number.
+impl TreeEncode for SlotIndex {
+  fn encode(self, mut writer: TreeWriter) {
+    self.value.encode(mut writer)
+  }
+}
+
+impl TreeDecode for SlotIndex {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(SlotIndex(usize.decode(mut reader)!))
+  }
 }

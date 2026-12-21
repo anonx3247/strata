@@ -21,6 +21,10 @@ use backend.mir.{
   decode,
 }
 use backend.lower.{
+  KeptLowering,
+  KeptFile,
+  encoded,
+  kept_file_of,
   lower_program,
   lower_tests,
   LoweredTest,
@@ -41,7 +45,8 @@ use backend.mir.library.{
   layouts_text,
 }
 use bytes.sha256.{sha256, hexadecimal}
-use storage.hashes.definitions_hash
+use storage.hashes.{definitions_hash, interfaces_hash}
+use storage.store.PackageFiles
 use std.process.program_identity
 use backend.mir.alike.alike_merged
 use backend.mir.shared.bodies_shared
@@ -67,7 +72,7 @@ use backend.llvm.link.{
   runtime_sources,
 }
 use bytes.word_hash.bytes_hash
-use stored.index.Index
+use stored.index.{Index, module_text}
 use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8); `lowering_done` is answered once the program is lowered; `index` is `lowering_index(packages)` when given. Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
@@ -86,6 +91,7 @@ pub fn build_llvm(
   emits_llvm: Bool = false,
   lowering_done: Reply[()]? = None,
   index: Index? = None,
+  sources: []PackageFiles = [],
   cap disk: Files,
   cap process: Process,
 ) -> Program? ! []Report {
@@ -124,6 +130,16 @@ pub fn build_llvm(
     },
     None => {},
   }
+  kept := kept_cache(
+    packages,
+    sources,
+    settings: [
+      f"invariants {checks_invariants} release {release} debug {debug} allocations {notes_allocations}",
+    ]
+      + left_out.to_list().sorted(),
+    cap disk,
+    cap process,
+  )
   lowered := match lower_program(
     packages,
     left_out,
@@ -132,6 +148,7 @@ pub fn build_llvm(
     debug,
     made_index: index,
     notes_allocations,
+    kept: kept.lowering,
   ) {
     Ok(found) => found,
     Err(problems) => {
@@ -142,6 +159,7 @@ pub fn build_llvm(
       return messages
     },
   }
+  write_kept(kept, found: lowered.kept_lowered, cap disk)
   spent("lower to MIR")
   match lowering_done {
     Some(reply) => reply.send(()),
@@ -166,6 +184,81 @@ pub fn build_llvm(
     None => {},
   }
   Ok(Some(finished))
+}
+
+/// The lowering kept by earlier builds that a build may take (`KeptLowering`), read from `~/.cache/strata/lowered/`, and the file each module's instances are kept in there.
+type KeptCache = { lowering: KeptLowering, files: Dict[String, String] }
+
+/// The kept lowering of the modules of `sources`: one file a module, named by the hash of the compiler's identity, `settings`, the program's interfaces (`interfaces_hash`), the module's path and its text. Nothing is kept without `HOME` or `sources`, or with `$STRATA_STORE=off`. `$STRATA_CHECK_KEPT` lowers each kept instance again and compares.
+fn kept_cache(
+  packages: []Package,
+  sources: []PackageFiles,
+  settings: []String,
+  cap disk: Files,
+  cap process: Process,
+) -> KeptCache {
+  nothing := KeptCache { lowering: KeptLowering {}, files: Dict {} }
+  if sources.len() == 0 || process.variable("STRATA_STORE") == Some("off") {
+    return nothing
+  }
+  home := process.variable("HOME") or { return nothing }
+  folder := home + "/.cache/strata/lowered"
+  _ := disk.make_folder(home + "/.cache")
+  _ := disk.make_folder(home + "/.cache/strata")
+  _ := disk.make_folder(folder)
+  written := [f"{program_identity()}", hexadecimal(interfaces_hash(packages))] + settings
+  key := join(parts: written, separator: "\n").bytes() |> sha256 |> hexadecimal
+  mut modules: Dict[String, String] = Dict {}
+  mut files: Dict[String, String] = Dict {}
+  mut entries: Dict[String, []u8] = Dict {}
+  for package in sources {
+    for source in package.texts {
+      path := module_text(source.path)
+      text_hash := source.text.bytes() |> sha256 |> hexadecimal
+      mut modules.insert(key: path, value: text_hash)
+      file := folder + "/" + hexadecimal(sha256((key + "\n" + path + "\n" + text_hash).bytes()))
+      mut files.insert(key: path, value: file)
+      match disk.read_bytes(file) {
+        Ok(bytes) => {
+          match kept_file_of(bytes) {
+            Some(found) => {
+              for (entry, value) in found.entries.items() {
+                mut entries.insert(key: entry, value)
+              }
+            },
+            None => {},
+          }
+        },
+        Err(_) => {},
+      }
+    }
+  }
+  KeptCache {
+    lowering: KeptLowering {
+      key,
+      modules,
+      entries,
+      checks: process.variable("STRATA_CHECK_KEPT") != None,
+    },
+    files,
+  }
+}
+
+/// Writes the instances `found` kept, a module's in its file, where they are not all there already.
+fn write_kept(kept: KeptCache, found: Dict[String, Dict[String, []u8]], cap disk: Files) {
+  for (module, entries) in found.items() {
+    file := kept.files.get(module) or continue
+    if entries.keys().all(entry -> kept.lowering.entries.contains(entry)) {
+      continue
+    }
+    partial := file + ".partial"
+    match disk.write_bytes(path: partial, contents: encoded(value: KeptFile { entries })) {
+      Ok(_) => {
+        _ := disk.rename(from: partial, to: file)
+      },
+      Err(_) => {},
+    }
+  }
 }
 
 /// The key of a build of `packages` as `build_llvm` makes it: the SHA-256, in hexadecimal, of every package's store key (`definitions_hash` when read from no store), the running compiler's identity, the runtime's sources, the linker's settings and the options; "" when the runtime cannot be read.
