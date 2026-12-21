@@ -6,6 +6,8 @@ use solver_system.SolverSystem
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{
+  TypeIndex,
+  type_tree,
   node_index,
   Id,
   Definition,
@@ -149,10 +151,11 @@ fn operators_of(program: []Package) -> Operators {
 fn operation(
   operators: Operators,
   name: String,
+  types: []Expression,
   left, right: Expression,
-  result: Expression?,
+  result: TypeIndex?,
 ) -> Expression? {
-  operand_type := left.type_?
+  operand_type := type_tree(types, place: left.type_)?
   type_key := match operand_type.form {
     Global { key } => key,
     _ => return None,
@@ -210,23 +213,23 @@ fn add_candidate(mut found: []Expression, candidate: Expression?) {
 }
 
 /// The candidates a condition gives: for each part joined by `&&` that is one comparison, the comparison made non-strict, which still holds when the loop ends.
-fn condition_candidates(operators: Operators, condition: Expression, mut found: []Expression) {
+fn condition_candidates(operators: Operators, types: []Expression, condition: Expression, mut found: []Expression) {
   truth := condition.type_
   match condition.form {
     And { left, right } => {
-      condition_candidates(operators, condition: left, mut found)
-      condition_candidates(operators, condition: right, mut found)
+      condition_candidates(operators, types, condition: left, mut found)
+      condition_candidates(operators, types, condition: right, mut found)
     },
     Not { value } => if method_name(operators, call: value) == "eq" {
       match operands_of(value) {
         Some((left, right)) => {
           add_candidate(
             mut found,
-            candidate: operation(operators, name: "le", left, right, result: truth),
+            candidate: operation(operators, name: "le", types, left, right, result: truth),
           )
           add_candidate(
             mut found,
-            candidate: operation(operators, name: "ge", left, right, result: truth),
+            candidate: operation(operators, name: "ge", types, left, right, result: truth),
           )
         },
         None => (),
@@ -238,7 +241,7 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
       if operator == "lt" {
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "le", left, right, result: truth),
+          candidate: operation(operators, name: "le", types, left, right, result: truth),
         )
       } else if operator == "le" {
         add_candidate(
@@ -246,10 +249,12 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
           candidate: operation(
             operators,
             name: "le",
+            types,
             left,
             right:  operation(
               operators,
               name:   "add",
+              types,
               left:   right,
               right:  number_like(operand: right, number: 1),
               result: right.type_,
@@ -260,7 +265,7 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
       } else if operator == "gt" {
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "ge", left, right, result: truth),
+          candidate: operation(operators, name: "ge", types, left, right, result: truth),
         )
       } else if operator == "ge" {
         add_candidate(
@@ -268,10 +273,12 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
           candidate: operation(
             operators,
             name: "ge",
+            types,
             left,
             right:  operation(
               operators,
               name:   "sub",
+              types,
               left:   right,
               right:  number_like(operand: right, number: 1),
               result: right.type_,
@@ -323,7 +330,7 @@ fn bound_value(ordered: []Node, binder: usize) -> Expression? {
 }
 
 /// The candidates of a loop: from its condition, then for each variable its body assigns.
-fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) -> []Expression {
+fn loop_candidates(operators: Operators, types: []Expression, ordered: []Node, statement: Statement) -> []Expression {
   mut found: []Expression = []
   (condition, body) := match statement {
     While { condition, body, .. } => (condition, body),
@@ -333,7 +340,7 @@ fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) 
     return found
   }
   truth := condition.type_
-  condition_candidates(operators, condition, mut found)
+  condition_candidates(operators, types, condition, mut found)
   mut variables: []Expression = []
   assigned_in(node: ExpressionNode(body), found: mut variables)
   for variable in variables {
@@ -342,6 +349,7 @@ fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) 
       candidate: operation(
         operators,
         name:   "ge",
+        types,
         left:   variable,
         right:  number_like(operand: variable, number: 0),
         result: truth,
@@ -355,11 +363,11 @@ fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) 
       Some(bound) => if bound.form != (Integer { value: Small(0) }) {
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "ge", left: variable, right: bound, result: truth),
+          candidate: operation(operators, name: "ge", types, left: variable, right: bound, result: truth),
         )
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "le", left: variable, right: bound, result: truth),
+          candidate: operation(operators, name: "le", types, left: variable, right: bound, result: truth),
         )
       },
       None => (),
@@ -370,7 +378,7 @@ fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) 
       if name.form != other.form && name.type_ == other.type_ {
         add_candidate(
           mut found,
-          candidate: operation(operators, name: "le", left: name, right: other, result: truth),
+          candidate: operation(operators, name: "le", types, left: name, right: other, result: truth),
         )
       }
     }
@@ -395,7 +403,7 @@ fn loops_under(node: Node, start: usize, mut found: []Loop) {
 }
 
 /// The loops of a top-level definition's functions, each with its candidates.
-fn loops_of(operators: Operators, functions: []Placed, top: Definition) -> []Loop {
+fn loops_of(operators: Operators, types: []Expression, functions: []Placed, top: Definition) -> []Loop {
   ordered := nodes(top)
   mut found: []Loop = []
   for placed in functions {
@@ -413,7 +421,7 @@ fn loops_of(operators: Operators, functions: []Placed, top: Definition) -> []Loo
   }
   [Loop {
     ...each,
-    candidates: loop_candidates(operators, ordered, statement: each.statement),
+    candidates: loop_candidates(operators, types, ordered, statement: each.statement),
   } for each in found]
 }
 
@@ -891,6 +899,7 @@ pub fn command(
       }
       loops := loops_of(
         operators,
+        types:     module.types,
         functions: functions_of(walk, package: loaded.package, module, top, selector: ""),
         top,
       )

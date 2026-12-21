@@ -861,6 +861,11 @@ pub fn node_type_at(index: Index, path: ModulePath, place: TypeIndex?) -> Expres
   type_tree(types: types_at(index, path), place)
 }
 
+/// The node types of the module a key names something of, by place.
+pub fn types_of_key(index: Index, key: Id) -> []Expression {
+  index.types.get(key.module_id) or []
+}
+
 /// The module a key names something of.
 pub fn module_of_key(index: Index, key: Id) -> Module? {
   index.modules.get(key.module_id)
