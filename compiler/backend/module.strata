@@ -228,8 +228,17 @@ fn kept_cache(settings: []String, cap disk: Files, cap process: Process) -> Kept
 
 /// The bytes of a file of kept routines, `entries`, those taken from a file read found in `files`: for each routine, its key's length and bytes, then its bytes' length and bytes.
 fn kept_file_bytes(entries: []KeptEntry, files: [][]u8) -> []u8 {
+  mut room: usize = 0
+  for entry in entries {
+    room += entry.key.byte_len()
+      + 20
+      + match entry.place {
+        Some(place) => place.length,
+        None => entry.bytes.len(),
+      }
+  }
   mut writer := TreeWriter {
-    out: [],
+    out: list_with_room(room),
     own_module: 4294967295,
     module_paths: [],
     key_names: Dict {},
