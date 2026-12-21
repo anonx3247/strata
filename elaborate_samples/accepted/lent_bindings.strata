@@ -27,3 +27,24 @@ fn lent_result(mut xs: []Int, i: usize) -> Int
   requires i < xs.len() {
   mut xs[i]
 }
+
+/// A key worked out by a call: the item is copied, changed and set back, then taken out with the key bound first.
+fn bumped_at_last(mut xs: []Int)
+  requires xs.len() > 0 {
+  last := xs.len() - 1
+  mut item := xs[last]
+  item += 1
+  xs[last] = item
+  mut at := 0
+  mut copied := xs[at]
+  copied += 1
+  xs[at] = copied
+}
+
+/// Taken out at a `mut` key and set back: the checker reads `v := xs[k]` with such a key as a copy, so the lend keeps its `mut`.
+fn taken_at_changeable(mut xs: []Int) {
+  mut at := 0
+  mut item := mut xs[at]
+  item += 1
+  xs[at] = item
+}

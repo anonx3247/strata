@@ -36,6 +36,8 @@ use syntax.tree.{
   TupleType,
   Local,
   NodeIndex,
+  Mutable,
+  Binding,
 }
 use syntax.program.{modules_of, Package, PackageModule}
 use syntax.walk.{
@@ -43,6 +45,7 @@ use syntax.walk.{
   DefinitionNode,
   ExpressionNode,
   ParameterNode,
+  PatternNode,
   TypeParameterNode,
   children,
   size,
@@ -93,6 +96,7 @@ pub type Site = {
   pub nearby:       []usize,                        // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
   pub inlined:      Dict[usize, Inlined] = Dict {}, // the binders of a spawned call's arguments the spawner evaluates, each printed as its value
   pub written_back: Set[usize] = Set {},            // the binders of lent items a later statement of their block sets back: `v := xs[k]` reads back as the lend
+  pub changeable:   Set[usize] = Set {},            // the binders declared `mut`, parameters and locals
 }
 
 /// The value a binder is printed as, and its node's first index.
@@ -344,18 +348,27 @@ pub fn module_site(site: Site, module: PackageModule) -> Site {
 /// The site of one top-level definition of the module.
 pub fn definition_scope(site: Site, definition: Definition) -> Site {
   mut parameters: Dict[usize, String] = Dict {}
+  mut changeable: Set[usize] = Set {}
   mut index: usize = 0
   for node in nodes_in_order(definition) {
     match node {
-      ParameterNode(parameter) => match parameter.id {
-        Some(id) => mut parameters.insert(key: index, value: name_of_id(site, id)),
-        None => (),
+      ParameterNode(parameter) => {
+        match parameter.id {
+          Some(id) => mut parameters.insert(key: index, value: name_of_id(site, id)),
+          None => (),
+        }
+        if parameter.mode is Mutable {
+          mut changeable.insert(index)
+        }
+      },
+      PatternNode(pattern) => if pattern.form == (Binding { mutable: true }) {
+        mut changeable.insert(index)
       },
       _ => (),
     }
     index += 1
   }
-  Site { ...site, definition: definition.id, parameters, results: [] }
+  Site { ...site, definition: definition.id, parameters, results: [], changeable }
 }
 
 /// Every node of a top-level definition, each at its index: the interface in

@@ -2552,7 +2552,7 @@ fn with_written_back(site: Site, statements: []Statement, start: usize, place: P
         Binding { .. } => if local_name(site, index: next) != None {
           value_part := placed(written: value, start: next + pattern_size(pattern))
           match read(site, part: value_part, chained: false) {
-            LentIndexed { .. } => {
+            LentIndexed { base, keys } => if fixed_place(site, base, keys) {
               setting := lent_place_text(site, part: value_part, place: inside(place))
                 + " = "
                 + binder_name(site, index: next)
@@ -2581,6 +2581,23 @@ fn with_written_back(site: Site, statements: []Statement, start: usize, place: P
     at += 1
   }
   Site { ...site, written_back }
+}
+
+/// Whether a lent place is one the checker reads `v := xs[k]` back as a lend for: the list a variable, one key, and the key a constant or a variable not declared `mut`, or an operation on those.
+fn fixed_place(site: Site, base: Placed, keys: []Placed) -> Bool {
+  keys.len() == 1 && base.written.form is Local { .. } && fixed_key(site, key: keys.item(0))
+}
+
+/// Whether a key is a constant or a variable not declared `mut`, or an operation on those.
+fn fixed_key(site: Site, key: Placed) -> Bool {
+  match key.written.form {
+    Integer { .. } => true,
+    Local { binder } => !site.changeable.contains(binder),
+    _ => match sugar_readers.read_operator(site, part: key) {
+      Some(Infix { left, right, .. }) => fixed_key(site, key: left) && fixed_key(site, key: right),
+      _ => false,
+    },
+  }
 }
 
 /// A statement: its comments above it, then its written form.
