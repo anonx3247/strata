@@ -48,8 +48,8 @@ use verification.proof_cache.{
   read_cache,
   write_cache,
   rekeyed,
-  stable_key_texts,
-  run_key_texts,
+  stable_texts_of,
+  inverted,
 }
 use verification.ladder.{
   Settings,
@@ -145,7 +145,7 @@ use verification.obligation.walk.{
   proof_is_auto,
 }
 use storage.store.PackageFiles
-use storage.hashes.folder_hash
+use storage.hashes.{folder_hash, key_names}
 use package.tree_store.all_decoded
 use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
@@ -917,8 +917,9 @@ pub fn verify_packages(
     return 1
   }
   table := modules_of(packages)
-  to_stable := stable_key_texts(packages, table)
-  from_stable := run_key_texts(packages)
+  run_key_names := key_names(packages)
+  to_stable := stable_texts_of(names: run_key_names, table)
+  from_stable := inverted(texts: to_stable)
   solver_path := find_solver(given, cap disk, cap process) except problem {
     if options.rung == Some(Static) {
       ""
@@ -974,7 +975,7 @@ pub fn verify_packages(
   mut unsaved: usize = 0
   mut cache_changed := kept_entries.keys().any(key -> !to_stable.contains(key))
     || kept_definitions.keys().any(key -> !to_stable.contains(key))
-  mut walk := start_walk(packages, hashing: keeps)
+  mut walk := start_walk(packages, hashing: keeps, names: run_key_names)
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
       say(quiet, cap console, line)

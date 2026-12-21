@@ -5,7 +5,7 @@
 use verification.smt.facts.{OriginStamp, is_hash}
 use std.fs.Files
 use syntax.program.{Package, modules_of}
-use syntax.tree.{Modules, path_of}
+use syntax.tree.{Modules, path_of, Id}
 use stored.index.{key_text, module_text}
 use storage.hashes.key_names
 use verification.smt.solver.{default_budget, solver_version, find_solver}
@@ -670,8 +670,13 @@ pub fn write_cache(folder: String, cache: ProofCache, cap disk: Files) -> () ! S
 /// keeps it under, by its name path (`ord:main#second`), so verdicts outlive
 /// the run's ids (SPEC.md 4.1).
 pub fn stable_key_texts(packages: []Package, table: Modules) -> Dict[String, String] {
+  stable_texts_of(names: key_names(packages), table)
+}
+
+/// `stable_key_texts` from the key names (`key_names`) worked out already.
+pub fn stable_texts_of(names: Dict[Id, []String], table: Modules) -> Dict[String, String] {
   mut texts: Dict[String, String] = Dict {}
-  for (key, path) in key_names(packages) {
+  for (key, path) in names {
     run := key_text(key, table)
     stable := module_text(path_of(modules: table, module_id: key.module_id))
       + "#"
@@ -683,11 +688,16 @@ pub fn stable_key_texts(packages: []Package, table: Modules) -> Dict[String, Str
 
 /// The inverse of `stable_key_texts`: each kept text and its key's text in this run.
 pub fn run_key_texts(packages: []Package) -> Dict[String, String] {
-  mut texts: Dict[String, String] = Dict {}
-  for (run, stable) in stable_key_texts(packages, table: modules_of(packages)) {
-    mut texts.insert(key: stable, value: run)
+  inverted(texts: stable_key_texts(packages, table: modules_of(packages)))
+}
+
+/// Each value of `texts` with its key.
+pub fn inverted(texts: Dict[String, String]) -> Dict[String, String] {
+  mut inverse: Dict[String, String] = Dict {}
+  for (run, stable) in texts {
+    mut inverse.insert(key: stable, value: run)
   }
-  texts
+  inverse
 }
 
 /// A package's proof cache, its keys those of this run of `packages`.
