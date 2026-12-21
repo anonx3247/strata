@@ -474,14 +474,21 @@ pub fn named_arguments(
     Some(info) => fixed_generics_in(core: site.core, declared: info.result, found: mut in_result),
     None => (),
   }
+  mut settling_generics: [](Id, []usize) = []
+  for argument in arguments {
+    if name_of_key(site, key: argument.parameter) == "self"
+      || synthesizes(site, written: argument.value) {
+      mut settling_generics.push(
+        (argument.parameter, open_generics(site, target, parameter: argument.parameter)),
+      )
+    }
+  }
   for argument in arguments {
     name := name_of_key(site, key: argument.parameter)
     mut elsewhere: []usize = []
-    for other in arguments {
-      if other.parameter != argument.parameter
-        && (name_of_key(site, key: other.parameter) == "self"
-          || synthesizes(site, written: other.value)) {
-        for index in open_generics(site, target, parameter: other.parameter) {
+    for (parameter, indices) in settling_generics {
+      if parameter != argument.parameter {
+        for index in indices {
           mut elsewhere.push(index)
         }
       }
@@ -997,6 +1004,9 @@ pub fn read_comprehension(site: Site, part: Placed) -> Reading? {
 
 /// `receiver.method(x -> body)` for the method of that name.
 fn read_method_over_lambda(site: Site, part: Placed, method: String) -> MethodOverLambda? {
+  if !receiver_and_lambda(written: part.written) {
+    return None
+  }
   match read_call(site, part) {
     Some(Called { callee, receiver, marked, arguments }) => {
       if marked || arguments.len() != 1 || callee != NamedCallee(method) {
@@ -1061,6 +1071,35 @@ fn read_method_over_lambda(site: Site, part: Placed, method: String) -> MethodOv
   }
 }
 
+/// Whether an expression is a call with a call among its first two
+/// arguments, and so on `depth` calls deep: a cheap test before
+/// `read_piped` reads the chain.
+fn calls_nested(written: Expression, depth: usize) -> Bool {
+  if depth == 0 {
+    return true
+  }
+  match written.form {
+    Call { arguments, .. } => depth == 1
+      || arguments.len() > 0
+        && (calls_nested(written: arguments[0].value, depth: depth - 1)
+          || arguments.len() > 1 && calls_nested(written: arguments[1].value, depth: depth - 1)),
+    _ => false,
+  }
+}
+
+/// Whether an expression is a call of two arguments whose second is a
+/// lambda: a cheap test before `read_method_over_lambda` reads the call.
+fn receiver_and_lambda(written: Expression) -> Bool {
+  match written.form {
+    Call { arguments, .. } => arguments.len() == 2
+      && match arguments[1].value.form {
+        Lambda { .. } => true,
+        _ => false,
+      },
+    _ => false,
+  }
+}
+
 /// Whether a name starts with `_`: its parameter is passed without its name.
 pub fn is_positional(_name: String) -> Bool {
   _name.byte_len() > 0 && Int(_name.byte_at(0)) == 95
@@ -1075,6 +1114,9 @@ pub fn pattern_size(_pattern: Pattern) -> usize where it >= 1 && it < 9223372036
 /// calls or more, each the first argument of the next and passed without a
 /// name (SPEC.md section 2.6).
 pub fn read_piped(site: Site, part: Placed) -> Reading? {
+  if !calls_nested(written: part.written, depth: 3) {
+    return None
+  }
   mut steps_reversed: []PipeStep = []
   mut current := part
   mut calls := 0
