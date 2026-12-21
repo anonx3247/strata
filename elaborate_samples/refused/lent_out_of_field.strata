@@ -1,0 +1,8 @@
+// expect: an element bound with `mut` (`item := mut xs[i]`) is one of a variable's list
+type Bag = { items: []Int }
+
+fn taken_from_field(mut bag: Bag) -> Int
+  requires bag.items.len() > 0 {
+  item := mut bag.items[0]
+  item
+}
