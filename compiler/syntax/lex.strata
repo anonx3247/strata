@@ -96,7 +96,7 @@ use syntax.token.{
   MarkStar,
   MarkSubtractAssign,
 }
-use syntax.tree.{LiteralNumber, Large, Small}
+use syntax.tree.{LiteralNumber, Large, Small, number_value}
 
 /// A place in a text for messages: both from 1, the column in code points.
 pub type LineColumn = { pub line: usize where it >= 1, pub column: usize where it >= 1 }
@@ -1065,7 +1065,7 @@ fn read_number(source: String, start: usize, integer_only: Bool) -> Read ! LexEr
   Read {
     kind: DecimalToken {
       digits: number_of_bytes(natural_of_digits(digits: values[0..count], base: 10)),
-      exponent,
+      exponent: s64(exponent) except 0,
     },
     end: position,
   }
@@ -1109,18 +1109,17 @@ fn digit_value(source: String, position: usize, base: Int) -> HexDigit? {
   }
 }
 
-/// A natural number given as bytes, as a literal's value. The one place
-/// that builds an integer of up to 64 bits.
+/// A natural number given as bytes, as a literal's value: `Small` when it fits s64, else `Large`.
 fn number_of_bytes(_natural: []u8) -> LiteralNumber {
   bytes := without_high_zeros(_natural)
-  if bytes.len() > 8 {
-    return Large(bytes)
+  if bytes.len() > 8 || bytes.len() == 8 && bytes[7] >= 128 {
+    return Large { bytes, negative: false }
   }
-  mut value := 0
+  mut value: s64 = 0
   mut index := bytes.len()
   while index > 0 {
     index -= 1
-    value = value * 256 + Int(bytes[index])
+    value = value * 256 + s64(bytes[index])
   }
   Small(value)
 }
@@ -1530,15 +1529,6 @@ pub fn string_value(_text: String) -> String? {
   }
 }
 
-/// A literal's value in the one form `lex` gives: `Small` below 2^64, else
-/// `Large` bytes with no zero byte at the most significant end.
-pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
-  match _number {
-    Small(value) => value >= 0 && value < 18446744073709551616,
-    Large(bytes) => bytes.len() > 8 && bytes[bytes.len() - 1] != 0,
-  }
-}
-
 /// The value of an integer literal's text; `None` when the text is no
 /// integer literal.
 pub fn literal_value(_text: String) -> LiteralNumber? {
@@ -1766,9 +1756,14 @@ test number_literals_have_their_values {
     ]
   large_one: []u8 = [0, 0, 0, 0, 0, 0, 0, 0, 1]
   large_255: []u8 = [255, 0, 0, 0, 0, 0, 0, 0, 1]
-  assert kinds_of("18446744073709551615") == [IntegerToken(Small(18446744073709551615)), End]
-  assert kinds_of("18446744073709551616") == [IntegerToken(Large(large_one)), End]
-  assert kinds_of("0x1_0000_0000_0000_00ff") == [IntegerToken(Large(large_255)), End]
+  top: []u8 = [0, 0, 0, 0, 0, 0, 0, 128]
+  assert kinds_of("9223372036854775807") == [IntegerToken(Small(9223372036854775807)), End]
+  assert kinds_of("9223372036854775808")
+    == [IntegerToken(Large { bytes: top, negative: false }), End]
+  assert kinds_of("18446744073709551616")
+    == [IntegerToken(Large { bytes: large_one, negative: false }), End]
+  assert kinds_of("0x1_0000_0000_0000_00ff")
+    == [IntegerToken(Large { bytes: large_255, negative: false }), End]
   assert kinds_of("pair.0.1")
     == [
       Identifier,
@@ -1995,24 +1990,10 @@ test conflict_markers_are_tokens_at_the_start_of_a_line {
   assert !kinds_of("a\n=======b").contains(ConflictToken)
 }
 
-/// The number a literal stands for.
-pub fn number_of(_number: LiteralNumber) -> Int {
-  match _number {
-    Small(value) => value,
-    Large(bytes) => {
-      mut total := 0
-      for byte in bytes.reversed() {
-        total = total * 256 + Int(byte)
-      }
-      total
-    },
-  }
-}
-
 /// SPEC.md 3.4 `one_form`: a literal the lexer reads is `Large` only from
-/// 2^64 up.
+/// 2^63 up, and never negative.
 pub law one_form(_text: String)
   holds match literal_value(_text) {
-    Some(number) => number is Large(_) ==> number_of(number) >= 18446744073709551616,
+    Some(number) => number is Large { .. } ==> number_value(number) >= 9223372036854775808,
     None => true,
   }

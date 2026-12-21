@@ -1,6 +1,16 @@
 //! The build's types: one table of every module's types, each placed type's id, and substitution worked out once per type and bindings.
 
-use syntax.tree.{Expression, Hole, Integer, Small, NodeIndex, Id, Global, TypeDefinition}
+use syntax.tree.{
+  Expression,
+  Hole,
+  Integer,
+  Small,
+  literal_number,
+  NodeIndex,
+  Id,
+  Global,
+  TypeDefinition,
+}
 use stored.index.{Index, TypeEntry, entry_of}
 use stored.layout.type_definition_parameters
 use stored.types.{unrefined, arithmetic_value}
@@ -515,7 +525,7 @@ pub fn folded_of(types: Types, mut overlay: TypesOverlay, index: Index, type_: N
         Some(value) => intern_over(
           base:    types.table,
           overlay: mut overlay.types,
-          node:    WholeNode { form: Integer { value: Small(value) } },
+          node:    WholeNode { form: Integer { value: literal_number(value) } },
         ),
         None => intern_over(
           base:    types.table,
@@ -562,7 +572,7 @@ fn folded_number_of(
 /// The number a type id holds, when it is a small integer.
 fn small_number_of(types: Types, overlay: TypesOverlay, type_: NodeId) -> Int? {
   match node_over(base: types.table, overlay: overlay.types, id: type_) {
-    Some(WholeNode { form: Integer { value: Small(number) } }) => number,
+    Some(WholeNode { form: Integer { value: Small(number) } }) => Int(number),
     _ => None,
   }
 }

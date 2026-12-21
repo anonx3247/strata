@@ -27,7 +27,7 @@ use command.line.{Options, load_around, report_problems}
 
 /// One module's check of `tree_round_trip`: its byte count, and whether it read back equal.
 fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize, Bool) {
-  bytes := encoded_module(names, placed)
+  bytes := encoded_module(names: names.written, placed)
   read := decoded_module(names, module_id: placed.module_id, bytes)
   same := match read {
     Ok(module) => without_places(module) == without_places(module: placed.module),
@@ -38,7 +38,7 @@ fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize
 
 /// Where a module read back differs from it: the first table or definition that differs.
 pub fn difference(names: RunNames, placed: PackageModule) -> String {
-  bytes := encoded_module(names, placed)
+  bytes := encoded_module(names: names.written, placed)
   read := without_places(
     module: decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" },
   )
@@ -98,7 +98,7 @@ pub fn difference(names: RunNames, placed: PackageModule) -> String {
 
 /// One module's bytes only.
 fn encoded_size(names: RunNames, position: usize, placed: PackageModule) -> usize {
-  encoded_module(names, placed).len()
+  encoded_module(names: names.written, placed).len()
 }
 
 /// The first definition of a module whose flat form, its payload columns written (`syntax.flat_payload`), does not read back as itself; empty when each does.

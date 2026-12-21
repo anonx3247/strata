@@ -30,7 +30,7 @@ use syntax.token.{
   MarkDot,
   MarkOpenBrace,
 }
-use syntax.tree.{LiteralNumber, Large, Small}
+use syntax.tree.{LiteralNumber, Large, Small, is_canonical_number, number_value}
 use syntax.lex.{
   lex,
   decode,
@@ -49,7 +49,6 @@ use syntax.lex.{
   conflict_marker_text,
   string_value,
   literal_value,
-  is_canonical_number,
   in_order,
   layout_only_drops_newlines,
   no_identifier_is_keyword,
@@ -293,7 +292,7 @@ fn render_plain(source: String, token: Token) -> String {
     HoleToken => "?" + hole_name(source, token),
     ConflictToken => conflict_marker_text(source, token),
     IntegerToken(number) => render_number(number),
-    DecimalToken { digits, exponent } => render_decimal(digits, exponent),
+    DecimalToken { digits, exponent } => render_decimal(digits, exponent: Int(exponent)),
     StringToken(value) => render_string(value),
     RawStringToken => "r\"" + raw_string_text(source, token) + "\"",
     FormatStringToken(_) => "",
@@ -308,7 +307,12 @@ fn render_plain(source: String, token: Token) -> String {
 
 /// An integer literal in its canonical form: decimal, without `_`.
 pub fn render_number(_number: LiteralNumber) -> String {
-  number_bytes(_number) |> decimal_digits |> digits_text
+  sign := if number_value(_number) < 0 {
+    "-"
+  } else {
+    ""
+  }
+  sign + digits_text(decimal_digits(number_bytes(_number)))
 }
 
 /// The text of digits, each a value below 10.
@@ -361,20 +365,22 @@ fn divide(natural: []u8, divisor: Int where it > 0 && it <= 256) -> Division {
   Division { quotient: without_high_zeros(quotient), remainder }
 }
 
-/// A literal's value as bytes, least significant first. The one place that
-/// reads an integer of up to 64 bits.
+/// A literal's magnitude as bytes, least significant first.
 fn number_bytes(_number: LiteralNumber) -> []u8 {
   match _number {
     Small(value) => {
       mut bytes: []u8 = []
-      mut rest := value
+      mut rest := Int(value)
+      if rest < 0 {
+        rest = 0 - rest
+      }
       while rest > 0 {
         mut bytes.push(byte_of(rest))
         rest /= 256
       }
       bytes
     },
-    Large(bytes) => without_high_zeros(bytes),
+    Large { bytes, .. } => without_high_zeros(bytes),
   }
 }
 
@@ -398,9 +404,9 @@ pub law decimals_positional_unless_exponent_saves_four(digits: LiteralNumber, ex
       <= positional_decimal(digits, exponent).byte_len()
 
 /// Section 1.11: a decimal the lexer reads prints back to the same value.
-pub law decimals_round_trip(_text: String, digits: LiteralNumber, exponent: Int)
+pub law decimals_round_trip(_text: String, digits: LiteralNumber, exponent: s64)
   requires decimal_value(_text) == Some(DecimalToken { digits, exponent })
-  holds decimal_value(render_decimal(digits, exponent)) == decimal_value(_text)
+  holds decimal_value(render_decimal(digits, exponent: Int(exponent))) == decimal_value(_text)
 
 /// The digits of `digits` without trailing zeros, and the exponent that
 /// keeps their value.
@@ -656,16 +662,25 @@ test a_number_literals_value_survives_rendering {
     Small(256),
     Small(4294967296),
     Small(4611686018427387904),
-    Small(18446744073709551615),
-    Large([0, 0, 0, 0, 0, 0, 0, 0, 1]),
-    Large([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
-    Large([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]),
+    Small(9223372036854775807),
+    Large { bytes: [0, 0, 0, 0, 0, 0, 0, 128], negative: false },
+    Large { bytes: [255, 255, 255, 255, 255, 255, 255, 255], negative: false },
+    Large { bytes: [0, 0, 0, 0, 0, 0, 0, 0, 1], negative: false },
+    Large {
+      bytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+      negative: false,
+    },
+    Large {
+      bytes: [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255],
+      negative: false,
+    },
   ]
   for number in numbers {
     assert is_canonical_number(number)
     assert literal_value(render_number(number)) == Some(number)
   }
-  assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1])) == "18446744073709551616"
+  assert render_number(Large { bytes: [0, 0, 0, 0, 0, 0, 0, 0, 1], negative: false })
+    == "18446744073709551616"
   decimals := [
     "1.5",
     "100.0",

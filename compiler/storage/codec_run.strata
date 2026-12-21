@@ -8,7 +8,6 @@ use syntax.codec.{
   TreeWriter,
   TreeReader,
   TreeDecodeError,
-  packed_key,
   named_key_text,
   put_key_table,
   take_key_table,
@@ -21,67 +20,98 @@ pub fn path_text(path: ModulePath) -> String {
   path.package + ":" + join(parts: path.path, separator: ".")
 }
 
-/// What names each module and top-level definition of a run, for writing and for reading.
-pub type RunNames = {
-  pub module_paths:   []String,
-  pub module_numbers: Dict[String, u32],
-  pub key_names:      Dict[u64, String],
-  pub named_keys:     Dict[String, u64],
-  /// Every name of `key_names`, a name two definitions of a module share too: what a store entry lists.
-  pub every_name: Dict[u64, String],
+/// What names each module and top-level definition of a run, for writing: `TreeWriter` needs `module_paths` and `key_names`; a store entry lists `own_names`.
+pub type WrittenNames = {
+  /// Each module's path text, by module number; `""` for a number no module has.
+  pub module_paths: []String,
+  pub key_names:    Dict[u64, String],
+  /// Each module's names with their ids, by module number: every name of the module, a name two of its definitions share too.
+  pub own_names: [][](String, u64),
 }
 
-/// The names of the modules and definitions of `packages`. A name two definitions of a module share names neither: they are written by number.
-pub fn run_names(packages: []Package) -> RunNames {
+/// What names each module and top-level definition of a run, for writing and for reading.
+pub type RunNames = {
+  pub written:        WrittenNames,
+  pub module_numbers: Dict[String, u32],
+  pub named_keys:     Dict[String, u64],
+}
+
+/// The names of the modules and definitions of `packages`, for writing. A name two definitions of a module share names neither: they are written by number.
+pub fn written_names(packages: []Package) -> WrittenNames {
   mut module_paths: []String = []
-  mut module_numbers: Dict[String, u32] = Dict {}
   for package in packages {
     for placed in package.modules {
       place := usize(placed.module_id)
       while module_paths.len() <= place {
         mut module_paths.push("")
       }
-      text := path_text(path: placed.path)
-      module_paths[place] = text
-      mut module_numbers.insert(key: text, value: placed.module_id)
+      module_paths[place] = path_text(path: placed.path)
+    }
+  }
+  mut own_names: [][](String, u64) = list_with_room(room: module_paths.len())
+  for _ in 0..module_paths.len() {
+    mut own_names.push([])
+  }
+  segments := key_names(packages)
+  for key in segments.keys() {
+    place := usize(key.module_id)
+    if place < own_names.len() && module_paths[place] != "" {
+      match segments.get(key) {
+        Some(name_path) => mut own_names[place].push(
+          (join(parts: name_path, separator: "/"), u64(key.id)),
+        ),
+        None => (),
+      }
     }
   }
   mut keyed: Dict[u64, String] = Dict {}
-  mut named: Dict[String, u64] = Dict {}
+  for place in 0..own_names.len() {
+    shared := shared_names(own: own_names[place])
+    for (name, id) in own_names[place] {
+      if !shared.contains(name) {
+        mut keyed.insert(key: u64(place) * 4294967296 + id, value: name)
+      }
+    }
+  }
+  WrittenNames { module_paths, key_names: keyed, own_names }
+}
+
+/// The names that more than one of `own` has.
+fn shared_names(own: [](String, u64)) -> Set[String] {
+  mut seen: Set[String] = Set {}
   mut shared: Set[String] = Set {}
-  segments := key_names(packages)
-  for key in segments.keys() {
-    match (segments.get(key), module_paths.get(usize(key.module_id))) {
-      (Some(name_path), Some(path)) => {
-        name := join(parts: name_path, separator: "/")
-        packed := packed_key(module_id: key.module_id, id: key.id)
-        text := named_key_text(path, name)
-        if named.contains(text) {
-          mut shared.insert(text)
+  for (name, _) in own {
+    if seen.contains(name) {
+      mut shared.insert(name)
+    }
+    mut seen.insert(name)
+  }
+  shared
+}
+
+/// The names of the modules and definitions of `packages`, for writing and for reading.
+pub fn run_names(packages: []Package) -> RunNames {
+  written := written_names(packages)
+  mut module_numbers: Dict[String, u32] = Dict {}
+  mut named: Dict[String, u64] = Dict {}
+  for package in packages {
+    for placed in package.modules {
+      place := usize(placed.module_id)
+      path := written.module_paths[place]
+      mut module_numbers.insert(key: path, value: placed.module_id)
+      for (name, id) in written.own_names[place] {
+        packed := u64(placed.module_id) * 4294967296 + id
+        if written.key_names.contains(packed) {
+          mut named.insert(key: named_key_text(path, name), value: packed)
         }
-        mut keyed.insert(key: packed, value: name)
-        mut named.insert(key: text, value: packed)
-      },
-      _ => (),
+      }
     }
   }
-  every_name := keyed
-  for key in keyed.keys() {
-    match (keyed.get(key), module_paths.get(usize(key / 4294967296))) {
-      (Some(name), Some(path)) => if shared.contains(named_key_text(path, name)) {
-        mut keyed.remove(key)
-      },
-      _ => (),
-    }
-  }
-  for text in shared {
-    mut named.remove(text)
-  }
-  RunNames { module_paths, module_numbers, key_names: keyed, named_keys: named, every_name }
+  RunNames { written, module_numbers, named_keys: named }
 }
 
 /// A module's bytes in the tree codec: the keys of other modules it refers to, each whole once (`put_key_table`), then its tree, which refers to them by place.
-pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
+pub fn encoded_module(names: WrittenNames, placed: PackageModule) -> []u8 {
   mut writer := TreeWriter {
     out: [],
     own_module: placed.module_id,
@@ -134,7 +164,7 @@ pub law tree_round_trip(names: RunNames, placed: PackageModule)
   holds match decoded_module(
     names,
     module_id: placed.module_id,
-    bytes:     encoded_module(names, placed),
+    bytes:     encoded_module(names: names.written, placed),
   ) {
     Ok(read) => without_places(module: read) == without_places(module: placed.module),
     Err(_) => false,

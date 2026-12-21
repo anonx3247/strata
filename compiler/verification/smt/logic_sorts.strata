@@ -70,6 +70,7 @@ pub type LogicKeys = {
   pub list_add: Id?,
   /// `List.slice`: the items from `from` up to `to`, `to` cut at the length.
   pub list_slice: Id?,
+  pub range_all:  Id?,
   pub byte_len:   Id?,
   /// `String.add` and what it calls, `joined_pair`: the two texts' bytes one after the other.
   pub text_add:       Id?,
@@ -130,6 +131,7 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
     list_last: core_key(index: _index, name: "core:collections.List.last"),
     list_add: core_key(index: _index, name: "core:collections.List.add"),
     list_slice: core_key(index: _index, name: "core:collections.List.slice"),
+    range_all: core_key(index: _index, name: "core:collections.Range.all"),
     byte_len: core_key(index: _index, name: "core:text.String.byte_len"),
     text_add: core_key(index: _index, name: "core:text.String.add"),
     joined_pair: core_key(index: _index, name: "core:text.joined_pair"),

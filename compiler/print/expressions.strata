@@ -589,7 +589,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
 fn plain_form(site: Site, part: Placed, place: Place) -> Document {
   match part.written.form {
     Integer { value } => Words(render_number(value)),
-    Decimal { digits, exponent } => Words(render_decimal(digits, exponent)),
+    Decimal { digits, exponent } => Words(render_decimal(digits, exponent: Int(exponent))),
     Text { value } => Words(string_form(site, value)),
     Local { binder } => match site.inlined.get(binder) {
       Some(value) => expression(
@@ -1290,8 +1290,8 @@ pub fn integer_spelled_type(site: Site, generic: Expression, arguments: []Expres
   }
   match arguments.get(0) {
     Some(argument) => match argument.form {
-      Integer { value: Small(width) } => if width >= 1 && width <= 128 {
-        integer_spelled(spelling: IntegerSpelling { signed, width })
+      Integer { value: Small(written) } => if Int(written) >= 1 && Int(written) <= 128 {
+        integer_spelled(spelling: IntegerSpelling { signed, width: Int(written) })
       } else {
         None
       },
