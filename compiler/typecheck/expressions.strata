@@ -131,6 +131,7 @@ use typecheck.state.{
   PendingLiteral,
   State,
   Typed,
+  count_node,
   Variable,
   failed,
   find_local,
@@ -301,8 +302,11 @@ pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId
       if names_type(mut state, written: base) {
         return applied_type_value(mut state, position, base, items)
       }
+      _ := count_node(mut state)
       subject := infer(mut state, written: base, expected: None)
+      _ := count_node(mut state)
       key := index_key(mut state, position, items)
+      _ := count_node(mut state)
       method := state.core.index_at
       operator_call(mut state, position, method, operands: [subject, key])
     },
@@ -338,8 +342,11 @@ pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId
         apply(mut state, position: value.position, function, arguments, call_mark: mark, expected)
       },
       WrittenBracket { base, items } => if mark == MarkedMutable && range_index(value) is None {
+        _ := count_node(mut state)
         subject := infer(mut state, written: base, expected: None)
+        _ := count_node(mut state)
         key := index_key(mut state, position, items)
+        _ := count_node(mut state)
         lend := state.core.index_lend
         method := if takes_operator(mut state, method: lend, operands: [subject.type_, key.type_]) {
           lend
@@ -794,6 +801,7 @@ pub fn array_literal(
     arguments: [arguments.get(0) or variable(mut state)],
   }
   list_type := type_for(mut state.solver.types, form: form_here)
+  target := count_node(mut state)
   listed := infer(
     mut state,
     written:  WrittenExpression { position, annotation: None, form: WrittenList { elements } },
@@ -826,6 +834,7 @@ pub fn array_literal(
     only:      None,
     call_mark: Unmarked,
     arguments: [],
+    target,
   )
 }
 
@@ -1092,8 +1101,11 @@ pub fn footprint_place(mut state: State, written: WrittenExpression) -> Typed {
       field_access(mut state, position: written.position, subject, name)
     },
     WrittenBracket { base, items } => {
+      _ := count_node(mut state)
       subject := footprint_place(mut state, written: base)
+      _ := count_node(mut state)
       key := index_key(mut state, position: written.position, items)
+      _ := count_node(mut state)
       key_here := state.core.list
       if !is_of(mut state, type_: subject.type_, key: key_here) {
         report(
@@ -1160,6 +1172,7 @@ pub fn operation(
   method := operator_method(core: state.core, operator) or {
     return refuse(mut state, position, message: "this operator is not known")
   }
+  _ := count_node(mut state)
   mut typed: []Typed = []
   for operand in operands {
     negated_literal: LiteralNumber? = match operand.form {
@@ -1176,6 +1189,7 @@ pub fn operation(
       ),
       None => mut typed.push(infer(mut state, written: operand, expected: None)),
     }
+    _ := count_node(mut state)
   }
   operator_call(mut state, position, method, operands: typed)
 }
@@ -1252,10 +1266,11 @@ pub fn literal_type(
 }
 
 /// Each argument's value, checked with nothing expected of it.
-pub fn infer_all(mut state: State, arguments: []WrittenArgument) -> []Typed {
+pub fn inferred_arguments(mut state: State, arguments: []WrittenArgument) -> []Typed {
   mut values: []Typed = list_with_room(room: arguments.len())
   for argument in arguments {
     mut values.push(infer(mut state, written: argument.value, expected: None))
+    _ := count_node(mut state)
   }
   values
 }

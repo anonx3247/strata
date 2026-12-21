@@ -26,7 +26,6 @@ use syntax.tree.{
   TypeApplication,
 }
 use syntax.written.{WrittenExpression, WrittenParameter}
-use typecheck.numbering.count_tree
 use typecheck.builtin_keys.type_arithmetic_contracts
 use typecheck.calls.coerce
 use typecheck.expressions.{check, infer}
@@ -310,7 +309,7 @@ pub fn synthesized(mut state: State, position: usize, type_: TypeId) -> Expressi
         mut state,
         position,
       ).expression
-      count_tree(mut state, node: walk.ExpressionNode(source))
+      state.next_node += walk.size(walk.ExpressionNode(source))
       source
     },
     ValueForm { value } => {

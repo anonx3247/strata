@@ -26,7 +26,6 @@ use syntax.written.{
   WrittenName,
   WrittenStatement,
 }
-use typecheck.numbering.place_record
 use typecheck.calls.coerce
 use typecheck.expressions.infer
 use typecheck.following.{
@@ -43,7 +42,7 @@ use typecheck.meanings.{FunctionMeaning, ParameterMeaning}
 use typecheck.questions.{crosses_tasks, fields_in, holds_key, implements_contract, is_number, is_of}
 use typecheck.relations.{head, head_form}
 use typecheck.rewritten.{allocator_made_for_block, carries, is_copy_call, is_made_for_block}
-use typecheck.state.{State, Typed, Variable, find_local, make, report, show}
+use typecheck.state.{State, Typed, Variable, count_node, find_local, make, report, show}
 use typecheck.tasks.lock_body_scan
 use typecheck.type_forms.{NamedForm, RecordForm, TupleForm, form_of, type_for}
 
@@ -580,7 +579,7 @@ pub fn wrapped(
   mut fields: []FieldValue = []
   for field in fields_in(mut state, type_: own) or [] {
     if field.name == "value" {
-      place_record(mut state)
+      _ := count_node(mut state)
       mut fields.push(FieldValue { field: field.key, value })
     }
   }

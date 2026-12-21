@@ -29,7 +29,6 @@ use syntax.written.{
   WrittenFieldValue,
   WrittenName,
 }
-use typecheck.numbering.place_record
 use typecheck.branches.arm_generator
 use typecheck.calls.call_function
 use typecheck.expressions.{check, infer, local_value}
@@ -51,6 +50,7 @@ use typecheck.names.{module_text, structural_key}
 use typecheck.questions.{bound_contracts, bound_named, fields_in, is_never}
 use typecheck.relations.{fresh_types, head, head_form, settled, tried_unify}
 use typecheck.state.{
+  count_node,
   Generic,
   State,
   Typed,
@@ -230,7 +230,7 @@ pub fn record(
           }
           id := remember_structural(mut state, position: field_position, name)
           mut structural_fields.push(FieldForm { id, name, type_: typed.type_ })
-          place_record(mut state)
+          _ := count_node(mut state)
           mut values.push(FieldValue { field: id, value: typed.expression })
         } else {
           mut place := 0
@@ -256,7 +256,7 @@ pub fn record(
               }
               name_made_field(mut state, position: field_position, field)
               checked_value := check(mut state, written: written_value, expected: field.type_)
-              place_record(mut state)
+              _ := count_node(mut state)
               mut values.push(FieldValue { field: field.key, value: checked_value })
             }
             place += 1
@@ -587,6 +587,7 @@ pub fn field_get(
       receiver: receiver,
       call_mark,
       arguments,
+      target_counted: true,
     )
     record := match instantiation.get(0) {
       Some(read) => settled(mut state.solver, type_: read),

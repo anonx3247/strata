@@ -1,13 +1,11 @@
-//! A definition's nodes numbered in two steps: the checker counts the nodes of the forms it makes as it goes, and marks where each record that holds nodes (a call's target, an argument, a field value, …) goes among them; a definition, once checked, is renumbered with those records in (SPEC.md 3.1).
+//! A number taken back: a call's target counted ahead of its receiver (SPEC.md 3.1), when the call turns out to need none there, and the nodes made after it moved down by one.
 
 use syntax.tree.{
   Arm,
-  Bound,
   Clause,
   Definition,
   Expression,
   Field,
-  Id,
   KnownType,
   Local,
   NodeIndex,
@@ -22,20 +20,7 @@ use syntax.tree.{
   node_index,
 }
 use syntax.walk.{
-  ArgumentNode,
-  ArmGeneratorNode,
-  CalcStepNode,
-  ExpressionNode,
-  FieldPatternNode,
-  FieldValueNode,
-  LawProofNode,
-  ModelDeclarationNode,
-  ModelValueNode,
-  Node,
-  PatternNode,
   Rewrite,
-  TargetNode,
-  children,
   map_arm,
   map_clause,
   map_definition,
@@ -49,90 +34,16 @@ use syntax.walk.{
   map_target,
   map_type_parameter,
 }
-use typecheck.following.{ArcBound, OwnedTake}
-use typecheck.state.State
+use typecheck.state.{DeferredOperator, OpenNode, State, Typed}
 
-/// Whether a node is one of the records the checker places among the counted nodes rather than counts.
-pub fn is_placed_record(node: Node) -> Bool {
-  match node {
-    TargetNode(_) | ArgumentNode(_) | FieldValueNode(_) | ArmGeneratorNode(_) | FieldPatternNode(_) | CalcStepNode(_) | ModelDeclarationNode(_) | ModelValueNode(_) | LawProofNode(_) => true,
-    _ => false,
-  }
-}
+/// The numbers after `taken` moved down by one.
+type TakenBack = { taken: usize }
 
-/// The number of counted nodes in `node`: itself and everything below it, the placed records left out.
-pub fn counted_size(node: Node) -> usize {
-  mut total: usize = if is_placed_record(node) {
-    0
-  } else {
-    1
-  }
-  for child in children(node) {
-    total += counted_size(node: child)
-  }
-  total
-}
-
-/// Marks a placed record before the counted node `at`.
-pub fn place_record_at(mut state: State, at: usize) {
-  if !state.scratch && !state.signatures_only {
-    mut state.placed_records.push(at)
-  }
-}
-
-/// Marks a placed record after every node counted so far.
-pub fn place_record(mut state: State) {
-  next := state.next_node
-  place_record_at(mut state, at: next)
-}
-
-/// Counts the nodes of a tree made elsewhere as the next ones, and marks its placed records among them.
-pub fn count_tree(mut state: State, node: Node) {
-  for child in children(node) {
-    count_tree(mut state, node: child)
-  }
-  if is_placed_record(node) {
-    place_record(mut state)
-  } else {
-    state.next_node += 1
-  }
-}
-
-/// The numbers of a definition's nodes once its placed records are in: a counted node `p` of the part before `earlier_end` moves past the records of `earlier` at or before it; one at `start` or later past those of `placed` at or before it.
-pub type Renumbering = {
-  pub earlier_end: usize,
-  pub earlier:     []usize,
-  pub start:       usize,
-  pub placed:      []usize,
-}
-
-/// The renumbering of a definition's interface, its placed records at `placed`.
-pub fn interface_renumbering(placed: []usize) -> Renumbering {
-  Renumbering { earlier_end: 0, earlier: [], start: 0, placed: placed.sorted() }
-}
-
-/// The number of entries of `sorted` at or before `at`.
-fn at_or_before(sorted: []usize, at: usize) -> usize {
-  mut low: usize = 0
-  mut high := sorted.len()
-  while low < high {
-    middle := low + (high - low) / 2
-    if sorted[middle] <= at {
-      low = middle + 1
-    } else {
-      high = middle
-    }
-  }
-  low
-}
-
-impl Renumbering {
-  /// The final number of the counted node `_node`.
-  pub fn place(self, _node: usize) -> usize {
-    if _node < self.earlier_end {
-      _node + at_or_before(sorted: self.earlier, at: _node)
-    } else if _node >= self.start {
-      _node + at_or_before(sorted: self.placed, at: _node)
+impl TakenBack {
+  /// A node's number once `taken` is given back.
+  fn place(self, _node: usize) -> usize {
+    if _node > self.taken {
+      _node - 1
     } else {
       _node
     }
@@ -141,42 +52,14 @@ impl Renumbering {
   fn index(self, _node: NodeIndex) -> NodeIndex {
     node_index(self.place(_node).to_int())
   }
-  /// The key of the counted node `node` of `definition` at its final number.
-  fn key(self, definition: Id, node: usize) -> NodeKey {
-    NodeKey { definition, node: self.index(node) }
-  }
-  /// A node's type, the nodes it names at their final numbers: the same value when none of them moves.
+  /// A node's type, the nodes it names at their new numbers.
   fn typed(self, _type: Expression?) -> Expression? {
     written := _type?
-    if !self.moves_any(node: ExpressionNode(written)) {
-      return written
-    }
     self.expression(written)
-  }
-  /// Whether `node` or a type below it names a node whose number moves.
-  fn moves_any(self, node: Node) -> Bool {
-    moved := match node {
-      ExpressionNode(expression) => match expression.form {
-        Local { binder } => self.place(binder) != binder,
-        KnownType { binder } => self.place(binder) != binder,
-        _ => false,
-      }
-        || match expression.type_ {
-          Some(type_) => self.moves_any(node: ExpressionNode(type_)),
-          None => false,
-        },
-      PatternNode(pattern) => match pattern.type_ {
-        Some(type_) => self.moves_any(node: ExpressionNode(type_)),
-        None => false,
-      },
-      TargetNode(Bound { type_parameter, .. }) => self.place(type_parameter) != type_parameter,
-      _ => false,
-    }
-    moved || children(node).any(child -> self.moves_any(node: child))
   }
 }
 
-impl Rewrite for Renumbering {
+impl Rewrite for TakenBack {
   fn expression(self, _expression: Expression) -> Expression {
     below := map_expression(expression: _expression, change: self)
     form := match below.form {
@@ -218,64 +101,54 @@ impl Rewrite for Renumbering {
     map_clause(clause: _clause, change: self)
   }
   fn target(self, _target: Target) -> Target {
-    match _target {
-      Bound { type_parameter, method } => Bound {
-        type_parameter: self.index(type_parameter),
-        method,
-      },
-      _ => map_target(target: _target, change: self),
-    }
+    map_target(target: _target, change: self)
   }
 }
 
-/// Places the records of a call whose argument values `values` were made last and in order: the target, which has no child, before them, and each argument after its value.
-pub fn place_made_call(mut state: State, values: []Expression) {
+/// Gives back the number `taken`, counted for a target that `made`, the nodes made since, does not get: those nodes, and what the definition keeps by their numbers, move down by one.
+pub fn taken_back(mut state: State, taken: usize, made: Typed) -> Typed {
   if state.scratch || state.signatures_only {
-    return
+    return made
   }
-  mut sizes: []usize = list_with_room(room: values.len())
-  mut total: usize = 0
-  for value in values {
-    size := counted_size(node: ExpressionNode(value))
-    mut sizes.push(size)
-    total += size
+  moving := TakenBack { taken }
+  for at in 0..state.open_nodes.len() {
+    open := state.open_nodes[at]
+    state.open_nodes[at] = OpenNode { ...open, node: moving.place(open.node) }
   }
-  mut end := state.next_node - total
-  place_record_at(mut state, at: end)
-  for size in sizes {
-    end += size
-    place_record_at(mut state, at: end)
+  for at in 0..state.later_types.len() {
+    later := state.later_types[at]
+    state.later_types[at] = OpenNode { ...later, node: moving.place(later.node) }
   }
-}
-
-/// Keeps the names, docs and comments of the definition at hand's nodes at their final numbers, and moves the binders of its `arc` bounds and `owned` takes from `arcs_from` and `takes_from` on to theirs.
-pub fn renumber_kept(mut state: State, renumbering: Renumbering, arcs_from, takes_from: usize) {
+  for at in 0..state.deferred.len() {
+    deferred := state.deferred[at]
+    state.deferred[at] = DeferredOperator { ...deferred, node: moving.place(deferred.node) }
+  }
   definition := state.definition
-  for (node, name) in state.named_nodes {
-    mut state.local_names.insert(key: renumbering.key(definition, node), value: name)
-  }
-  for (node, lines) in state.documented_nodes {
-    mut state.docs.insert(key: renumbering.key(definition, node), value: lines)
-  }
-  for (node, lines) in state.commented_nodes {
-    mut state.comments.insert(key: renumbering.key(definition, node), value: lines)
-  }
-  state.named_nodes = []
-  state.documented_nodes = []
-  state.commented_nodes = []
-  if renumbering.placed.len() == 0 && renumbering.earlier.len() == 0 {
-    return
-  }
-  for at in arcs_from..state.arc_bounds.len() {
-    bound := state.arc_bounds[at]
-    if bound.definition == definition {
-      state.arc_bounds[at] = ArcBound { ...bound, binder: renumbering.place(bound.binder) }
+  for node in taken + 1..state.next_node {
+    key := NodeKey { definition, node: node_index(node.to_int()) }
+    moved_key := NodeKey { definition, node: node_index((node - 1).to_int()) }
+    match state.local_names.get(key) {
+      Some(name) => {
+        mut state.local_names.remove(key)
+        mut state.local_names.insert(key: moved_key, value: name)
+      },
+      None => (),
+    }
+    match state.docs.get(key) {
+      Some(lines) => {
+        mut state.docs.remove(key)
+        mut state.docs.insert(key: moved_key, value: lines)
+      },
+      None => (),
+    }
+    match state.comments.get(key) {
+      Some(lines) => {
+        mut state.comments.remove(key)
+        mut state.comments.insert(key: moved_key, value: lines)
+      },
+      None => (),
     }
   }
-  for at in takes_from..state.owned_takes.len() {
-    taken := state.owned_takes[at]
-    if taken.definition == definition {
-      state.owned_takes[at] = OwnedTake { ...taken, binder: renumbering.place(taken.binder) }
-    }
-  }
+  state.next_node -= 1
+  Typed { expression: moving.expression(made.expression), type_: made.type_ }
 }

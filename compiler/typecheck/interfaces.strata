@@ -52,7 +52,7 @@ use syntax.tree.{
   node_index,
   numbered_path,
 }
-use syntax.walk.ExpressionNode
+use syntax.walk.{ExpressionNode, size}
 use syntax.written.{
   WrittenBlock,
   WrittenBracket,
@@ -91,8 +91,6 @@ use syntax.written.{
   WrittenTypeParameter,
   is_value_parameter_name,
 }
-use typecheck.numbering.place_record
-use typecheck.numbering.{counted_size, interface_renumbering, renumber_kept}
 use typecheck.closing.{ParameterNumbering, UNNUMBERED, closed_definition, closed_expressions}
 use typecheck.expressions.{check, footprint_place, infer}
 use typecheck.meanings.{
@@ -212,14 +210,7 @@ use typecheck.type_forms.{
 use typecheck.written_types.type_node
 
 /// A definition's stored interface, the bodies it still lacks, and how many nodes the interface has.
-/// A definition's interface at its final numbers, with the bodies left to check. Its counted nodes are below `counted`, its records placed among them at `placed`; it has `nodes` nodes, where its bodies' numbering starts.
-pub type Interface = {
-  pub definition: Definition,
-  pub jobs:       []BodyJob,
-  pub nodes:      usize,
-  pub counted:    usize,
-  pub placed:     []usize,
-}
+pub type Interface = { pub definition: Definition, pub jobs: []BodyJob, pub nodes: usize }
 
 /// A body still to check, with what was in scope at the end of its signature.
 pub type BodyJob = {
@@ -376,7 +367,7 @@ fn finished_signature(mut state: State, read: Signature) -> Interface {
     Some(job) => [job],
     None => [],
   }
-  numbered_interface(mut state, definition: read.definition, jobs)
+  Interface { definition: read.definition, jobs, nodes: state.next_node }
 }
 
 /// A definition's interface, its own node counted.
@@ -387,27 +378,7 @@ fn finished_definition(
   jobs: []BodyJob,
 ) -> Interface {
   own_node(mut state, written)
-  closed := closed_definition(mut state, definition)
-  numbered_interface(mut state, definition: closed, jobs)
-}
-
-/// An interface with its placed records in: its nodes and what the module keeps by node at their final numbers.
-fn numbered_interface(mut state: State, definition: Definition, jobs: []BodyJob) -> Interface {
-  placed := state.placed_records
-  renumbering := interface_renumbering(placed)
-  renumber_kept(mut state, renumbering, arcs_from: 0, takes_from: 0)
-  numbered := if renumbering.placed.len() == 0 {
-    definition
-  } else {
-    renumbering.definition(definition)
-  }
-  Interface {
-    definition: numbered,
-    jobs,
-    nodes: state.next_node + renumbering.placed.len(),
-    counted: state.next_node,
-    placed: renumbering.placed,
-  }
+  Interface { definition: closed_definition(mut state, definition), jobs, nodes: state.next_node }
 }
 
 /// Counts a definition's own node, with what is written above it.
@@ -874,7 +845,7 @@ fn name_results(mut state: State, result: Expression, names: []String) {
           Some(name) => name_node(mut state, node, name),
           None => (),
         }
-        node -= counted_size(node: ExpressionNode(element))
+        node -= size(ExpressionNode(element))
       }
     },
     _ => (),
@@ -2088,7 +2059,7 @@ fn contract_definition(
         )
         key := draw_id(mut state, name: model.name)
         typed := type_node(mut state, written: model.type_)
-        place_record(mut state)
+        _ := count_node(mut state)
         mut stored_models.push(ModelDeclaration { id: key, type_: typed.expression })
         mut meant_models.push(ModelMeaning { name: model.name, key, type_: typed.type_ })
       }
@@ -2435,7 +2406,7 @@ fn model_values(
         state.self_as_it = false
         state.it_type = None
         state.in_clause = false
-        place_record(mut state)
+        _ := count_node(mut state)
         mut stored.push(ModelValue { model: each.key, value })
       }
     }
@@ -2512,7 +2483,7 @@ fn law_proofs(
       None => (),
     }
     state.locals = locals
-    place_record(mut state)
+    _ := count_node(mut state)
     mut stored.push(LawProof { law_: key, proof: None })
   }
   stored

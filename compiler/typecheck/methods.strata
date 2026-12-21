@@ -4,7 +4,8 @@ use interning.table.{NodeId as TypeId}
 use syntax.tree.{Bound as BoundTarget, Dynamic, Id, Static, Target}
 use syntax.written.{ArgumentMark, WrittenArgument}
 use typecheck.calls.{call_function, call_value, method_as_function}
-use typecheck.expressions.infer_all
+use typecheck.expressions.inferred_arguments
+use typecheck.numbering.taken_back
 use typecheck.following.PendingSend
 use typecheck.meanings.{
   ContractMeaning,
@@ -38,7 +39,7 @@ use typecheck.questions.{
 }
 use typecheck.records.{contract_bound_by_method, field_get}
 use typecheck.relations.{fits, fresh_types, head, mark, settled, undo}
-use typecheck.state.{State, Typed, failed, is_key, refuse, show, variable}
+use typecheck.state.{State, Typed, count_node, failed, is_key, refuse, show, variable}
 use typecheck.tasks.lock_body_checked
 use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, form_of, holds_generic, parts_of}
 use typecheck.values.{field_access, through_value}
@@ -327,6 +328,7 @@ pub fn call_method(
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
   inferred: []Typed = [],
+  target_counted: Bool = false,
 ) -> Typed {
   instantiation := method_arguments(mut state, choice, receiver: of)
   call_function(
@@ -339,10 +341,11 @@ pub fn call_method(
     call_mark,
     arguments,
     inferred,
+    target_counted,
   )
 }
 
-/// A method called on a receiver already checked. With no such method, a field holding a function is called.
+/// A method called on a receiver already checked, the call's target counted as `target` before it. With no such method, a field holding a function is called.
 pub fn method_call(
   mut state: State,
   position: usize,
@@ -351,6 +354,7 @@ pub fn method_call(
   only: Id?,
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
+  target: usize,
 ) -> Typed {
   if is_never(mut state, type_: receiver.type_) {
     return failed(mut state, position)
@@ -368,7 +372,8 @@ pub fn method_call(
   mut choices := methods_of(mut state, receiver: receiver.type_, name, only)
   mut inferred: []Typed = []
   if choices.len() > 1 && is_open_literal(state, type_: receiver.type_) {
-    inferred = infer_all(mut state, arguments)
+    _ := count_node(mut state)
+    inferred = inferred_arguments(mut state, arguments)
     choices = literal_methods(mut state, choices, receiver: receiver.type_, inferred)
   }
   if choices.len() > 1 {
@@ -394,6 +399,7 @@ pub fn method_call(
         call_mark,
         arguments,
         inferred,
+        target_counted: true,
       )
       mutex := state.core.mutex
       if name == "lock" && is_of(mut state, type_: receiver.type_, key: mutex) {
@@ -417,6 +423,7 @@ pub fn method_call(
           receiver: receiver,
           call_mark,
           arguments,
+          target_counted: true,
         )
       },
       None => (),
@@ -427,7 +434,16 @@ pub fn method_call(
       match contract_bound_by_method(mut state, index, name, only) {
         Some(bounded) => {
           state.generics = bounded
-          return method_call(mut state, position, receiver, name, only, call_mark, arguments)
+          return method_call(
+            mut state,
+            position,
+            receiver,
+            name,
+            only,
+            call_mark,
+            arguments,
+            target,
+          )
         },
         None => (),
       }
@@ -445,12 +461,14 @@ pub fn method_call(
       receiver: receiver,
       call_mark,
       arguments,
+      target_counted: true,
     ),
     None => (),
   }
   match fields_in(mut state, type_: receiver.type_) {
     Some(fields) => if fields.any(field -> field.name == name) && only is None {
-      callee := field_access(mut state, position, subject: receiver, name)
+      subject := taken_back(mut state, taken: target, made: receiver)
+      callee := field_access(mut state, position, subject, name)
       return call_value(mut state, position, callee, arguments)
     },
     None => (),
@@ -464,6 +482,7 @@ pub fn method_call(
       only,
       call_mark,
       arguments,
+      target,
     ),
     None => (),
   }

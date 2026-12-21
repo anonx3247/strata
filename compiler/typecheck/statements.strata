@@ -63,7 +63,6 @@ use syntax.written.{
   WrittenWildcard,
   WrittenWitness,
 }
-use typecheck.numbering.place_record
 use typecheck.branches.{condition, logic, require_unit}
 use typecheck.builtin_keys.operator_method
 use typecheck.calls.{coerce, place_root}
@@ -575,7 +574,7 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
           Some(by_) => Some(infer(mut state, written: by_, expected: None).expression),
           None => None,
         }
-        place_record(mut state)
+        _ := count_node(mut state)
         mut stored_steps.push(CalcStep { relation, value, proof: stored_proof })
       }
       Calc { first: start.expression, steps: stored_steps }
@@ -637,10 +636,10 @@ pub fn bind_size(mut state: State, written: WrittenPattern) -> usize? {
       for field in fields {
         match field.pattern {
           Some(inner) => {
-            total += bind_size(mut state, written: inner)?
+            total += 1 + bind_size(mut state, written: inner)?
           },
           None => {
-            total += 1
+            total += 2
           },
         }
       }
@@ -773,8 +772,11 @@ pub fn assignment(
       }
     },
     WrittenBracket { base, items } => {
+      _ := count_node(mut state)
       subject := infer(mut state, written: base, expected: None)
+      _ := count_node(mut state)
       key := index_key(mut state, position: place.position, items)
+      _ := count_node(mut state)
       at := state.core.index_at
       element := operator_result(mut state, method: at, operands: [subject.type_, key.type_])
       given := match element {
@@ -784,6 +786,7 @@ pub fn assignment(
         },
         None => infer(mut state, written: value, expected: None),
       }
+      _ := count_node(mut state)
       method := state.core.index_set
       Evaluate {
         value: operator_call(

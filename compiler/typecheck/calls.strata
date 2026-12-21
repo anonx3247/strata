@@ -41,7 +41,7 @@ use syntax.written.{
   WrittenName,
   WrittenSelfType,
 }
-use typecheck.numbering.{counted_size, place_record, place_record_at}
+use typecheck.numbering.taken_back
 use typecheck.expressions.{check, infer, local_value}
 use typecheck.following.{PendingOwned, PendingSend}
 use typecheck.given_up.{after_call, lent_inner, moved, owned_copied, owned_lent, owned_lent_value}
@@ -100,6 +100,7 @@ use typecheck.records.{member_construct, member_expected}
 use typecheck.relations.{fresh_types, head, head_form, tried_unify, would_fit}
 use typecheck.rewritten.is_positional
 use typecheck.state.{
+  count_node,
   Obligation,
   State,
   Typed,
@@ -290,8 +291,9 @@ pub fn apply(
         },
         _ => (),
       }
+      target := count_node(mut state)
       receiver := infer(mut state, written: base, expected: None)
-      method_call(mut state, position, receiver, name, only: None, call_mark, arguments)
+      method_call(mut state, position, receiver, name, only: None, call_mark, arguments, target)
     },
     WrittenBracket { base, items } => {
       match written_function(mut state, written: base) {
@@ -457,7 +459,9 @@ pub fn call_value(
 /// A call of a function whose signature is known. `receiver` is the first
 /// argument when it was elaborated already (a method's `self`), with
 /// `call_mark` the mark written before the call. The arguments are stored by
-/// parameter, in parameter order.
+/// parameter, in parameter order. With `target_counted`, the target's number
+/// was counted before the receiver was made; `inferred`, the arguments made
+/// ahead, come each with its argument's number counted after it.
 pub fn call_function(
   mut state: State,
   position: usize,
@@ -468,9 +472,11 @@ pub fn call_function(
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
   inferred: []Typed = [],
+  target_counted: Bool = false,
 ) -> Typed {
-  target_place(mut state, target, receiver, inferred)
-  inferred_ends := ends_of(state, inferred)
+  if !target_counted {
+    _ := count_node(mut state)
+  }
   mut values: []Argument = []
   mut changed: []usize = []
   mut first: usize = 0
@@ -547,7 +553,9 @@ pub fn call_function(
             message: f"`{info.name}` does not change its receiver: write the call with no mark",
           )
         }
-        place_record(mut state)
+        if inferred.len() == 0 {
+          _ := count_node(mut state)
+        }
         mut values.push(Argument { parameter: self_parameter.key, value })
         first = 1
       },
@@ -667,9 +675,8 @@ pub fn call_function(
               }
             },
           }
-          match inferred_ends.get(source or 0) {
-            Some(end) => place_record_at(mut state, at: end),
-            None => place_record(mut state),
+          if inferred.len() == 0 {
+            _ := count_node(mut state)
           }
           mut values.push(Argument { parameter: parameter.key, value: given_value })
         },
@@ -726,7 +733,7 @@ pub fn call_function(
           }
           match spread_value {
             Some(value) => {
-              place_record(mut state)
+              _ := count_node(mut state)
               mut values.push(Argument { parameter: parameter.key, value })
             },
             None => if !parameter.has_default {
@@ -781,48 +788,6 @@ pub fn call_function(
     expression: make(mut state, position, type_: result, form: Call { target, arguments: values }),
     type_: result,
   }
-}
-
-/// Places a call's target: a `Value` after its function, made last; any other, which has no child, before the receiver and the arguments made already.
-fn target_place(mut state: State, target: Target, receiver: Typed?, inferred: []Typed) {
-  if state.scratch || state.signatures_only {
-    return
-  }
-  match target {
-    Value { .. } => place_record(mut state),
-    _ => {
-      mut made := match receiver {
-        Some(given) => counted_size(node: walk.ExpressionNode(given.expression)),
-        None => 0,
-      }
-      for known in inferred {
-        made += counted_size(node: walk.ExpressionNode(known.expression))
-      }
-      next := state.next_node
-      place_record_at(mut state, at: next - made)
-    },
-  }
-}
-
-/// Where the counted nodes of each of `inferred`, made last and in order, end.
-fn ends_of(state: State, inferred: []Typed) -> []usize {
-  if state.scratch || state.signatures_only {
-    return []
-  }
-  mut sizes: []usize = list_with_room(room: inferred.len())
-  mut total: usize = 0
-  for known in inferred {
-    size := counted_size(node: walk.ExpressionNode(known.expression))
-    mut sizes.push(size)
-    total += size
-  }
-  mut end := state.next_node - total
-  mut ends: []usize = list_with_room(room: inferred.len())
-  for size in sizes {
-    end += size
-    mut ends.push(end)
-  }
-  ends
 }
 
 /// A value at a place that expects `expected`: as it is when its type fits;
@@ -1398,14 +1363,17 @@ pub fn type_call(
     if arguments.len() != 1 {
       return refuse(mut state, position, message: "a conversion takes one value")
     }
+    target := count_node(mut state)
     mut given: Typed? = None
     for argument in arguments {
       given = Some(infer(mut state, written: argument.value, expected: own))
     }
     value := given or { return failed(mut state, position) }
     if tried_unify(mut state.solver, left: value.type_, right: own) {
-      return Typed { expression: value.expression, type_: own }
+      unconverted := taken_back(mut state, taken: target, made: value)
+      return Typed { expression: unconverted.expression, type_: own }
     }
+    _ := count_node(mut state)
     convert := state.core.convert
     operands := [value.type_]
     choices := impls_taking(mut state, method: convert, target: own, operands)
@@ -1497,6 +1465,7 @@ pub fn method_as_function(
       if first.name is Some(_) || first.spread {
         return refuse(mut state, position, message: f"no `{name}` is in scope")
       }
+      target := count_node(mut state)
       receiver := infer(mut state, written: first.value, expected: None)
       if only is None
         && methods_of(mut state, receiver: receiver.type_, name, only: None).len() == 0
@@ -1517,6 +1486,7 @@ pub fn method_as_function(
         only,
         call_mark: mark,
         arguments: arguments.drop(1),
+        target,
       )
     },
     None => refuse(mut state, position, message: f"no `{name}` is in scope"),
