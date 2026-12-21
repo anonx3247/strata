@@ -23,6 +23,7 @@ use backend.mir.{
 }
 use backend.mir.slot_flow.{Grouped, grouped}
 use backend.mir.graph.cyclic_nodes
+use parallel.spread.spread
 
 /// The prefix of the instances of core's `mutex`, and of `mutex_at`, which takes the site.
 let MUTEX_PREFIX: String = "core:memory.mutex#"
@@ -46,8 +47,9 @@ pub fn mutexes_placed(program: Program) -> Program {
   unbounded := unbounded_routines(program, makers: taking_site)
   mut site: s64 = 0
   mut functions: []Code = []
-  for routine in program.functions {
-    if makes_mutex(routine, makers: taking_site) {
+  making: []Bool = spread(context: taking_site, items: program.functions, work: makes_mutex_at)
+  for (position, routine) in program.functions.enumerate() {
+    if making.get(position) or false {
       placed_routine := routine_placed(
         routine: decode(code: routine),
         makers:  taking_site,
@@ -77,6 +79,11 @@ fn site_taker(routine: Code) -> String? {
     }
   }
   None
+}
+
+/// `makes_mutex` of the routine at `position`, for `spread`.
+fn makes_mutex_at(makers: Dict[String, String], position: usize, routine: Code) -> Bool {
+  makes_mutex(routine, makers)
 }
 
 /// Whether a routine calls an instance of `mutex` itself.
