@@ -312,6 +312,20 @@ impl TreeDecode for u64 {
   }
 }
 
+/// An s64: its two's complement bits as one number.
+impl TreeEncode for s64 {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64.wrapped(self.to_int()))
+  }
+}
+
+impl TreeDecode for s64 {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    read := take_number(mut reader)!
+    Ok(s64.wrapped(read.to_int()))
+  }
+}
+
 impl TreeEncode for Int {
   /// The sign (1 when negative), the count of 64-bit limbs, then the limbs of the magnitude, lowest first.
   fn encode(self, mut writer: TreeWriter) {

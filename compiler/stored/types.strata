@@ -13,6 +13,7 @@ use syntax.tree.{
   Local,
   Integer,
   Small,
+  literal_number,
   Global,
   KnownType,
   TypeApplication,
@@ -986,13 +987,13 @@ fn folded_value(index: Index, generic: Expression, operands: []Expression) -> Ex
     return None
   }
   left := match operands[0].form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     _ => return None,
   }
   right := match operands[1].form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     _ => return None,
   }
   value := arithmetic_value(index, key, left, right)?
-  Expression { type_: operands[0].type_, form: Integer { value: Small(value) } }
+  Expression { type_: operands[0].type_, form: Integer { value: literal_number(value) } }
 }

@@ -85,6 +85,7 @@ use syntax.tree.{
   Dynamic,
   Small,
   Large,
+  number_value,
   Mutable,
   SelfType,
   Impl,
@@ -440,8 +441,6 @@ use stored.numbers.{
   integer_primitive,
   integer_kind,
   IntegerKind,
-  decimal_of_bytes,
-  integer_of_bytes,
 }
 use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
@@ -1179,7 +1178,7 @@ fn literal_span(fields: []FieldValue) -> Int? {
 fn literal_integer(expression: Expression) -> Int? {
   match expression.form {
     Integer { value } => match value {
-      Small(number) => number,
+      Small(number) => Int(number),
       _ => None,
     },
     _ => None,
@@ -4517,7 +4516,7 @@ fn inline_array_length(mut l: Lowering, type_: Expression) -> usize where it <= 
   element := without_names(index: l.index, type_: arguments.get(0) or unknown_type())
   length := match arguments.get(1) {
     Some(given) => match given.form {
-      Integer { value: Small(number) } => number,
+      Integer { value: Small(number) } => Int(number),
       _ => return 0,
     },
     None => return 0,
@@ -7736,7 +7735,7 @@ fn bound_integer(l: Lowering, binder: usize) -> Int? {
 fn bound_value(values: Dict[usize, Expression], binder: usize) -> Int? {
   bound := values.get(binder)?
   match bound.form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     _ => None,
   }
 }
@@ -10056,8 +10055,8 @@ fn lower_unrolled_for(
 fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex {
   match expression.form {
     Decimal { digits, exponent } => match float_format(mut l, expression) {
-      Some(format) => lower_float_literal(mut l, mut f, format, digits, exponent),
-      None => lower_real_literal(mut l, mut f, digits, exponent),
+      Some(format) => lower_float_literal(mut l, mut f, format, digits, exponent: Int(exponent)),
+      None => lower_real_literal(mut l, mut f, digits, exponent: Int(exponent)),
     },
     Integer { value } => {
       match float_format(mut l, expression) {
@@ -10070,33 +10069,21 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         return lower_real_literal(mut l, mut f, digits: value, exponent: 0)
       }
       if is_core(type_: concrete(mut l, type_: expression.type_), core: l.index.core.int) {
-        match value {
-          Small(number) => if number < 4611686018427387904 {
-            int_constant(mut f, value: number)
-          } else {
-            integer_address(mut l, mut f, value: number)
-          },
-          Large(bytes) => integer_address(mut l, mut f, value: integer_of_bytes(bytes)),
+        number := number_value(value)
+        if number >= 0 && number < 4611686018427387904 {
+          int_constant(mut f, value: number)
+        } else {
+          integer_address(mut l, mut f, value: number)
         }
       } else if machine_type(mut l, type_: expression.type_) == Wide {
-        number := match value {
-          Small(small) => small,
-          Large(bytes) => {
-            mut total := 0
-            for byte in bytes.reversed() {
-              total = total * 256 + Int(byte)
-            }
-            total
-          },
-        }
-        typed_constant(b: mut f.builder, value: number, type_: Wide)
+        typed_constant(b: mut f.builder, value: number_value(value), type_: Wide)
       } else {
-        match value {
-          Small(number) => constant(b: mut f.builder, value: number),
-          Large(_) => {
-            report(mut l, message: "a machine integer literal of more than 64 bits")
-            constant(b: mut f.builder, value: 0)
-          },
+        number := number_value(value)
+        if number >= 0 && number < 18446744073709551616 {
+          constant(b: mut f.builder, value: number)
+        } else {
+          report(mut l, message: "a machine integer literal of more than 64 bits")
+          constant(b: mut f.builder, value: 0)
         }
       }
     },
@@ -13113,7 +13100,7 @@ fn narrow_range(mut l: Lowering, f: Frame, expression: Expression) -> IntRange? 
 fn known_range(mut l: Lowering, f: Frame, expression: Expression) -> IntRange? {
   match expression.form {
     Integer { value } => return match value {
-      Small(number) => single(value: number),
+      Small(number) => single(value: Int(number)),
       _ => None,
     },
     Local { binder } => return match f.supposed.get(binder) {
@@ -13210,7 +13197,7 @@ fn lower_narrow(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueI
     Integer { value } => match value {
       Small(number) => {
         skip(mut l, node: ExpressionNode(expression))
-        return constant(b: mut f.builder, value: number)
+        return constant(b: mut f.builder, value: Int(number))
       },
       _ => {},
     },
@@ -21487,7 +21474,7 @@ fn float_format(mut l: Lowering, expression: Expression) -> String? {
 fn digits_text(_digits: LiteralNumber) -> String {
   match _digits {
     Small(number) => f"{number}",
-    Large(bytes) => decimal_of_bytes(bytes),
+    Large { .. } => f"{number_value(_digits)}",
   }
 }
 

@@ -368,7 +368,7 @@ pub fn take_type(mut reader: TreeReader) -> Expression? ! TreeDecodeError {
 pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ExpressionForm =
   | Integer { pub value: LiteralNumber }
-  | Decimal { pub digits: LiteralNumber, pub exponent: Int }
+  | Decimal { pub digits: LiteralNumber, pub exponent: s64 }
   | Text { pub value: String }
   | Local { pub binder: NodeIndex }
   | Global { pub key: Id }
@@ -432,12 +432,66 @@ type ExpressionForm =
   // `_` as a value argument: every value the value parameter's type allows (SPEC.md 6.7)
   | AnyValue
 
-/// A natural number: below 2^64 in `Small`, else its bytes, least significant
-/// first.
+/// An integer: in `Small` when it fits s64, else in `Large` as its magnitude's bytes, least significant first, and its sign.
 pub derive TreeEncode, TreeDecode for
 type LiteralNumber =
-  | Small(Int)
-  | Large([]u8)
+  | Small(s64)
+  | Large { pub bytes: []u8, pub negative: Bool }
+
+/// An integer in its one form (SPEC.md 3.4 `one_form`).
+pub fn literal_number(_number: Int) -> LiteralNumber {
+  match s64(_number) {
+    Ok(small) => Small(small),
+    Err(_) => {
+      negative := _number < 0
+      mut left := if negative {
+        0 - _number
+      } else {
+        _number
+      }
+      mut bytes: []u8 = []
+      while left > 0 {
+        mut bytes.push(u8(left % 256) except 0)
+        left /= 256
+      }
+      Large { bytes, negative }
+    },
+  }
+}
+
+/// The integer a literal number stands for.
+pub fn number_value(_number: LiteralNumber) -> Int {
+  match _number {
+    Small(value) => Int(value),
+    Large { bytes, negative } => {
+      mut total := 0
+      for byte in bytes.reversed() {
+        total = total * 256 + Int(byte)
+      }
+      if negative {
+        0 - total
+      } else {
+        total
+      }
+    },
+  }
+}
+
+/// A literal number in its one form: `Large` only outside s64, with no zero byte at its most significant end.
+pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
+  match _number {
+    Small(_) => true,
+    Large { bytes, .. } => bytes.len() >= 8
+      && bytes[bytes.len() - 1] != 0
+      && s64(number_value(_number)) is Err(_),
+  }
+}
+
+/// Each integer has one form, and it stands for that integer.
+law literal_number_round_trip(_number: Int)
+  holds number_value(literal_number(_number)) == _number
+    && is_canonical_number(literal_number(_number))
+  by ?literal_number_round_trip
 
 /// A node's postorder index within its definition.
 pub type NodeIndex = usize where it < 4294967296

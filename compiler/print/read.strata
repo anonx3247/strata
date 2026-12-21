@@ -629,8 +629,8 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
     },
     AnyValue => TypeAnyValue,
     Integer { value } => match value {
-      Small(number) => TypeValue { value: number },
-      Large(_) => "a value argument too large for any value parameter",
+      Small(number) => TypeValue { value: Int(number) },
+      Large { .. } => "a value argument too large for any value parameter",
     },
     SelfType => match context.self_type {
       Some(declared) => declared,
