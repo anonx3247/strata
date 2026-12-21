@@ -23,6 +23,10 @@ pub type TreeWriter = {
   pub key_places: Dict[u64, u64] = Dict {},
   /// Each key of another module written so far, packed, in the order first written.
   pub keys_written: []u64 = [],
+  /// Whether a text written before is written again as its place among those written (`put_text`), for bytes that hold the same texts often.
+  pub shares_texts: Bool = false,
+  /// The place of each text written so far, when `shares_texts`.
+  pub texts_written: Dict[String, u64] = Dict {},
 }
 
 /// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.
@@ -39,6 +43,10 @@ pub type TreeReader = {
   pub types: []Expression,
   /// The keys a module's part refers to by place, renumbered into the current run, packed (`take_key_table`).
   pub keys_read: []u64 = [],
+  /// Whether the bytes were written with `TreeWriter.shares_texts`.
+  pub shares_texts: Bool = false,
+  /// Each text read so far, when `shares_texts`, in the order first written.
+  pub texts_read: []String = [],
 }
 
 /// Why bytes are not a tree.
@@ -77,6 +85,13 @@ pub fn put_number(mut writer: TreeWriter, value: u64) {
 
 /// Reads a whole number.
 pub fn take_number(mut reader: TreeReader) -> u64 ! TreeDecodeError {
+  match reader.bytes.get(reader.at) {
+    Some(byte) => if byte < 128 {
+      reader.at += 1
+      return u64(byte)
+    },
+    None => return EndOfBytes,
+  }
   read := read_unsigned(bytes: reader.bytes, at: reader.at) except { return EndOfBytes }
   reader.at = read.next
   read.value
@@ -89,12 +104,38 @@ pub fn put_bytes(mut writer: TreeWriter, bytes: []u8) {
 
 /// Writes a text: its length, then its bytes.
 pub fn put_text(mut writer: TreeWriter, text: String) {
+  if writer.shares_texts {
+    match writer.texts_written.get(text) {
+      Some(place) => {
+        put_number(mut writer, value: place + 1)
+        return
+      },
+      None => {
+        put_number(mut writer, value: 0)
+        mut writer.texts_written.insert(key: text, value: u64(writer.texts_written.len()))
+      },
+    }
+  }
   put_number(mut writer, value: u64(text.byte_len()))
   append_text(bytes: mut writer.out, text)
 }
 
 /// Reads a text written by `put_text`.
 pub fn take_text(mut reader: TreeReader) -> String ! TreeDecodeError {
+  if reader.shares_texts {
+    place := take_number(mut reader)!
+    if place > 0 {
+      return reader.texts_read.get(usize(place - 1)) or { return EndOfBytes }
+    }
+    text := text_taken(mut reader)!
+    mut reader.texts_read.push(text)
+    return text
+  }
+  text_taken(mut reader)
+}
+
+/// Reads a text's length, then its bytes.
+fn text_taken(mut reader: TreeReader) -> String ! TreeDecodeError {
   length_number := take_number(mut reader)!
   length := usize(length_number)
   if length > reader.bytes.len() - reader.at {
@@ -355,6 +396,18 @@ impl TreeDecode for Int {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     negative := take_number(mut reader)! == 1
     count := take_number(mut reader)!
+    if count == 0 {
+      return Ok(0)
+    }
+    if count == 1 {
+      read := take_number(mut reader)!
+      limb := Int(read)
+      return if negative {
+        Ok(-limb)
+      } else {
+        Ok(limb)
+      }
+    }
     mut magnitude := 0
     mut scale := 1
     for _ in 0..count {
@@ -387,7 +440,7 @@ impl[T: TreeDecode] TreeDecode for []T {
     if count > reader.bytes.len() - reader.at {
       return Err(EndOfBytes)
     }
-    mut items: []T = []
+    mut items: []T = list_with_room(room: count)
     for _ in 0..count {
       mut items.push(T.decode(mut reader)!)
     }
@@ -535,5 +588,32 @@ derived impl[T: Sum] TreeDecode for T {
       } for (i, m) in T.members.enumerate(),
       _ => Err(UnknownPlace),
     }
+  }
+}
+
+/// A value written alone: keys by their numbers, a text written again by its place (`shares_texts`).
+pub fn encoded[T: TreeEncode](value: T) -> []u8 {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 4294967295,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+    shares_texts: true,
+  }
+  value.encode(mut writer)
+  writer.out
+}
+
+/// A reader of bytes `encoded` wrote.
+pub fn kept_reader(bytes: []u8) -> TreeReader {
+  TreeReader {
+    bytes,
+    at: 0,
+    own_module: 4294967295,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+    shares_texts: true,
   }
 }
