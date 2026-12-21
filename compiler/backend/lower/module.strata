@@ -649,6 +649,8 @@ type Lowering = {
   supervised_bodies: Set[String] = Set {},
   /// The kind of the values of each type asked so far, by the type's key.
   kinds: Dict[TypeIdentity, Kind],
+  /// `module_text` of each module of the build, by its number.
+  module_texts: []String = [],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
   count_operations: Dict[Id, String],
   /// The key of the function being lowered, as the prover names it: a method's own, never its impl's.
@@ -794,6 +796,8 @@ type BatchTypes = {
   noted: Set[NodeId] = Set {},
   /// `machine_type_made` of each type without a place, by its identity.
   made_machines: Dict[TypeIdentity, ValueType] = Dict {},
+  /// `request_function_at`'s routine names, by the call's place.
+  call_names: Dict[u64, String] = Dict {},
 }
 
 /// What batches worked out about types the stored types number, whose ids every batch shares: merged as each batch ends, read by those after it.
@@ -806,6 +810,8 @@ type StoredAnswers = {
   noted:        Set[NodeId] = Set {},
   /// `machine_type_made`'s answers.
   made_machines: Dict[TypeIdentity, ValueType] = Dict {},
+  /// `request_function_at`'s routine names, by the call's place.
+  call_names: Dict[u64, String] = Dict {},
 }
 
 /// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
@@ -3550,6 +3556,7 @@ fn placed_fields(l: Lowering, top: Definition) -> Dict[Id, PlacedType] {
 
 /// Fills the tables lowering reads for the whole program before its waves: `held_words` of each type definition written bare at each depth, deepest first so that each depth reads the one below it, and the layouts of each top-level definition with functions.
 fn fill_tables(mut l: Lowering) {
+  l.module_texts = [module_text(path) for path in l.index.table.paths]
   mut types: []Id = []
   for (key, entry) in l.index.entries.items() {
     match entry {
@@ -4885,14 +4892,27 @@ fn check(
   end_block(b: mut f.builder, end: Unreachable, next: ok)
 }
 
+/// `module_text` of the module numbered `module_id`, read from the table `fill_tables` made.
+fn module_text_at(l: Lowering, module_id: u32) -> String {
+  if module_id == STRUCTURAL_MODULE {
+    return "core:"
+  }
+  l.module_texts.get(usize(module_id)) or ":"
+}
+
+/// `key_text` of a key, its module's text read from the table `fill_tables` made.
+fn key_text_at(l: Lowering, key: Id) -> String {
+  f"{module_text_at(l, module_id: key.module_id)}#{key.id}"
+}
+
 fn routine_name(l: Lowering, key: Id, arguments: []Expression) -> String {
-  base := f"{module_text(key_module(index: l.index, key))}.{name_of(index: l.index, key)}#{key.id}"
+  base := f"{module_text_at(l, module_id: key.module_id)}.{name_of(index: l.index, key)}#{key.id}"
   if arguments.len() == 0 {
     return base
   }
   mut parts: []String = list_with_room(room: arguments.len())
   for argument in arguments {
-    mut parts.push(type_key(argument, table: l.index.table))
+    mut parts.push(type_key_naming(argument, key_name: named -> key_text_at(l, key: named)))
   }
   base + "<" + join(parts, separator: ",") + ">"
 }
@@ -5044,6 +5064,34 @@ fn function_routine_name(mut l: Lowering, key: Id, home: Home, arguments: []Expr
   }
 }
 
+/// `request_function` for the call `call`, whose routine's name is kept by the call's place when the instance can't change it: no type parameter, `Self` or compile-time value is bound.
+fn request_function_at(
+  mut l: Lowering,
+  call: Expression,
+  key: Id,
+  home: Home,
+  arguments: []Expression,
+) -> String {
+  if call.place == 0
+    || l.bindings.len() > 0
+    || l.known.len() > 0
+    || !(l.self_type.form is Hole { .. }) {
+    return request_function(mut l, key, home, arguments)
+  }
+  name := match l.answers.call_names.get(call.place) {
+    Some(known) => known,
+    None => match l.batch.call_names.get(call.place) {
+      Some(known) => known,
+      None => {
+        found := function_routine_name(mut l, key, home, arguments)
+        mut l.batch.call_names.insert(key: call.place, value: found)
+        found
+      },
+    },
+  }
+  request(mut l, instance: Instance { name, home, arguments, kind: FunctionInstance })
+}
+
 /// What a routine's name ends with when it takes the parameters at `views` as views (`takes_view`).
 fn view_suffix(views: Set[usize]) -> String {
   if views.len() == 0 {
@@ -5060,9 +5108,14 @@ fn view_suffix(views: Set[usize]) -> String {
   text
 }
 
+/// Whether a module is core's `collections`.
+fn in_core_collections(module: ModulePath) -> Bool {
+  module.package == "core" && module.path.len() == 1 && module.path[0] == "collections"
+}
+
 /// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `grown`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
 fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
-  if module_text(home.module) != "core:collections" {
+  if !in_core_collections(module: home.module) {
     return false
   }
   name := name_of(index: l.index, key)
@@ -5080,7 +5133,7 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
 
 /// A list's operations of core that move items as words and count them by their release routine alone: `push` and `copied`. Their code for one item type is their code for any other released by the same routine (`counting_class` with `by_release`), names of instances aside.
 fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
-  if module_text(home.module) != "core:collections" {
+  if !in_core_collections(module: home.module) {
     return false
   }
   name := name_of(index: l.index, key)
@@ -5723,8 +5776,7 @@ fn request_generated(
   key_name: ((Id) -> String)? = None,
 ) -> String {
   module := l.module
-  table := l.index.table
-  naming := key_name or { (key: Id) -> key_text(key, table) }
+  naming := key_name or { (key: Id) -> key_text_at(l, key) }
   request(
     mut l,
     instance: Instance {
@@ -13592,7 +13644,7 @@ fn lower_function_call(
     position += 1
   }
   routine := if known_values.len() == 0 && views.len() == 0 {
-    request_function(mut l, key, home, arguments: type_arguments_given)
+    request_function_at(mut l, call: expression, key, home, arguments: type_arguments_given)
   } else {
     base := if known_values.len() == 0 {
       function_routine_name(mut l, key, home, arguments: type_arguments_given)
@@ -15825,7 +15877,7 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.module = instance.home.module
   l.source = module_at(index: l.index, path: instance.home.module) or l.source
   l.definition = instance.home.top.id
-  l.function = key_text(function_key(home: instance.home), table: l.index.table)
+  l.function = key_text_at(l, key: function_key(home: instance.home))
   l.next = 0
   l.bindings = Dict {}
   l.self_type = unknown_type()
@@ -18849,6 +18901,9 @@ fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
     if usize(id.value) < stored && usize(layout.value) < stored {
       mut l.answers.layout_ids.insert(key: id, value: layout)
     }
+  }
+  for (place, name) in batch.call_names.items() {
+    mut l.answers.call_names.insert(key: place, value: name)
   }
   for (key, found) in batch.made_machines.items() {
     mut l.answers.made_machines.insert(key, value: found)
