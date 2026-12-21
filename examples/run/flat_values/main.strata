@@ -61,6 +61,34 @@ fn read_back() -> String {
   f"{length(tree, id: last)} {length(tree: again, id: last)} {length(tree: again, id: last - 1)} {again.len()} {refused} {pointing}"
 }
 
+/// A colour.
+type Mark =
+  | Red
+  | Blue
+
+/// A list of marked numbers.
+type Marks =
+  | NoMark
+  | Marked { mark: Mark, value: s64, next: Marks }
+
+/// Whether a marks tree whose words were overwritten is refused for a tag of no `Mark`.
+fn marks_refused() -> String {
+  mut tree: Flat[Marks, Never] = empty()
+  last: u32 = mut tree.push(node: NoMark)
+  _ := mut tree.push(node: Marked { mark: Blue, value: 1, next: last })
+  mut columns := tree.columns() or { return "some node is kept" }
+  columns.words = [77 for _ in columns.words]
+  read: Flat[Marks, Never] ! ColumnsRefused = of_columns(columns)
+  match read {
+    Ok(_) => "kept",
+    Err(why) => if why.reason == OtherValue {
+      f"other value at {why.node}"
+    } else {
+      "other"
+    },
+  }
+}
+
 /// An expression of numbers.
 type Formula =
   | Literal { place: u32, number: Number }
@@ -101,6 +129,7 @@ fn renamed(tree: Flat[Formula, Never], id: u32) -> String {
 
 fn main(cap console: Console) {
   console.print(read_back())
+  console.print(marks_refused())
   mut tree: Flat[Formula, Never] = empty()
   small: u32 = mut tree.push(node: Literal { place: 3, number: Small(2 ** 80) })
   large: u32 = mut tree.push(node: Literal { place: 4, number: Large([1, 2, 3]) })

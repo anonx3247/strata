@@ -89,6 +89,11 @@ pub fn some_kept[S](_kept: []S) -> Bool {
   ?primitive
 }
 
+/// Whether `_value` holds only its sums' tags and values in its refinements, a value read from words a file gave. The backend gives its code: a routine for each type, which compares each sum's tag with its members' and checks each refinement.
+pub fn value_fits[V](_value: V) -> Bool {
+  ?primitive
+}
+
 /// How many members the made sum `S` has. The backend gives its code, a constant.
 pub fn member_count[S](_kept: []S) -> s64 where it >= 0 {
   ?primitive

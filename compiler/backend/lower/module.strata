@@ -568,6 +568,8 @@ type InstanceKind =
   | RefinementInstance
   /// The structural hash of the type `subject`.
   | HashInstance { subject: Expression }
+  /// Whether a value of the type `subject` holds only its sums' tags and values in its refinements (`value_fits`).
+  | FitsInstance { subject: Expression }
   /// The structural order of the type `subject`.
   | OrderInstance { subject: Expression }
   /// The structural text of the type `subject`.
@@ -981,6 +983,7 @@ fn lowered_again(l: Lowering, instance: Instance) -> Bool {
     DynamicInstance { .. } => true,
     EqualInstance { subject } => subject_reached(l, subject),
     HashInstance { subject } => subject_reached(l, subject),
+    FitsInstance { subject } => subject_reached(l, subject),
     OrderInstance { subject } => subject_reached(l, subject),
     LessInstance { subject } => subject_reached(l, subject),
     ShowInstance { subject } => subject_reached(l, subject),
@@ -5993,6 +5996,191 @@ fn hash_payload(
       hash_word(mut l, mut f, total, type_: payload, loaded)
     },
   }
+}
+
+/// Whether a value of a type holds only its sums' tags and values in its refinements, as a truth word: a value read from words a file gave (`value_fits`).
+fn fits_value(mut l: Lowering, mut f: Frame, given: Expression, value: ValueIndex) -> ValueIndex {
+  mut result := constant(b: mut f.builder, value: 1)
+  if refines(l, declared: given) {
+    slot := kept(mut f, value)
+    match refinement_holds(mut l, mut f, declared: given, start: None, slot) {
+      Some(truth_word) => {
+        result = truth_word
+      },
+      None => {},
+    }
+  }
+  type_ := without_names(index: l.index, type_: given)
+  if !has_parts_to_fit(mut l, type_) {
+    return result
+  }
+  routine := request_generated(
+    mut l,
+    stem:    "strata$fits",
+    subject: type_,
+    kind:    FitsInstance { subject: type_ },
+  )
+  part := emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [value])
+  operate(mut f, operator: AndBits, left: result, right: part)
+}
+
+/// Whether a type's values have tags or parts `fits_value` reads: a record, a tuple or a sum, not a number, a text or a list.
+fn has_parts_to_fit(mut l: Lowering, type_: Expression) -> Bool {
+  if is_core(type_, core: l.index.core.string)
+    || is_core(type_, core: l.index.core.int)
+    || is_core(type_, core: l.index.core.list)
+    || integer_name(index: l.index, type_) is Some(_)
+    || is_float(mut l, type_) {
+    return false
+  }
+  match type_.form {
+    RecordType { .. } => true,
+    TupleType { elements } => elements.len() > 0,
+    _ => {
+      mut shapes: []MemberShape = []
+      member_shapes(mut l, type_, found: mut shapes)
+      shapes.len() > 0
+    },
+  }
+}
+
+/// Ands `fits_value` of the word at `slot` of the routine's parameter, a value of `type_`, into `total`.
+fn fits_part(mut l: Lowering, mut f: Frame, total: SlotIndex, type_: Expression, slot: FieldSlot) {
+  loaded := load_slot(mut f, address: 0, slot)
+  fits_word(mut l, mut f, total, type_, loaded)
+}
+
+/// Ands `fits_value` of a word read from a value, of a type, into `total`.
+fn fits_word(
+  mut l: Lowering,
+  mut f: Frame,
+  total: SlotIndex,
+  type_: Expression,
+  loaded: ValueIndex,
+) {
+  held := typed(mut l, mut f, value: loaded, type_)
+  part := fits_value(mut l, mut f, given: type_, value: held)
+  before := read_slot(mut f, slot: total)
+  both := operate(mut f, operator: AndBits, left: before, right: part)
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: total, value: both)
+}
+
+/// Ands `fits_value` of each part of a member's payload into `total`.
+fn fits_payload(
+  mut l: Lowering,
+  mut f: Frame,
+  total: SlotIndex,
+  payload: Expression,
+  held: Wrapper,
+) {
+  match payload.form {
+    RecordType { fields, .. } => {
+      slots := part_slots(f, slots: declared_slots(mut l, fields))
+      mut position: usize = 0
+      for field in fields {
+        fits_part(
+          mut l,
+          mut f,
+          total,
+          type_: field.type_,
+          slot:  slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
+      }
+    },
+    TupleType { elements } => {
+      slots := element_slots(mut l, elements)
+      mut position: usize = 0
+      for element in elements {
+        fits_part(
+          mut l,
+          mut f,
+          total,
+          type_: element,
+          slot:  slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
+      }
+    },
+    _ => {
+      loaded := unwrap(mut f, whole: 0, held)
+      fits_word(mut l, mut f, total, type_: payload, loaded)
+    },
+  }
+}
+
+/// The routine of `fits_value` for a record, tuple or sum: a sum's tag is one of its members', and each part fits.
+fn lower_fits_instance(mut l: Lowering, instance: Instance, subject: Expression) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 1)
+  hold_parameters(mut l, mut f, subject)
+  one := constant(b: mut f.builder, value: 1)
+  total := kept(mut f, value: one)
+  match subject.form {
+    TupleType { .. } => fits_payload(mut l, mut f, total, payload: subject, held: InBlock),
+    RecordType { .. } => {
+      fields := record_fields(index: l.index, source: l.source, type_: subject) or []
+      slots := slots_of_fields(mut l, fields)
+      mut position: usize = 0
+      for field in fields {
+        fits_part(
+          mut l,
+          mut f,
+          total,
+          type_: field.declared,
+          slot:  slots.get(position) or whole_slot(position + 1),
+        )
+        position += 1
+      }
+    },
+    _ => {
+      mut shapes: []MemberShape = []
+      member_shapes(mut l, type_: subject, found: mut shapes)
+      own := sum_tag(mut l, mut f, value: 0, shapes)
+      mut known := constant(b: mut f.builder, value: 0)
+      for shape in shapes {
+        wanted := constant(b: mut f.builder, value: shape.tag)
+        same := emit_compare(
+          b:          mut f.builder,
+          gives:      Bit,
+          comparison: Equal,
+          left:       own,
+          right:      wanted,
+        )
+        word := emit_bit_word(b: mut f.builder, gives: Word, value: same)
+        known = operate(mut f, operator: OrBits, left: known, right: word)
+      }
+      _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: total, value: known)
+      for shape in shapes {
+        match shape.payload {
+          Some(payload) => {
+            held := sum_tag(mut l, mut f, value: 0, shapes)
+            wanted := constant(b: mut f.builder, value: shape.tag)
+            bit := emit_compare(
+              b:          mut f.builder,
+              gives:      Bit,
+              comparison: Equal,
+              left:       held,
+              right:      wanted,
+            )
+            here := new_block(mut f.builder)
+            other := new_block(mut f.builder)
+            end_block(
+              b:    mut f.builder,
+              end:  Branch { condition: bit, then: here, otherwise: other },
+              next: here,
+            )
+            fits_payload(mut l, mut f, total, payload, held: shape.held)
+            end_block(b: mut f.builder, end: Jump(other), next: other)
+          },
+          None => {},
+        }
+      }
+    },
+  }
+  result := read_slot(mut f, slot: total)
+  finish_frame(mut l, mut f, value: result)
+  return_frame(mut l, mut f)
 }
 
 /// The structural hash of a type: its values' tag and parts mixed, so that equal values have one hash. A list's is its items'.
@@ -12175,6 +12363,9 @@ fn lower_call(
               item: type_arguments(subject).get(0) or unknown_type(),
               values,
             )
+          } else if name == "value_fits" {
+            fitted := concrete(mut l, type_: subject)
+            fits_value(mut l, mut f, given: fitted, value: values.get(0) or ValueIndex(0))
           } else if ["member_shape", "payload_word", "payload_store"].contains(name) {
             lower_payload(mut l, mut f, name, made_sum: subject, values)
           } else if [
@@ -19276,6 +19467,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
     UncheckedInstance => lower_function_instance(l: mut _l, instance),
     RefinementInstance => lower_refinement_instance(l: mut _l, instance),
     HashInstance { subject } => lower_hash_instance(l: mut _l, instance, subject),
+    FitsInstance { subject } => lower_fits_instance(l: mut _l, instance, subject),
     OrderInstance { subject } => lower_order_instance(l: mut _l, instance, subject),
     TextInstance { subject, debug } => lower_text_instance(l: mut _l, instance, subject, debug),
     LessInstance { subject } => lower_less_instance(l: mut _l, instance, subject),

@@ -2,6 +2,7 @@
 
 use collections.{
   member_shape,
+  value_fits,
   member_count,
   shape_at,
   ONE_PAYLOAD,
@@ -497,12 +498,14 @@ pub type Refusal =
   | OtherLayout
   /// Its words reach past `words`.
   | WordsPast
+  /// A field holds a tag none of its sum's members has, or a value outside its refinement.
+  | OtherValue
   /// It refers to a node not before it, or a list field's range reaches past `children`.
   | ChildNotBefore
   /// There are more nodes than a `u32` id names.
   | TooManyNodes
 
-/// The tree `columns` were taken from, in the same layout of `T`'s kinds, after one pass over the nodes: each kind is one of the tree's, laid out as the kind is, its words within `words`, its list ranges within `children`, and its children before it. A list with room after its items (`readable`) is kept as it is, a mapped one too; any other is copied.
+/// The tree `columns` were taken from, in the same layout of `T`'s kinds, after one pass over the nodes: each kind is one of the tree's, laid out as the kind is, its words within `words`, its fields' tags its sums' and its values in their refinements (`value_fits`), its list ranges within `children`, and its children before it. A list with room after its items (`readable`) is kept as it is, a mapped one too; any other is copied.
 pub fn of_columns[T, Kept](columns: Columns) -> Flat[T, Kept] ! ColumnsRefused {
   tree: Flat[T, Kept] = Flat {
     count: word_of(columns.nodes.len()),
@@ -559,6 +562,9 @@ impl[T, Kept] Flat[T, Kept] {
   fn references_refusal(self, id: u32, none: Tables[T, Kept]) -> Refusal {
     kind := kind_of(head: self.nodes[usize(id)].head)
     node := self[id]
+    if !value_fits(node) {
+      return OtherValue
+    }
     mut place: s64 = 0
     for k in node_kinds(root: T, kept: Kept) {
       if place == kind {
