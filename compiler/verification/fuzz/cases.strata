@@ -3,6 +3,10 @@
 use syntax.sugar.integer_spelling
 use syntax.bounds.{Bounds, both, bounds_of}
 use syntax.tree.{
+  TypeTable,
+  table_of,
+  type_place,
+  type_tree,
   path_of,
   Modules,
   Module,
@@ -162,11 +166,12 @@ fn made_each(
   home: ModulePath,
   depth: Int,
   mut state: State,
+  mut table: TypeTable,
 ) -> ([]Expression, []Expression) ! String {
   mut values: []Expression = []
   mut guards: []Expression = []
   for type_ in types {
-    value := made(context, type_, place: part_place(home, depth), mut state)!
+    value := made(context, type_, place: part_place(home, depth), mut state, mut table)!
     mut values.push(value.value)
     guards += value.guards
   }
@@ -227,7 +232,7 @@ fn machine_range(_name: String) -> Bounds? {
 }
 
 /// A value of a type, or why none is made.
-fn made(context: Context, type_: Expression, place: Place, mut state: State) -> Made ! String {
+fn made(context: Context, type_: Expression, place: Place, mut state: State, mut table: TypeTable) -> Made ! String {
   if place.depth > 8 {
     return "a type nested too deep"
   }
@@ -239,7 +244,7 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
         Err(_) => 0,
       }
       chosen := members.get(pick) or { return "a sum with no member" }
-      made(context, type_: chosen, place: Place { ...place, depth: deeper }, mut state)
+      made(context, type_: chosen, place: Place { ...place, depth: deeper }, mut state, mut table)
     },
     Refinement { base, predicate } => {
       inner := made(
@@ -254,6 +259,7 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
           depth: deeper,
         },
         mut state,
+        mut table,
       )!
       guard := match with_it(node: ExpressionNode(predicate), value: inner.value) {
         ExpressionNode(expression) => expression,
@@ -264,13 +270,13 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
     TupleType { elements } => {
       match elements.get(0) {
         Some(only) => if elements.len() == 1 {
-          return made(context, type_: only, place: Place { ...place, depth: deeper }, mut state)
+          return made(context, type_: only, place: Place { ...place, depth: deeper }, mut state, mut table)
         },
         None => (),
       }
-      parts := made_each(context, types: elements, home: place.home, depth: deeper, mut state)!
+      parts := made_each(context, types: elements, home: place.home, depth: deeper, mut state, mut table)!
       Made {
-        value: Expression { type_: type_, form: Tuple { elements: parts.0 } },
+        value: Expression { type_: Some(type_place(mut table, tree: type_)), form: Tuple { elements: parts.0 } },
         guards: parts.1,
       }
     },
@@ -284,16 +290,17 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
           type_: field.type_,
           place: part_place(home: place.home, depth: deeper),
           mut state,
+          mut table,
         )!
         mut values.push(FieldValue { field: field.id, value: value.value })
         guards += value.guards
       }
       Made {
         value: Expression {
-          type_: type_,
+          type_: Some(type_place(mut table, tree: type_)),
           form: Construct {
             named,
-            value: Expression { type_: type_, form: RecordLiteral { base: None, fields: values } },
+            value: Expression { type_: Some(type_place(mut table, tree: type_)), form: RecordLiteral { base: None, fields: values } },
           },
         },
         guards,
@@ -307,19 +314,20 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
           type_: inner,
           place: Place { ...place, named: key, depth: place.depth },
           mut state,
+          mut table,
         ),
         TupleType { elements } => {
-          parts := made_each(context, types: elements, home: place.home, depth: deeper, mut state)!
+          parts := made_each(context, types: elements, home: place.home, depth: deeper, mut state, mut table)!
           value := match parts.0.get(0) {
             Some(only) => if parts.0.len() == 1 {
               only
             } else {
-              Expression { type_: inner, form: Tuple { elements: parts.0 } }
+              Expression { type_: Some(type_place(mut table, tree: inner)), form: Tuple { elements: parts.0 } }
             },
-            None => Expression { type_: inner, form: Tuple { elements: [] } },
+            None => Expression { type_: Some(type_place(mut table, tree: inner)), form: Tuple { elements: [] } },
           }
           Made {
-            value: Expression { type_: type_, form: Construct { named: key, value } },
+            value: Expression { type_: Some(type_place(mut table, tree: type_)), form: Construct { named: key, value } },
             guards: parts.1,
           }
         },
@@ -329,25 +337,26 @@ fn made(context: Context, type_: Expression, place: Place, mut state: State) -> 
             type_: inner,
             place: part_place(home: place.home, depth: deeper),
             mut state,
+            mut table,
           )!
           Made {
-            value: Expression { type_: type_, form: Construct { named: key, value: part.value } },
+            value: Expression { type_: Some(type_place(mut table, tree: type_)), form: Construct { named: key, value: part.value } },
             guards: part.guards,
           }
         },
       }
     },
     Atom { id } => Made {
-      value: Expression { type_: type_, form: Global { key: id } },
+      value: Expression { type_: Some(type_place(mut table, tree: type_)), form: Global { key: id } },
       guards: [],
     },
-    Global { key } => named_value(context, key, type_, place, mut state),
+    Global { key } => named_value(context, key, type_, place, mut state, mut table),
     TypeApplication { generic, arguments } => {
       key := global_key(generic) or { return "no generator for a type of this form" }
       if spelled_integer(context, type_) is Some(_) {
-        return named_value(context, key, type_, place, mut state)
+        return named_value(context, key, type_, place, mut state, mut table)
       }
-      applied(context, key, arguments, type_, place, mut state)
+      applied(context, key, arguments, type_, place, mut state, mut table)
     },
     _ => "no generator for a type of this form",
   }
@@ -443,6 +452,7 @@ pub fn driver(
     None => "",
   }
   mut state := started(seed, name)
+  mut table := table_of(trees: module.types)
   mut cases: []String = []
   mut all := "test " + prefix + "_run {\n  mut met := 0\n"
   mut number := 0
@@ -455,10 +465,12 @@ pub fn driver(
         type_: parameter.type_,
         place: part_place(home: module.path, depth: 0),
         mut state,
+        mut table,
       )!
-      mut values.push(shown(site, value: value.value))
+      typed_site := Site { ...site, module: PackageModule { ...site.module, types: table.trees } }
+      mut values.push(shown(site: typed_site, value: value.value))
       for guard in value.guards {
-        mut conditions.push("(" + shown(site, value: guard) + ")")
+        mut conditions.push("(" + shown(site: typed_site, value: guard) + ")")
       }
     }
     arguments := passed(names, values)
@@ -649,21 +661,21 @@ fn part_place(home: ModulePath, depth: Int) -> Place {
 }
 
 /// The literal of an integer of a type: a negative one is `Neg.neg` of its size.
-fn integer(context: Context, number: Int, type_: Expression) -> Expression ! String {
+fn integer(context: Context, number: Int, type_: Expression, mut table: TypeTable) -> Expression ! String {
   if number >= 0 {
-    return Expression { type_: type_, form: Integer { value: literal_number(number) } }
+    return Expression { type_: Some(type_place(mut table, tree: type_)), form: Integer { value: literal_number(number) } }
   }
   negation := context.negations.get(
     applied_key(type_) or { return "a number type with no `Neg`" },
   ) or { return "a number type with no `Neg`" }
   Expression {
-    type_: type_,
+    type_: Some(type_place(mut table, tree: type_)),
     form: Call {
       target: Static { definition: negation.function, written_as: negation.written_as },
       arguments: [
         Argument {
           parameter: negation.parameter,
-          value: Expression { type_: type_, form: Integer { value: literal_number(0 - number) } },
+          value: Expression { type_: Some(type_place(mut table, tree: type_)), form: Integer { value: literal_number(0 - number) } },
         },
       ],
     },
@@ -676,19 +688,20 @@ fn member_value(
   name: String,
   value: Expression?,
   type_: Expression,
+  mut table: TypeTable,
 ) -> Expression ! String {
   key := context.members.get(name) or { return f"core has no `{name}`" }
   match value {
-    Some(inner) => Expression { type_: type_, form: Construct { named: key, value: inner } },
-    None => Expression { type_: type_, form: Global { key } },
+    Some(inner) => Expression { type_: Some(type_place(mut table, tree: type_)), form: Construct { named: key, value: inner } },
+    None => Expression { type_: Some(type_place(mut table, tree: type_)), form: Global { key } },
   }
 }
 
 /// A call of core's `set` or `dict` on a list.
-fn collection(context: Context, name: String, list, type_: Expression) -> Expression ! String {
+fn collection(context: Context, name: String, list, type_: Expression, mut table: TypeTable) -> Expression ! String {
   callee := context.functions.get(name) or { return f"core has no `{name}`" }
   Expression {
-    type_: type_,
+    type_: Some(type_place(mut table, tree: type_)),
     form: Call {
       target: Static { definition: callee.function, written_as: None },
       arguments: [Argument { parameter: callee.parameter, value: list }],
@@ -703,17 +716,18 @@ fn named_value(
   type_: Expression,
   place: Place,
   mut state: State,
+  mut table: TypeTable,
 ) -> Made ! String {
   plain_name := context.names.get(key) or ""
   name := spelled_integer(context, type_) or plain_name
   if name == "Int" {
     number := whole(mut state, bounds: place.bounds)
-    return Made { value: integer(context, number, type_)!, guards: [] }
+    return Made { value: integer(context, number, type_, mut table)!, guards: [] }
   }
   match machine_range(name) {
     Some(range) => {
       number := whole(mut state, bounds: both(first: place.bounds, second: range))
-      return Made { value: integer(context, number, type_)!, guards: [] }
+      return Made { value: integer(context, number, type_, mut table)!, guards: [] }
     },
     None => (),
   }
@@ -723,11 +737,11 @@ fn named_value(
     } else {
       "True"
     }
-    return Made { value: member_value(context, name: truth, value: None, type_)!, guards: [] }
+    return Made { value: member_value(context, name: truth, value: None, type_, mut table)!, guards: [] }
   }
   if name == "String" {
     return Made {
-      value: Expression { type_: type_, form: Text { value: word(mut state) } },
+      value: Expression { type_: Some(type_place(mut table, tree: type_)), form: Text { value: word(mut state) } },
       guards: [],
     }
   }
@@ -747,6 +761,7 @@ fn named_value(
           depth: place.depth + 1,
         },
         mut state,
+        mut table,
       )
     },
     _ => f"no generator for `{name}`",
@@ -761,6 +776,7 @@ fn applied(
   type_: Expression,
   place: Place,
   mut state: State,
+  mut table: TypeTable,
 ) -> Made ! String {
   name := context.names.get(key) or ""
   deeper := place.depth + 1
@@ -775,33 +791,33 @@ fn applied(
     mut guards: []Expression = []
     mut at := 0
     while at < count {
-      parts := made_each(context, types: arguments, home: place.home, depth: deeper, mut state)!
+      parts := made_each(context, types: arguments, home: place.home, depth: deeper, mut state, mut table)!
       if name == "Dict" {
-        mut values.push(Expression { type_: type_, form: Tuple { elements: parts.0 } })
+        mut values.push(Expression { type_: Some(type_place(mut table, tree: type_)), form: Tuple { elements: parts.0 } })
       } else {
         values += parts.0
       }
       guards += parts.1
       at += 1
     }
-    listed := Expression { type_: type_, form: ListLiteral { elements: values } }
+    listed := Expression { type_: Some(type_place(mut table, tree: type_)), form: ListLiteral { elements: values } }
     value := if name == "List" {
       listed
     } else if name == "Set" {
-      collection(context, name: "set", list: listed, type_)!
+      collection(context, name: "set", list: listed, type_, mut table)!
     } else {
-      collection(context, name: "dict", list: listed, type_)!
+      collection(context, name: "dict", list: listed, type_, mut table)!
     }
     return Made { value, guards }
   }
   if name == "Option" {
     if below(mut state, bound: 4) == 0 {
-      return Made { value: member_value(context, name: "None", value: None, type_)!, guards: [] }
+      return Made { value: member_value(context, name: "None", value: None, type_, mut table)!, guards: [] }
     }
-    parts := made_each(context, types: arguments, home: place.home, depth: deeper, mut state)!
+    parts := made_each(context, types: arguments, home: place.home, depth: deeper, mut state, mut table)!
     inner := parts.0.get(0) or { return "an `Option` without its type" }
     return Made {
-      value: member_value(context, name: "Some", value: inner, type_)!,
+      value: member_value(context, name: "Some", value: inner, type_, mut table)!,
       guards: parts.1,
     }
   }
@@ -812,7 +828,7 @@ fn applied(
     } else {
       arguments.get(0)
     } or { return "a `Result` without its two types" }
-    parts := made_each(context, types: [part], home: place.home, depth: deeper, mut state)!
+    parts := made_each(context, types: [part], home: place.home, depth: deeper, mut state, mut table)!
     inner := parts.0.get(0) or { return "a `Result` without its two types" }
     wrapper := if side == 0 {
       "Err"
@@ -820,7 +836,7 @@ fn applied(
       "Ok"
     }
     return Made {
-      value: member_value(context, name: wrapper, value: inner, type_)!,
+      value: member_value(context, name: wrapper, value: inner, type_, mut table)!,
       guards: parts.1,
     }
   }
@@ -861,6 +877,7 @@ fn kept_text(
   name: String,
 ) -> String {
   id := unused_id(module)
+  mut table := table_of(trees: module.types)
   interface := Definition {
     id,
     public: false,
@@ -880,7 +897,7 @@ fn kept_text(
         Argument {
           parameter: parameter_id,
           value: Expression {
-            type_: parameter.type_,
+            type_: Some(type_place(mut table, tree: parameter.type_)),
             form: Local { binder: node_index((indices.get(parameter_id) or 0).to_int()) },
           },
         },
@@ -897,7 +914,7 @@ fn kept_text(
       result: head.result,
       contracts: promised(head.contracts),
       body: Expression {
-        type_: head.result,
+        type_: Some(type_place(mut table, tree: head.result)),
         form: Call { target: Static { definition: key, written_as: None }, arguments },
       },
     },
@@ -905,7 +922,7 @@ fn kept_text(
   mut names := module.module.names
   mut names.insert(key: id, value: name)
   print_definition(
-    module: PackageModule { ...module, module: Module { ...module.module, names } },
+    module: PackageModule { ...module, module: Module { ...module.module, names }, types: table.trees },
     program,
     settings,
     definition: wrapper,
@@ -946,7 +963,7 @@ fn meets_text(
       form: Function {
         type_parameters: [],
         parameters: head.parameters,
-        result: truth,
+        result: type_tree(types: module.types, place: truth)?,
         contracts: [],
         body: body,
       },
