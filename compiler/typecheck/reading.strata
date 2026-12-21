@@ -42,7 +42,7 @@ use syntax.tree.{
   TypeDefinition,
   TypeParameter,
 }
-use syntax.walk.{TypeParameterNode, unplaced}
+use syntax.walk.TypeParameterNode
 use typecheck.meanings.{
   AtomPayload,
   Bound,
@@ -116,7 +116,13 @@ use typecheck.type_forms.{
 }
 
 /// What reading a stored type needs: the node index of each type parameter in scope, every type parameter of the definition with its index, and what `Self` is.
-type Scope = { binders: []usize, self_type: TypeId?, all: [](usize, TypeParameter) }
+type Scope = {
+  binders:   []usize,
+  self_type: TypeId?,
+  all:       [](usize, TypeParameter),
+  /// The node types of the module the stored types are read from, by place.
+  table: []Expression,
+}
 
 /// Puts a module's names among the meanings.
 pub fn read_names(mut _meanings: Meanings, placed: PackageModule) {
@@ -146,7 +152,7 @@ pub fn read_module(mut _types: Types, mut meanings: Meanings, placed: PackageMod
         _ => (),
       }
     }
-    read_definition(mut _types, mut meanings, path: placed.path, definition, all)
+    read_definition(mut _types, mut meanings, path: placed.path, definition, all, table: placed.types)
   }
 }
 
@@ -157,11 +163,12 @@ fn read_definition(
   path: ModulePath,
   definition: Definition,
   all: [](usize, TypeParameter),
+  table: []Expression,
 ) {
   key := definition.id
   name := name_of(meanings, key) or ""
   public := definition.public
-  within := Scope { binders: [index for (index, _) in all], self_type: None, all }
+  within := Scope { binders: [index for (index, _) in all], self_type: None, all, table }
   match definition.form {
     Function { .. } | Extern { .. } | Law { .. } => {
       _ := read_function(mut _types, mut meanings, within, definition, home: FreeFunction)
@@ -633,7 +640,7 @@ fn stored_type(
     Refinement { base, predicate: stored_predicate } => {
       read_base := stored_type(mut _types, meanings, within, expression: base)
       predicate := new_predicate(mut _types)
-      keep_predicate(mut _types, predicate, checked: unplaced(expression: stored_predicate))
+      keep_predicate(mut _types, predicate, checked: stored_predicate, table: within.table)
       RefinedForm { base: read_base, predicate }
     },
     _ => TupleForm { elements: [] },
@@ -757,7 +764,12 @@ fn type_parameter_count(_definition: Definition) -> usize {
 }
 
 /// The type of a stored type expression with no type parameter.
-pub fn closed_stored_type(mut _types: Types, meanings: Meanings, stored: Expression) -> TypeId {
-  within := Scope { binders: [], self_type: None, all: [] }
+pub fn closed_stored_type(
+  mut _types: Types,
+  meanings: Meanings,
+  stored: Expression,
+  table: []Expression,
+) -> TypeId {
+  within := Scope { binders: [], self_type: None, all: [], table }
   stored_type(mut _types, meanings, within, expression: stored)
 }

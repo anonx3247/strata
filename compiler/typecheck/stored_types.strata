@@ -20,8 +20,37 @@ use syntax.tree.{
   SumType,
   TupleType,
   TypeApplication,
+  Definition,
+  Statement,
+  TypeParameter,
+  Arm,
+  SelectArm,
+  RaceArm,
+  Clause,
   TYPE_OF_TYPES,
   INT_TYPE,
+  TypeIndex,
+  TypeTable,
+  Pattern,
+  type_place,
+}
+use syntax.walk.{
+  Node,
+  ExpressionNode,
+  PatternNode,
+  Rewrite,
+  children,
+  map_definition,
+  map_expression,
+  map_pattern,
+  map_statement,
+  map_parameter,
+  map_type_parameter,
+  map_field,
+  map_arm,
+  map_select_arm,
+  map_race_arm,
+  map_clause,
 }
 use typecheck.builtin_keys.CoreKeys
 use typecheck.meanings.{Meanings, TypeMeant, meaning_of}
@@ -40,6 +69,7 @@ use typecheck.type_forms.{
   ValueForm,
   form_of,
   predicate_at,
+  predicate_table,
 }
 
 /// A type parameter of the definition a type is stored for: its node, and whether it stands for a type known while compiling (`KnownType`).
@@ -74,6 +104,7 @@ pub fn stored_type(
   types: Types,
   meanings: Meanings,
   binders: Binders,
+  mut table: TypeTable,
   type_: TypeId,
 ) -> Expression {
   core := meanings.core
@@ -86,7 +117,7 @@ pub fn stored_type(
       }
       mut stored: []Expression = list_with_room(room: kept)
       for argument in arguments.take(kept) {
-        mut stored.push(stored_type(types, meanings, binders, type_: argument))
+        mut stored.push(stored_type(types, meanings, binders, mut table, type_: argument))
       }
       if computes_value(types, core, type_) {
         match (form_of(types, type_: arguments[0]), form_of(types, type_: arguments[1])) {
@@ -115,42 +146,57 @@ pub fn stored_type(
         fields: [Field {
           id: field.id,
           public: true,
-          type_: stored_type(types, meanings, binders, type_: field.type_),
+          type_: stored_field,
           default: None,
-        } for field in fields],
+        } for (field, stored_field) in fields.zip(
+          stored_all(types, meanings, binders, mut table, parts: [f.type_ for f in fields]),
+        )],
         open,
       },
     ),
     TupleForm { elements } => type_node_of(
       core,
       form: TupleType {
-        elements: [stored_type(types, meanings, binders, type_: element) for element in elements],
+        elements: stored_all(types, meanings, binders, mut table, parts: elements),
       },
     ),
     SumForm { members } => type_node_of(
       core,
       form: SumType {
-        members: [stored_type(types, meanings, binders, type_: member) for member in members],
+        members: stored_all(types, meanings, binders, mut table, parts: members),
       },
     ),
-    FunctionForm { parameters, result } => type_node_of(
-      core,
-      form: FunctionType {
-        parameters: [Parameter {
-          id: parameter.id,
-          type_: stored_type(types, meanings, binders, type_: parameter.type_),
-          mode: parameter.mode,
-          default: None,
-        } for parameter in parameters],
-        result: stored_type(types, meanings, binders, type_: result),
-      },
-    ),
+    FunctionForm { parameters, result } => {
+      stored_parameters := stored_all(
+        types,
+        meanings,
+        binders,
+        mut table,
+        parts: [parameter.type_ for parameter in parameters],
+      )
+      stored_result := stored_type(types, meanings, binders, mut table, type_: result)
+      type_node_of(
+        core,
+        form: FunctionType {
+          parameters: [Parameter {
+            id: parameter.id,
+            type_: stored_parameter,
+            mode: parameter.mode,
+            default: None,
+          } for (parameter, stored_parameter) in parameters.zip(stored_parameters)],
+          result: stored_result,
+        },
+      )
+    },
     RefinedForm { base, predicate } => {
-      stored_base := stored_type(types, meanings, binders, type_: base)
+      stored_base := stored_type(types, meanings, binders, mut table, type_: base)
       match predicate_at(types, predicate) {
         Some(checked) => type_node_of(
           core,
-          form: Refinement { base: stored_base, predicate: checked },
+          form: Refinement {
+            base:      stored_base,
+            predicate: re_placed(expression: checked, from: predicate_table(types, predicate), into: mut table),
+          },
         ),
         None => stored_base,
       }
@@ -237,4 +283,108 @@ fn without_left_out(types: Types, meanings: Meanings, type_: TypeId) -> usize {
     },
     _ => 0,
   }
+}
+
+/// The stored types of `parts`, in order.
+fn stored_all(
+  types: Types,
+  meanings: Meanings,
+  binders: Binders,
+  mut table: TypeTable,
+  parts: []TypeId,
+) -> []Expression {
+  mut stored: []Expression = list_with_room(room: parts.len())
+  for part in parts {
+    mut stored.push(stored_type(types, meanings, binders, mut table, type_: part))
+  }
+  stored
+}
+
+/// `expression` with each node type, a place in `from`, turned into the place of the same type in `into`.
+pub fn re_placed(expression: Expression, from: []Expression, mut into: TypeTable) -> Expression {
+  mut places: Dict[u32, TypeIndex] = Dict {}
+  add_places(node: ExpressionNode(expression), from, mut into, mut places)
+  map_types(expression, change: Retyped { places })
+}
+
+/// Adds to `places` the new place of each node type under `node` that `from` holds past `INT_TYPE`, its tree re-placed first.
+fn add_places(node: Node, from: []Expression, mut into: TypeTable, mut places: Dict[u32, TypeIndex]) {
+  own := match node {
+    ExpressionNode(expression) => expression.type_,
+    PatternNode(pattern) => pattern.type_,
+    _ => None,
+  }
+  match own {
+    Some(place) => if place.value > INT_TYPE.value && !places.contains(place.value) {
+      match from.get(usize(place.value)) {
+        Some(tree) => {
+          moved := re_placed(expression: tree, from, mut into)
+          mut places.insert(key: place.value, value: type_place(table: mut into, tree: moved))
+        },
+        None => (),
+      }
+    },
+    None => (),
+  }
+  for child in children(node) {
+    add_places(node: child, from, mut into, mut places)
+  }
+}
+
+/// A rewrite giving each node type its place in `places`, else keeping it.
+type Retyped = { places: Dict[u32, TypeIndex] }
+
+/// The place `change` gives `type_`.
+fn retyped(change: Retyped, type_: TypeIndex?) -> TypeIndex? {
+  match type_ {
+    Some(place) => Some(change.places.get(place.value) or place),
+    None => None,
+  }
+}
+
+impl Rewrite for Retyped {
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn expression(self, _expression: Expression) -> Expression {
+    Expression {
+      ...map_expression(expression: _expression, change: self),
+      type_: retyped(change: self, type_: _expression.type_),
+    }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    Pattern {
+      ...map_pattern(pattern: _pattern, change: self),
+      type_: retyped(change: self, type_: _pattern.type_),
+    }
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
+  }
+}
+
+/// `expression` with `change` applied to it and every node under it.
+fn map_types(expression: Expression, change: Retyped) -> Expression {
+  change.expression(expression)
 }

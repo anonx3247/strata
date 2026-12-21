@@ -39,7 +39,6 @@ use syntax.walk.{
   map_select_arm,
   map_statement,
   map_type_parameter,
-  unplaced,
 }
 use typecheck.lambdas.synthesized
 use typecheck.meanings.{
@@ -237,7 +236,8 @@ fn close_predicates(
     keep_predicate(
       mut state.solver.types,
       predicate,
-      checked: unplaced(expression: closing.expression(checked)),
+      checked: closing.expression(checked),
+      table: state.types.trees,
     )
   }
   stored

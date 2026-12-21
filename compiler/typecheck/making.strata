@@ -3,7 +3,7 @@
 use interning.table.{NodeId as TypeId}
 use stored.evaluate.{Evaluated, made_type_once, unevaluated_text}
 use stored.index.{Index, MadeField, MadeRecord, MadeSum}
-use syntax.tree.{Expression, Id}
+use syntax.tree.{Expression, Id, first_table}
 use typecheck.meanings.{
   AtomPayload,
   FieldMeaning,
@@ -63,27 +63,35 @@ fn making(
   arguments: []TypeId,
 ) -> Shape ! String {
   binders := Binders { all: [], self_generic: false }
-  stored := [stored_type(
-    types:    solver.types,
-    meanings: solver.meanings,
-    binders,
-    type_: argument,
-  ) for argument in arguments]
+  mut table := first_table(
+    type_of_types: solver.meanings.core.type_of_types,
+    int:           solver.meanings.core.int,
+  )
+  mut stored: []Expression = list_with_room(room: arguments.len())
+  for argument in arguments {
+    mut stored.push(stored_type(
+      types:    solver.types,
+      meanings: solver.meanings,
+      binders,
+      type_:    argument,
+      mut table,
+    ))
+  }
   mut evaluated := Evaluated {}
   made := made_type_once(index, function, arguments: stored, mut evaluated) except reason {
     return unevaluated_text(reason)
   }
   match made {
-    MadeRecord(fields) => RecordShape { fields: made_fields(mut solver, fields) },
+    MadeRecord(fields) => RecordShape { fields: made_fields(mut solver, fields, table: table.trees) },
     MadeSum { members, made: own_members } => {
       mut read: []TypeId = list_with_room(room: members.len() + own_members.len())
       for member in members {
-        mut read.push(closed_type(mut solver, stored: member))
+        mut read.push(closed_type(mut solver, stored: member, table: table.trees))
       }
       for member in own_members {
         payload := match (member.payload, member.fields) {
-          (Some(inner), _) => WrapperPayload { inner: closed_type(mut solver, stored: inner) },
-          (None, Some(fields)) => RecordPayload { fields: made_fields(mut solver, fields) },
+          (Some(inner), _) => WrapperPayload { inner: closed_type(mut solver, stored: inner, table: table.trees) },
+          (None, Some(fields)) => RecordPayload { fields: made_fields(mut solver, fields, table: table.trees) },
           (None, None) => AtomPayload,
         }
         meant := MemberMeaning {
@@ -105,7 +113,7 @@ fn making(
 }
 
 /// The fields of a made record or member.
-fn made_fields(mut solver: Solver, fields: []MadeField) -> []FieldMeaning {
+fn made_fields(mut solver: Solver, fields: []MadeField, table: []Expression) -> []FieldMeaning {
   mut read: []FieldMeaning = list_with_room(room: fields.len())
   for field in fields {
     mut read.push(
@@ -113,7 +121,7 @@ fn made_fields(mut solver: Solver, fields: []MadeField) -> []FieldMeaning {
         key: field.id,
         name: field.name,
         public: field.public,
-        type_: closed_type(mut solver, stored: field.type_),
+        type_: closed_type(mut solver, stored: field.type_, table),
         has_default: false,
       },
     )
@@ -122,7 +130,7 @@ fn made_fields(mut solver: Solver, fields: []MadeField) -> []FieldMeaning {
 }
 
 /// A stored type with no type parameter in scope.
-fn closed_type(mut solver: Solver, stored: Expression) -> TypeId {
+fn closed_type(mut solver: Solver, stored: Expression, table: []Expression) -> TypeId {
   meanings := solver.meanings
-  closed_stored_type(mut solver.types, meanings, stored)
+  closed_stored_type(mut solver.types, meanings, stored, table)
 }

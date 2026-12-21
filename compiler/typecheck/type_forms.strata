@@ -103,6 +103,8 @@ pub type Types = {
   pub variables: []NodeId,
   /// Predicates of shared places checked since the types were shared.
   pub filled: Dict[usize, Expression] = Dict {},
+  /// The node types of each checked predicate, by its place: the table of the module that checked it.
+  pub predicate_tables: Dict[usize, []Expression] = Dict {},
 }
 
 /// No type yet.
@@ -130,6 +132,7 @@ pub fn all_shared(_types: Types where it.shared.forms.len() == 0) -> Types {
     own_slots: no_table().slots,
     own_predicates: [],
     variables: _types.variables,
+    predicate_tables: _types.predicate_tables,
   }
 }
 
@@ -258,13 +261,19 @@ pub fn new_predicate(mut _types: Types) -> usize {
 }
 
 /// Keeps the predicate checked for its place.
-pub fn keep_predicate(mut _types: Types, predicate: usize, checked: Expression) {
+pub fn keep_predicate(mut _types: Types, predicate: usize, checked: Expression, table: []Expression) {
+  mut _types.predicate_tables.insert(key: predicate, value: table)
   shared := _types.shared_predicates.len()
   if predicate < shared {
     mut _types.filled.insert(key: predicate, value: checked)
   } else if predicate - shared < _types.own_predicates.len() {
     _types.own_predicates[predicate - shared] = Some(checked)
   }
+}
+
+/// The table a checked predicate's node types are places in.
+pub fn predicate_table(_types: Types, predicate: usize) -> []Expression {
+  _types.predicate_tables.get(predicate) or []
 }
 
 /// The predicate at a place, once checked.

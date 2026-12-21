@@ -25,7 +25,6 @@ use syntax.tree.{
   TypeApplication,
   numbered_path,
 }
-use syntax.walk.unplaced
 use syntax.written.{
   CoreArray,
   CoreBoth,
@@ -525,7 +524,12 @@ fn refined_type(mut state: State, position: usize, base, predicate: WrittenExpre
   if saved_scratch {
     state.next_node = saved_node
   }
-  keep_predicate(mut state.solver.types, predicate: place, checked: unplaced(expression: condition))
+  keep_predicate(
+    mut state.solver.types,
+    predicate: place,
+    checked:   condition,
+    table:     state.types.trees,
+  )
   if state.open_nodes.len() + state.deferred.len() > open_before {
     mut state.open_predicates.push(place)
   }
