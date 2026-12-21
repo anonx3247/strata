@@ -146,7 +146,8 @@ use verification.obligation.walk.{
 }
 use storage.store.PackageFiles
 use storage.hashes.{folder_hash, key_names}
-use package.tree_store.all_decoded
+use package.tree_store.{all_decoded, keep_new}
+use package.reach.decoded_for
 use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
@@ -1733,7 +1734,8 @@ pub fn verify_packages(
   if runs > 0 && options.rung is None && !given.contains("--scripts") {
     mut open: []Target = []
     mut harmless: Set[String] = Set {}
-    for key in sealed_functions(packages) {
+    whole := all_decoded(packages) or packages
+    for key in sealed_functions(whole) {
       mut harmless.insert(key_text(key, table))
     }
     for target in targets {
@@ -1768,9 +1770,9 @@ pub fn verify_packages(
     mut found := match files.last() {
       Some(own) => if open.len() > 0 {
         fuzz(
-          packages,
-          files:   own,
-          targets: open,
+          packages: whole,
+          files:    own,
+          targets:  open,
           runs,
           seed,
           limit: case_limit(given),
@@ -1785,7 +1787,7 @@ pub fn verify_packages(
       },
       None => [],
     }
-    for binding in packages {
+    for binding in whole {
       if !binding.binding {
         continue
       }
@@ -1793,7 +1795,7 @@ pub fn verify_packages(
       binding_files := files.find(each -> each.name == binding.name) or continue
       if promised.len() > 0 {
         found += fuzz(
-          packages: packages.filter(each -> each.name != package.name && each.name != binding.name)
+          packages: whole.filter(each -> each.name != package.name && each.name != binding.name)
             + [binding],
           files:    binding_files,
           targets:  promised,
@@ -2807,8 +2809,14 @@ pub fn command(
   cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
-  loaded := command_line.load(options, cap disk, cap process) except messages {
+  selector := selector_of(with_rung_names(options.rest))
+  lazy := selector is Some && !options.rest.contains("--assumed")
+  loaded := command_line.load(options, lazy, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
+  }
+  match command_line.store_of(options, cap disk, cap process) {
+    Some(store) => keep_new(store, packages: loaded.packages, cap disk),
+    None => (),
   }
   hashed := match options.values.get("--hash") {
     Some(part) => match hashed_part(part) {
@@ -2834,8 +2842,19 @@ pub fn command(
     },
     None => (),
   }
+  packages := match selector {
+    Some(selected) => if lazy {
+      decoded_for(packages: loaded.packages, selector: selected) or {
+        console.print("a store entry does not read back")
+        return 1
+      }
+    } else {
+      loaded.packages
+    },
+    None => loaded.packages,
+  }
   verify_packages(
-    packages:  loaded.packages,
+    packages,
     files:     loaded.files,
     folder:    options.folder,
     arguments: options.rest,
