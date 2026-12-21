@@ -350,7 +350,7 @@ type Signature = {
 }
 
 /// A walk over a program's packages, with no obligation yet. Without `hashing` every hash is zeros: for a run that keeps no verdict.
-pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
+pub fn start_walk(packages: []Package, hashing: Bool, names: Dict[Id, []String]? = None) -> Walk {
   index := build_index(packages)
   mut terms := empty_terms()
   yes := boolean(mut terms, value: true)
@@ -390,7 +390,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     places,
     tops,
     stated: [],
-    key_names: key_names(packages),
+    key_names: names or key_names(packages),
     interface_hashes: Dict {},
     code_hashes: Dict {},
     depends: Dict {},
