@@ -4,6 +4,8 @@ use syntax.flat.flatten
 use syntax.number.{parameter_indices, parents_of}
 use syntax.program.Package
 use syntax.tree.{
+  TypeIndex,
+  type_tree,
   Allocated,
   Assign,
   Bind,
@@ -54,15 +56,22 @@ pub type Keeping = {
   pub read_through: Set[Id] = Set {}, // core's `held` methods and the `value` fields of `Frozen`, `Arc` and `Owned`: a value read through its wrapper (SPEC.md 10.4, 10.5, 10.7)
   pub retaining:    Set[Id],          // core's `runtime.retain`, `collections.item_store` and the channels' `send`: holders of their arguments, written by hand
   pub plain_keys:   Set[Id] = Set {}, // core's machine numbers and `Bool`: a part of one of these types holds no block
+  /// Each module's node types, by place, by its number.
+  pub module_types: Dict[u32, []Expression] = Dict {},
 }
+
+/// The types a part of which holds no block, and the node types of the function at hand's module, by place.
+pub type Plain = { pub keys: Set[Id], pub types: []Expression }
 
 /// The functions these packages define, none judged yet.
 pub fn keeping_of(types: Types, meanings: Meanings, packages: []Package) -> Keeping {
   mut homes: Dict[Id, Definition] = Dict {}
   mut retaining: Set[Id] = Set {}
   mut read_through: Set[Id] = Set {}
+  mut module_types: Dict[u32, []Expression] = Dict {}
   for package in packages {
     for module in package.modules {
+      mut module_types.insert(key: module.module_id, value: module.types)
       for definition in module.module.definitions {
         name := module.module.names.get(definition.id)
         if module.path.package == "core"
@@ -132,6 +141,7 @@ pub fn keeping_of(types: Types, meanings: Meanings, packages: []Package) -> Keep
     read_through,
     retaining,
     plain_keys,
+    module_types,
   }
 }
 
@@ -233,7 +243,7 @@ fn body_gives(
 ) -> Bool {
   (first, last) := body_range(keeping, home, ordered, owner) or { return false }
   binder := parameter_indices(ordered).get(parameter) or { return false }
-  plain := keeping.plain_keys
+  plain := plain_in(keeping, function: home.id)
   carriers := carriers_of(plain, ordered, binder, first, last)
   for at in first..last + 1 {
     match ordered.get(at) {
@@ -269,7 +279,7 @@ pub fn other_holder(mut keeping: Keeping, function, taker: Id, binder: usize) ->
   if ordered.len() == 0 {
     return None
   }
-  plain := keeping.plain_keys
+  plain := plain_in(keeping, function)
   carriers := carriers_of(plain, ordered, binder, first: 0, last: ordered.len() - 1)
   if carriers.len() > 1 {
     return "a second variable given its value"
@@ -377,7 +387,7 @@ fn body_keeps(
 ) -> Bool {
   (first, last) := body_range(keeping, home, ordered, owner) or { return true }
   binder := parameter_indices(ordered).get(parameter) or { return true }
-  plain := keeping.plain_keys
+  plain := plain_in(keeping, function: home.id)
   carriers := carriers_of(plain, ordered, binder, first, last)
   match ordered.get(last) {
     Some(ExpressionNode(body)) => if has_carrier(plain, carriers, value: body) {
@@ -400,7 +410,7 @@ fn body_keeps(
         Call { target, arguments } => {
           mut place: usize = 0
           for argument in arguments {
-            if holds_part(keeping, carriers, value: argument.value)
+            if holds_part(keeping, plain, carriers, value: argument.value)
               && call_keeps(mut keeping, target, place, parameter: argument.parameter) {
               return true
             }
@@ -424,7 +434,7 @@ fn body_keeps(
 }
 
 /// The names given the value of the variable bound at `binder` in the body's nodes `first` to `last`, the variable included, to a fixed point.
-fn carriers_of(plain: Set[Id], ordered: []Node, binder, first, last: usize) -> Set[usize] {
+fn carriers_of(plain: Plain, ordered: []Node, binder, first, last: usize) -> Set[usize] {
   mut carriers: Set[usize] = Set {}
   mut carriers.insert(binder)
   mut changed := true
@@ -482,20 +492,30 @@ fn root(place: Expression) -> usize? {
   }
 }
 
+/// What `plain_part` reads for the function `function`.
+fn plain_in(keeping: Keeping, function: Id) -> Plain {
+  Plain { keys: keeping.plain_keys, types: keeping.module_types.get(function.module_id) or [] }
+}
+
 /// Whether a part read out of a value is of a type that holds no block: one of `plain`'s types, or a type application of one (`Signed[64]`).
-fn plain_part(plain: Set[Id], type_: Expression?) -> Bool {
-  match type_ {
-    Some(found) => match found.form {
-      Global { key } => plain.contains(key),
-      TypeApplication { generic, .. } => plain_part(plain, type_: generic),
-      _ => false,
-    },
+fn plain_part(plain: Plain, type_: TypeIndex?) -> Bool {
+  match type_tree(types: plain.types, place: type_) {
+    Some(found) => plain_tree(plain, type_: found),
     None => false,
   }
 }
 
+/// Whether a type is one of `plain`'s, or a type application of one.
+fn plain_tree(plain: Plain, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => plain.keys.contains(key),
+    TypeApplication { generic, .. } => plain_tree(plain, type_: generic),
+    _ => false,
+  }
+}
+
 /// Whether a value is, or holds, one of the carriers, as a whole or as a part read through fields and tuple elements that may hold a block.
-fn has_carrier(plain: Set[Id], carriers: Set[usize], value: Expression) -> Bool {
+fn has_carrier(plain: Plain, carriers: Set[usize], value: Expression) -> Bool {
   match value.form {
     Local { binder } => carriers.contains(binder),
     FieldAccess { record, .. } => !plain_part(plain, type_: value.type_)
@@ -547,7 +567,7 @@ pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
   }
   first: usize = 0
   last := ordered.len() - 1
-  plain := keeping.plain_keys
+  plain := plain_in(keeping, function)
   carriers := carriers_of(plain, ordered, binder, first, last)
   for at in first..last + 1 {
     match ordered.get(at) {
@@ -567,7 +587,7 @@ pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
         Call { target, arguments } => {
           mut place: usize = 0
           for argument in arguments {
-            if holds_part(keeping, carriers, value: argument.value)
+            if holds_part(keeping, plain, carriers, value: argument.value)
               && (call_keeps(mut keeping, target, place, parameter: argument.parameter)
                 || call_gives_to_task(mut keeping, target, parameter: argument.parameter)) {
               return true
@@ -584,11 +604,11 @@ pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
       _ => (),
     }
   }
-  bodies_give(plain: keeping.plain_keys, ordered, carriers)
+  bodies_give(plain, ordered, carriers)
 }
 
 /// Whether a function body of the definition's nodes ends in a carrier, so returns it.
-fn bodies_give(plain: Set[Id], ordered: []Node, carriers: Set[usize]) -> Bool {
+fn bodies_give(plain: Plain, ordered: []Node, carriers: Set[usize]) -> Bool {
   for node in ordered {
     match node {
       DefinitionNode(found) => match found.form {
@@ -612,16 +632,15 @@ fn call_gives_to_task(mut keeping: Keeping, target: Target, parameter: Id) -> Bo
 }
 
 /// Whether a value is, or holds, one of the carriers, or the value read through one's wrapper: its `value` field, or core's `held` of it, as an `Arc[T]` is lent as its `T` (SPEC.md 10.4, 10.5, 10.7).
-fn holds_part(keeping: Keeping, carriers: Set[usize], value: Expression) -> Bool {
-  plain := keeping.plain_keys
+fn holds_part(keeping: Keeping, plain: Plain, carriers: Set[usize], value: Expression) -> Bool {
   match value.form {
     FieldAccess { record, field } => keeping.read_through.contains(field)
-      && holds_part(keeping, carriers, value: record),
+      && holds_part(keeping, plain, carriers, value: record),
     Call { target: Static { definition, .. }, arguments } => keeping.read_through.contains(
       definition,
     )
       && match arguments.get(0) {
-        Some(receiver) => holds_part(keeping, carriers, value: receiver.value),
+        Some(receiver) => holds_part(keeping, plain, carriers, value: receiver.value),
         None => false,
       },
     _ => has_carrier(plain, carriers, value),

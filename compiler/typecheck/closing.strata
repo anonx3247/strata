@@ -2,6 +2,7 @@
 
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
+  TypeIndex,
   Argument,
   Arm,
   Bound as BoundTarget,
@@ -27,6 +28,8 @@ use syntax.tree.{
   node_index,
 }
 use syntax.walk.{
+  DefinitionNode,
+  ExpressionNode,
   Rewrite,
   map_arm,
   map_clause,
@@ -67,12 +70,14 @@ use typecheck.questions.{
   parameter_keys,
 }
 use typecheck.relations.settled
+use typecheck.stored_types.{retyped_places, with_places}
 use typecheck.state.{
   DeferredOperator,
   Obligation,
   State,
   has_predicate,
   marked_type,
+  marked_node_type,
   report,
   show,
   stored_node_type,
@@ -91,10 +96,16 @@ pub fn closed_definition(mut state: State, definition: Definition) -> Definition
   }
   closing := closing_of(mut state)
   written := later_writing(mut state)
+  closed := closing.definition(definition)
   if written.types.len() == 0 {
-    return closing.definition(definition)
+    return closed
   }
-  written.definition(closing.definition(definition))
+  places := retyped_places(
+    node:   DefinitionNode(closed),
+    table:  mut state.types,
+    change: tree -> written.expression(tree),
+  )
+  LaterWriting { ...written, places }.definition(closed)
 }
 
 /// A body with each node left open given its type.
@@ -105,10 +116,16 @@ pub fn closed_expression(mut state: State, expression: Expression) -> Expression
   }
   closing := closing_of(mut state)
   written := later_writing(mut state)
+  closed := closing.expression(expression)
   if written.types.len() == 0 {
-    return closing.expression(expression)
+    return closed
   }
-  written.expression(closing.expression(expression))
+  places := retyped_places(
+    node:   ExpressionNode(closed),
+    table:  mut state.types,
+    change: tree -> written.expression(tree),
+  )
+  LaterWriting { ...written, places }.expression(closed)
 }
 
 /// Decides what waited for the definition's types: literals' types, bounds, and operators over literals.
@@ -205,7 +222,7 @@ fn meet(mut state: State, obligation: Obligation) {
 }
 
 /// What replaces each open node's mark: the stored expression of its type; and each deferred operator's impl.
-type Closing = { stored: Dict[u32, Expression], targets: []ImplChoice? }
+type Closing = { stored: Dict[u32, TypeIndex], targets: []ImplChoice? }
 
 /// The types and impls found for what was left open.
 fn closing_of(mut state: State) -> Closing {
@@ -227,17 +244,18 @@ fn close_predicates(
   mut state: State,
   predicates: []usize,
   targets: []ImplChoice?,
-) -> Dict[u32, Expression] {
-  mut stored: Dict[u32, Expression] = Dict {}
+) -> Dict[u32, TypeIndex] {
+  mut stored: Dict[u32, TypeIndex] = Dict {}
   for (at, predicate) in predicates.enumerate() {
     checked := predicate_at(state.solver.types, predicate) or continue
     stored = closed_nodes(mut state, known: stored, waiting: predicates.drop(at))
     closing := Closing { stored, targets }
+    checked_in := state.types.trees
     keep_predicate(
       mut state.solver.types,
       predicate,
       checked: closing.expression(checked),
-      table: state.types.trees,
+      table:   checked_in,
     )
   }
   stored
@@ -246,9 +264,9 @@ fn close_predicates(
 /// The stored type of each open node, those in `known` already found. A type with one of the predicates `waiting` is left for later.
 fn closed_nodes(
   mut state: State,
-  known: Dict[u32, Expression],
+  known: Dict[u32, TypeIndex],
   waiting: []usize,
-) -> Dict[u32, Expression] {
+) -> Dict[u32, TypeIndex] {
   mut stored := known
   mut unknown := false
   for open in state.open_nodes {
@@ -361,11 +379,13 @@ impl Rewrite for Closing {
 }
 
 /// A node's type, an open node's mark replaced.
-fn closed_type(closing: Closing, typed: Expression?) -> Expression? {
-  found := typed?
-  match marked_type(found) {
-    Some(type_) => closing.stored.get(type_.value) or Some(found),
-    None => found,
+fn closed_type(closing: Closing, typed: TypeIndex?) -> TypeIndex? {
+  match marked_type(typed) {
+    Some(type_) => match closing.stored.get(type_.value) {
+      Some(place) => Some(place),
+      None => typed,
+    },
+    None => typed,
   }
 }
 
@@ -394,7 +414,12 @@ fn nothing_open(state: State) -> Bool {
 }
 
 /// The written form of each type later code decided, by the mark in its place; and how many nodes each adds after its own number.
-type LaterWriting = { types: Dict[u32, Expression], added: [](usize, usize) }
+type LaterWriting = {
+  types: Dict[u32, Expression],
+  added: [](usize, usize),
+  /// The new place of each node type whose tree names a moved node.
+  places: Dict[u32, TypeIndex] = Dict {},
+}
 
 /// Writes the types later code decided, and moves the names and docs of the nodes after each.
 fn later_writing(mut state: State) -> LaterWriting {
@@ -447,15 +472,14 @@ impl LaterWriting {
     kept
   }
   /// A type of a node, the nodes it names at their new numbers.
-  fn typed(self, _type: Expression?) -> Expression? {
-    written := _type?
-    self.expression(written)
+  fn typed(self, _type: TypeIndex?) -> TypeIndex? {
+    with_places(places: self.places, type_: _type)
   }
 }
 
 impl Rewrite for LaterWriting {
   fn expression(self, _expression: Expression) -> Expression {
-    match marked_type(_expression) {
+    match marked_node_type(_expression) {
       Some(type_) => return self.types.get(type_.value) or _expression,
       None => (),
     }
@@ -518,7 +542,11 @@ pub fn closed_expressions(mut state: State, expressions: []Expression) -> []Expr
 pub let UNNUMBERED: usize = 4294967295
 
 /// The number a value parameter's node got, for its conditions.
-pub type ParameterNumbering = { pub binder: NodeIndex }
+pub type ParameterNumbering = {
+  pub binder: NodeIndex,
+  /// The new place of each node type whose tree names the parameter.
+  pub places: Dict[u32, TypeIndex] = Dict {},
+}
 
 impl ParameterNumbering {
   /// `node`, or the parameter's number when it stands for it.
@@ -529,9 +557,8 @@ impl ParameterNumbering {
       _node
     }
   }
-  fn typed(self, _type: Expression?) -> Expression? {
-    written := _type?
-    self.expression(written)
+  fn typed(self, _type: TypeIndex?) -> TypeIndex? {
+    with_places(places: self.places, type_: _type)
   }
 }
 

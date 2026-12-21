@@ -5,7 +5,7 @@ use stored.evaluate.{alignment_bytes, evaluate_constant, is_refused, unevaluated
 use stored.index.{Home, build_index}
 use stored.types.unrefined
 use syntax.program.{Package, PackageModule, Problem, WrittenPackage}
-use syntax.tree.{Constant, Definition, ModulePath, RecordType, TypeDefinition}
+use syntax.tree.{Constant, Definition, ModulePath, RecordType, TypeDefinition, table_of}
 use syntax.written.WrittenConstant
 
 /// The problems of a package's constants that can't be evaluated while compiling, each at its value as written; a gap of the evaluator is none.
@@ -22,9 +22,11 @@ pub fn constant_problems(
   for module in modules {
     for definition in module.module.definitions {
       if definition.form is Constant {
+        mut table := table_of(trees: module.types)
         match evaluate_constant(
           index,
-          home: Home { module: module.path, top: definition, method: 0 },
+          home:  Home { module: module.path, top: definition, method: 0 },
+          table: mut table,
         ) {
           Err(reason) => if is_refused(reason) {
             mut problems.push(
@@ -44,7 +46,7 @@ pub fn constant_problems(
       }
       if has_align(definition) {
         name := module.module.names.get(definition.id) or ""
-        message := match alignment_bytes(index, top: definition) {
+        message := match alignment_bytes(index, module: module.path, top: definition) {
           Ok(bytes) => match usize(bytes) {
             Ok(fits) => if !is_alignment(bytes: fits) {
               alignment_message()

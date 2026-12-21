@@ -524,12 +524,8 @@ fn refined_type(mut state: State, position: usize, base, predicate: WrittenExpre
   if saved_scratch {
     state.next_node = saved_node
   }
-  keep_predicate(
-    mut state.solver.types,
-    predicate: place,
-    checked:   condition,
-    table:     state.types.trees,
-  )
+  checked_in := state.types.trees
+  keep_predicate(mut state.solver.types, predicate: place, checked: condition, table: checked_in)
   if state.open_nodes.len() + state.deferred.len() > open_before {
     mut state.open_predicates.push(place)
   }

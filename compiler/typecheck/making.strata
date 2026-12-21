@@ -73,8 +73,8 @@ fn making(
       types:    solver.types,
       meanings: solver.meanings,
       binders,
-      type_:    argument,
       mut table,
+      type_:    argument,
     ))
   }
   mut evaluated := Evaluated {}

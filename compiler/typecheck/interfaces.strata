@@ -53,6 +53,8 @@ use syntax.tree.{
   numbered_path,
 }
 use syntax.walk.{ExpressionNode, size}
+use typecheck.stored_types.retyped_places
+use syntax.tree.TypeIndex
 use syntax.written.{
   WrittenBlock,
   WrittenBracket,
@@ -1102,7 +1104,18 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> ReadTyp
   }
   generic.binder = count_node(mut state)
   numbering := ParameterNumbering { binder: node_index(generic.binder.to_int()) }
-  nodes = [numbering.expression(node) for node in nodes]
+  mut places: Dict[u32, TypeIndex] = Dict {}
+  for node in nodes {
+    for (place, moved) in retyped_places(
+      node:   ExpressionNode(node),
+      table:  mut state.types,
+      change: tree -> numbering.expression(tree),
+    ).items() {
+      mut places.insert(key: place, value: moved)
+    }
+  }
+  placed_numbering := ParameterNumbering { ...numbering, places }
+  nodes = [placed_numbering.expression(node) for node in nodes]
   binders: []usize = [earlier.binder for earlier in state.generics.take(at)] + [generic.binder]
   mut bounds: []Bound = []
   for condition in nodes {

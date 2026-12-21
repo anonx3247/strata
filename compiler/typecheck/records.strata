@@ -2,7 +2,9 @@
 
 use syntax.walk
 use interning.table.{NodeId as TypeId}
+use stored.index.types_of_key
 use syntax.tree.{
+  type_tree,
   Block,
   Construct,
   Expression,
@@ -634,7 +636,7 @@ pub fn makes_record_field(mut state: State, record: TypeId) -> Bool {
     TypeApplication { generic, .. } => match generic.form {
       Global { key: made } => match type_meaning(state.solver.meanings, key: made) {
         Some(info) => match info.shape {
-          FunctionShape { value: Some(made_value) } => builds_record(mut state, value: made_value),
+          FunctionShape { value: Some(made_value) } => builds_record(mut state, value: made_value, function: made),
           _ => false,
         },
         None => false,
@@ -646,8 +648,12 @@ pub fn makes_record_field(mut state: State, record: TypeId) -> Bool {
 }
 
 /// Whether a type function's value is of core's `Record`: it makes a record type.
-pub fn builds_record(mut state: State, value: Expression) -> Bool {
-  match value.type_ {
+pub fn builds_record(mut state: State, value: Expression, function: Id) -> Bool {
+  types := match state.solver.meanings.index {
+    Some(index) => types_of_key(index, key: function),
+    None => [],
+  }
+  match type_tree(types, place: value.type_) {
     Some(made) => match made.form {
       Global { key } => key_is_core_record(mut state, key),
       _ => false,

@@ -388,3 +388,46 @@ impl Rewrite for Retyped {
 fn map_types(expression: Expression, change: Retyped) -> Expression {
   change.expression(expression)
 }
+
+/// The new place of each node type under `node` that `change` turns into another tree, the tree changed and placed in `table`.
+pub fn retyped_places(node: Node, mut table: TypeTable, change: (Expression) -> Expression) -> Dict[u32, TypeIndex] {
+  mut places: Dict[u32, TypeIndex] = Dict {}
+  add_retyped(node, mut table, change, mut places)
+  places
+}
+
+/// Adds to `places` what `retyped_places` gives for `node` and the nodes under it.
+fn add_retyped(
+  node: Node,
+  mut table: TypeTable,
+  change: (Expression) -> Expression,
+  mut places: Dict[u32, TypeIndex],
+) {
+  own := match node {
+    ExpressionNode(expression) => expression.type_,
+    PatternNode(pattern) => pattern.type_,
+    _ => None,
+  }
+  match own {
+    Some(place) => if place.value > INT_TYPE.value && !places.contains(place.value) {
+      match table.trees.get(usize(place.value)) {
+        Some(tree) => {
+          changed := change(tree)
+          if changed != tree {
+            mut places.insert(key: place.value, value: type_place(table: mut table, tree: changed))
+          }
+        },
+        None => (),
+      }
+    },
+    None => (),
+  }
+  for child in children(node) {
+    add_retyped(node: child, mut table, change, mut places)
+  }
+}
+
+/// `type_` given its place in `places`, else kept.
+pub fn with_places(places: Dict[u32, TypeIndex], type_: TypeIndex?) -> TypeIndex? {
+  retyped(change: Retyped { places }, type_)
+}

@@ -3,6 +3,7 @@
 
 use storage.node_writer.Own
 use syntax.tree.{
+  table_of,
   TypeIndex,
   type_tree,
   Modules,
@@ -616,7 +617,8 @@ fn constant_integer(walk: Walk, home: Home) -> Int? {
     },
     _ => return None,
   }
-  evaluated := evaluate_constant(index: walk.logic.index, home) except { return None }
+  mut table := table_of(trees: types_at(index: walk.logic.index, path: home.module))
+  evaluated := evaluate_constant(index: walk.logic.index, home, mut table) except { return None }
   written_integer(walk, written: evaluated)
 }
 

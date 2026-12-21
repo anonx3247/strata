@@ -638,12 +638,15 @@ pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Ty
   if holds_structural(_state.solver.types, type_) {
     remember_names(mut _state, position, type_)
   }
+  solver_types := _state.solver.types
+  meanings := _state.solver.meanings
+  binders := binders_of(_state)
   unplaced := stored_type(
-    types:    _state.solver.types,
-    meanings: _state.solver.meanings,
-    binders:  binders_of(_state),
+    types: solver_types,
+    meanings,
+    binders,
+    table: mut _state.types,
     type_,
-    table:    mut _state.types,
   )
   stored := type_place(table: mut _state.types, tree: unplaced)
   if closed {
