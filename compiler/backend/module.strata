@@ -831,7 +831,7 @@ fn made_library(
   ()
 }
 
-/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole, its alike routines, shared bodies and panic blocks merged); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. Gives the finished program.
+/// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole, its alike routines, shared bodies and panic blocks merged); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. A dev build without `emits_llvm` goes through the native backend instead (its code unoptimized, whatever `optimizes_code` and `hot_functions` say), unless `STRATA_BACKEND` is `llvm`. Gives the finished program.
 fn write_and_link(
   kept_counting: KeptCache = KeptCache { counting: KeptCounting {}, files: Dict {} },
   lowered: Program,
@@ -885,7 +885,9 @@ fn write_and_link(
     hot:   hot_set,
   )
   spent("plan modules")
-  if !release && (process.variable("STRATA_BACKEND") or "") == "native" {
+  backend := process.variable("STRATA_BACKEND") or ""
+  native := !release && backend != "llvm" && (backend == "native" || !emits_llvm)
+  if native {
     match native_link(plan, runtime_path, output, task_stack, libraries, cap disk, cap process) {
       Ok(_) => {},
       Err(problem) => return Err([Unplaced { message: problem }]),
@@ -1197,6 +1199,7 @@ fn native_link(
     cap disk,
     cap process,
   )!
+  spent("runtime object")
   count := plan.parts.max(1)
   paths: []String = [f"{output}.part{position}.o" for position in 0..count]
   shared_plan: Arc[BuildPlan] = arc {
@@ -1212,6 +1215,7 @@ fn native_link(
     }
     await handles
   }
+  spent("native parts")
   mut left: Set[String] = Set {}
   mut report: []String = []
   for part in built {
@@ -1259,6 +1263,7 @@ fn native_link(
       return problem
     }
   }
+  spent("routines left for LLVM")
   linked_executable(
     objects: paths + fallbacks + [runtime],
     libraries,
@@ -1267,6 +1272,7 @@ fn native_link(
     cap disk,
     cap process,
   )!
+  spent("link")
   for path in paths + fallbacks {
     _ := disk.remove(path)
   }
