@@ -14,6 +14,7 @@ use typecheck.meanings.{
   RecordShape,
   Shape,
   SumShape,
+  WrapperPayload,
   keep_meaning,
   keep_name,
 }
@@ -79,9 +80,10 @@ fn making(
         mut read.push(closed_type(mut solver, stored: member))
       }
       for member in own_members {
-        payload := match member.fields {
-          Some(fields) => RecordPayload { fields: made_fields(mut solver, fields) },
-          None => AtomPayload,
+        payload := match (member.payload, member.fields) {
+          (Some(inner), _) => WrapperPayload { inner: closed_type(mut solver, stored: inner) },
+          (None, Some(fields)) => RecordPayload { fields: made_fields(mut solver, fields) },
+          (None, None) => AtomPayload,
         }
         meant := MemberMeaning {
           key: member.id,
