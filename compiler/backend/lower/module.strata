@@ -1286,7 +1286,10 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
     },
     None => {},
   }
-  if pair_counted_words(mut l, type_).len() > 0 {
+  if option_in_place(mut l, type_) > 0 {
+    if option_counted_words(mut l, type_).len() == 0 {
+      return Plain
+    }
     release := aggregate_prefix() + type_key(type_, table: l.index.table)
     if released_type(l, release) is None {
       mut l.released.insert(key: release, value: type_)
@@ -1315,7 +1318,7 @@ fn note_sum_shapes(mut l: Lowering, shapes: []MemberShape) {
       Some(payload) => note_held_in_place(mut l, type_: payload, depth: 0),
       None => {},
     }
-    if shape.held is InPair && shapes.len() > 2 {
+    if (shape.held is InPair || shape.held is InPlace) && shapes.len() > 2 {
       payload := without_names(index: l.index, type_: shape.payload or unknown_type())
       payload_key := type_key(payload, table: l.index.table)
       mut l.confused.insert(payload_key)
@@ -1985,8 +1988,9 @@ fn own_machine_type(mut l: Lowering, type_: Expression?) -> ValueType {
       if words >= 2 {
         return Aggregate { words }
       }
-      if pair_of_plain(mut l, plain) is Some(_) {
-        return Aggregate { words: 2 }
+      option_words := option_in_place(mut l, type_: plain)
+      if option_words > 0 {
+        return Aggregate { words: option_words }
       }
     },
     None => {},
@@ -2446,8 +2450,9 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     },
     None => {},
   }
-  if pair_option(mut l, type_: item) is Some(_) {
-    return ListItem { width: Whole, bit_width: 128, signed: false }
+  option_words := option_in_place(mut l, type_: item)
+  if option_words > 0 {
+    return ListItem { width: Whole, bit_width: 64 * option_words, signed: false }
   }
   words := inline_words(mut l, type_: item)
   if words >= 2 {
@@ -3208,6 +3213,8 @@ type Wrapper =
   | AsPayload
   /// In place, in two words: the tag, then the value. `Some` of one plain word that no member word holds (`pair_payload`); `None` is its tag and a zero word.
   | InPair
+  /// In place: the tag, then a record held in place in `words` words (`option_in_place`); `None` is its tag and zero words.
+  | InPlace { words: usize }
 
 /// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, an integer whose values fit 32 bits in the member's own word (a machine integer of at most 32 bits, or one whose refinement bounds it: the range left out is the niche); anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
 fn wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper {
@@ -3226,6 +3233,10 @@ fn wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper {
   if held is InBlock {
     match machine_type(mut l, type_: payload) {
       Aggregate { words } => {
+        if same_key(left: member, right: l.index.core.some_member)
+          && record_payload_words(mut l, payload, depth: 0) > 0 {
+          return InPlace { words }
+        }
         return InAggregateBlock { words }
       },
       Vector { .. } => {
@@ -3263,6 +3274,115 @@ fn counted_pair_payload(mut l: Lowering, plain: Expression) -> Bool {
   inner := type_arguments(plain).get(0) or { return false }
   some := l.index.core.some_member or { return false }
   word_wrapper_of(mut l, member: some, payload: inner) is AsPointer
+}
+
+/// The words an option (or its `Some`) is held in place in, its tag word first, its payload's words after it, `None` writing zeros there: two for a pair (`pair_option`), one more than a record's words held in place (`record_payload_words`) or a tuple's plain words (`tuple_payload_words`); 0 for any other type.
+fn option_in_place(mut l: Lowering, type_: Expression) -> usize {
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
+  if pair_of_plain(mut l, plain) is Some(_) {
+    return 2
+  }
+  option_payload_words(mut l, plain, depth: 0)
+}
+
+/// `option_in_place` but for pairs, for an option `plain` looked at by a record `depth` deep: a record or a tuple as its payload.
+fn option_payload_words(mut l: Lowering, plain: Expression, depth: usize) -> usize {
+  if !some_option(l, type_: plain) {
+    return 0
+  }
+  payload := type_arguments(plain).get(0) or { return 0 }
+  plain_payload := without_names(index: l.index, type_: concrete(mut l, type_: payload))
+  if l.boxed.contains(type_key(plain_payload, table: l.index.table)) {
+    return 0
+  }
+  tuple_words := tuple_payload_words(mut l, payload: plain_payload)
+  if tuple_words > 0 {
+    return 1 + tuple_words
+  }
+  record_words := record_payload_words(mut l, payload: plain_payload, depth)
+  if record_words > 0 {
+    1 + record_words
+  } else {
+    0
+  }
+}
+
+/// The most words an option of a record or a tuple is held in place in, its tag word included: wider options cost more to move than their block.
+fn option_limit() -> usize {
+  3
+}
+
+/// The words of a record held in place that an option of it holds in place after its tag word, within `option_limit`; 0 when it is not such a record.
+fn record_payload_words(mut l: Lowering, payload: Expression, depth: usize) -> usize {
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: payload))
+  if sum_in_place(l, type_: plain) > 0 || l.boxed.contains(type_key(plain, table: l.index.table)) {
+    return 0
+  }
+  words := held_words(mut l, type_: plain, depth: depth + 1)
+  if words >= 2 && words < option_limit() {
+    words
+  } else {
+    0
+  }
+}
+
+/// The words of a tuple of at least two elements, each one whole word, that an option of it holds in place after its tag word, within `option_limit` and with at most `counted_limit` counted elements; 0 for another type.
+fn tuple_payload_words(mut l: Lowering, payload: Expression) -> usize {
+  elements := match payload.form {
+    TupleType { elements } => elements,
+    _ => return 0,
+  }
+  if elements.len() < 2 || elements.len() >= option_limit() {
+    return 0
+  }
+  mut counted: usize = 0
+  for element in elements {
+    if machine_type(mut l, type_: element) != Word {
+      return 0
+    }
+    if kind_of(mut l, given: element) is Counted {
+      counted += 1
+    }
+  }
+  if counted > counted_limit() {
+    0
+  } else {
+    elements.len()
+  }
+}
+
+/// The counted words of an option held in place (`option_in_place`), by their positions among its words: its payload's, one word on.
+fn option_counted_words(mut l: Lowering, type_: Expression) -> []CountedWord {
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
+  if pair_of_plain(mut l, plain) is Some(_) {
+    return pair_counted_words(mut l, type_: plain)
+  }
+  if option_payload_words(mut l, plain, depth: 0) == 0 {
+    return []
+  }
+  payload := without_names(
+    index: l.index,
+    type_: concrete(mut l, type_: type_arguments(plain).get(0) or unknown_type()),
+  )
+  mut words: []CountedWord = []
+  match payload.form {
+    TupleType { elements } => {
+      mut position: usize = 1
+      for element in elements {
+        match kind_of(mut l, given: element) {
+          Counted { release } => mut words.push(CountedWord { word: position, release }),
+          Plain | CountedBy { .. } => {},
+        }
+        position += 1
+      }
+    },
+    _ => {
+      for inner in aggregate_words(mut l, type_: payload) {
+        mut words.push(CountedWord { word: inner.word + 1, release: inner.release })
+      }
+    },
+  }
+  words
 }
 
 /// Whether a type is an option (or its `Some`) of an option, read from the types alone: a record holding one is held in a block, as `counted_pair_payload` may hold it in two words with a counted word.
@@ -3533,6 +3653,11 @@ fn held_words(
     }
     if option_of_option(l, type_: plain) {
       return 0
+    }
+    option_words := option_payload_words(mut l, plain, depth)
+    if option_words > 0 {
+      mut kinds.push(Some(IntegerKind { width: 64 * option_words, signed: 0 }))
+      continue
     }
     nested := held_words(mut l, type_: plain, depth: depth + 1)
     if nested >= 2 {
@@ -4231,8 +4356,8 @@ fn stored_words(mut l: Lowering, type_: Expression) -> usize {
   words := held_words(mut l, type_: plain, depth: 0)
   if words >= 2 {
     words
-  } else if pair_of_plain(mut l, plain) is Some(_) {
-    2
+  } else if option_in_place(mut l, type_: plain) > 0 {
+    option_in_place(mut l, type_: plain)
   } else {
     1
   }
@@ -4479,8 +4604,8 @@ fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
     },
     None => {},
   }
-  if pair_option(mut l, type_) is Some(_) {
-    return pair_counted_words(mut l, type_)
+  if option_in_place(mut l, type_) > 0 {
+    return option_counted_words(mut l, type_)
   }
   if inline_array_length(mut l, type_) > 0 {
     return []
@@ -5146,9 +5271,11 @@ fn atom_of(mut l: Lowering, mut f: Frame, tag: Int, type_: Expression?) -> Value
   }
   tag_word := constant(b: mut f.builder, value: tag)
   match type_ {
-    Some(given) => if pair_option(mut l, type_: given) is Some(_) {
-      zero := constant(b: mut f.builder, value: 0)
-      return emit_assemble(b: mut f.builder, gives: Aggregate { words: 2 }, parts: [tag_word, zero])
+    Some(given) => {
+      words := option_in_place(mut l, type_: given)
+      if words > 0 {
+        return first_word_of(mut f, words, word: tag_word)
+      }
     },
     None => {},
   }
@@ -5164,6 +5291,7 @@ fn wrap(mut l: Lowering, mut f: Frame, tag: Int, value: ValueIndex, held: Wrappe
       tag_word := constant(b: mut f.builder, value: tag)
       emit_assemble(b: mut f.builder, gives: Aggregate { words: 2 }, parts: [tag_word, value])
     },
+    InPlace { words } => assembled_member(mut f, tag, held: words + 1, values: [value]),
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWideBlock => make_block(mut l, mut f, tag, values: [value]),
     InAggregateBlock { .. } => make_block(mut l, mut f, tag, values: [value]),
@@ -5203,6 +5331,12 @@ fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
     AsPointer => whole,
     AsPayload => whole,
     InPair => emit_extract_word(b: mut f.builder, gives: Word, aggregate: whole, word: 1),
+    InPlace { words } => emit_load(
+      b:       mut f.builder,
+      gives:   Aggregate { words },
+      address: whole,
+      offset:  1,
+    ),
     InBlock => emit_load(b: mut f.builder, gives: Word, address: whole, offset: 1),
     InWideBlock => emit_load(b: mut f.builder, gives: Wide, address: whole, offset: 1),
     InVectorBlock { held: vector } => emit_load(
@@ -7295,16 +7429,14 @@ fn paired_operands(
   subject: Expression,
   values: []ValueIndex,
 ) -> []ValueIndex {
-  if !["eq", "ne", "cmp", "lt", "le", "gt", "ge"].contains(name)
-    || pair_option(mut l, type_: subject) is None {
+  words := option_in_place(mut l, type_: subject)
+  if !["eq", "ne", "cmp", "lt", "le", "gt", "ge"].contains(name) || words == 0 {
     return values
   }
-  held := machine_type(mut l, type_: subject)
   mut paired: []ValueIndex = []
   for value in values {
     if value_type(b: f.builder, value) == Word {
-      zero := constant(b: mut f.builder, value: 0)
-      mut paired.push(emit_assemble(b: mut f.builder, gives: held, parts: [value, zero]))
+      mut paired.push(first_word_of(mut f, words, word: value))
     } else {
       mut paired.push(value)
     }
@@ -8612,9 +8744,8 @@ fn lower_expression(mut l: Lowering, mut f: Frame, expression: Expression) -> Va
       held := machine_read(mut l, type_: expression.type_)
       if held != Word
         && is_word_constant(b: f.builder, value)
-        && pair_option(mut l, type_: given) is Some(_) {
-        zero := constant(b: mut f.builder, value: 0)
-        paired := emit_assemble(b: mut f.builder, gives: held, parts: [value, zero])
+        && option_in_place(mut l, type_: given) > 0 {
+        paired := first_word_of(mut f, words: words_held(held), word: value)
         return typed_read(mut l, mut f, value: paired, type_: expression.type_)
       }
       if held != Word {
@@ -12514,7 +12645,12 @@ fn build_construct(
         values := lower_operands(mut l, mut f, expressions: given)
         _ := take(mut l)
         held := all_as_declared(mut l, mut f, values, types: elements)
-        make_block(mut l, mut f, tag, values: held)
+        words := option_in_place(mut l, type_: written)
+        if words > 0 {
+          assembled_member(mut f, tag, held: words, values: held)
+        } else {
+          make_block(mut l, mut f, tag, values: held)
+        }
       },
       _ => {
         whole := lower_expression(mut l, mut f, expression: value)
@@ -12530,7 +12666,12 @@ fn build_construct(
           mut values.push(typed(mut l, mut f, value: loaded, type_: element))
           position += 1
         }
-        make_block(mut l, mut f, tag, values)
+        words := option_in_place(mut l, type_: written)
+        if words > 0 {
+          assembled_member(mut f, tag, held: words, values)
+        } else {
+          make_block(mut l, mut f, tag, values)
+        }
       },
     },
     _ => {
@@ -14471,11 +14612,11 @@ fn held_as(mut l: Lowering, mut f: Frame, value: ValueIndex, declared: Expressio
     }
     return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
   }
-  if pair_option(mut l, type_: declared) is None {
+  words := option_in_place(mut l, type_: declared)
+  if words == 0 {
     return value
   }
-  zero := constant(b: mut f.builder, value: 0)
-  emit_assemble(b: mut f.builder, gives: Aggregate { words: 2 }, parts: [value, zero])
+  first_word_of(mut f, words, word: value)
 }
 
 /// `held_as` of each of `values`, the elements of a literal, as the type at its position; a value past the end of `types` as it is.
