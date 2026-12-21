@@ -688,7 +688,7 @@ type Lowering = {
   needs_tag: Set[Id],
   /// The layouts of the functions of each top-level definition, by the definition's key: made for the whole index before the waves (`fill_tables`), then only read.
   layouts: Dict[Id, []FunctionLayout] = Dict {},
-  /// The type functions applied under each top-level definition (`open_applications_in`), by the definition's key: made before the waves (`fill_tables`) for those with type parameters, then only read.
+  /// The type functions applied under each top-level definition (`open_applications_in`), by the definition's key: from the batches merged so far.
   open_applications: Dict[Id, []Expression] = Dict {},
   /// `field_types` of each type definition, by its key: made before the waves (`fill_tables`), then only read.
   field_places: Dict[Id, Dict[Id, PlacedType]] = Dict {},
@@ -788,6 +788,8 @@ type BatchTypes = {
   member_slots: Dict[(TypeIdentity, Id?), []FieldSlot] = Dict {},
   /// `member_shapes` of each sum type `tag_in` reads a tag of, by its identity.
   member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
+  /// The type functions applied under each top-level definition (`open_applications_in`), by the definition's key.
+  open_applications: Dict[Id, []Expression] = Dict {},
   /// `closed_read` of each type read from the stored trees that substitution leaves as it is, by its place: the same under any bindings that bind no number.
   closed_reads: Dict[u64, NodeId] = Dict {},
   /// `id_of_type` of each type with a place the stored types do not number, by its place.
@@ -3555,13 +3557,7 @@ fn fill_tables(mut l: Lowering) {
       FunctionEntry { home } | ContractMethodEntry { home, .. } | ConstantEntry { home } | ForeignEntry { home, .. } => {
         top := home.top.id
         if l.layouts.get(top) is None {
-          layouts := function_layouts(home.top)
-          if layouts.any(layout -> layout.type_parameters.len() > 0) {
-            mut found: []Expression = []
-            open_applications_in(index: l.index, node: DefinitionNode(home.top), mut found)
-            mut l.open_applications.insert(key: top, value: found)
-          }
-          mut l.layouts.insert(key: top, value: layouts)
+          mut l.layouts.insert(key: top, value: function_layouts(home.top))
         }
       },
       _ => {},
@@ -16925,10 +16921,19 @@ fn make_applied_types(mut l: Lowering, instance: Instance) {
     return
   }
   top := instance.home.top.id
-  match l.open_applications.get(top) {
-    Some(written) => make_applied(mut l, written),
-    None => make_applied_types_in(mut l, node: DefinitionNode(instance.home.top)),
+  written := match l.open_applications.get(top) {
+    Some(known) => known,
+    None => match l.batch.open_applications.get(top) {
+    Some(known) => known,
+    None => {
+      mut found: []Expression = []
+      open_applications_in(index: l.index, node: DefinitionNode(instance.home.top), mut found)
+      mut l.batch.open_applications.insert(key: top, value: found)
+      found
+    },
+    },
   }
+  make_applied(mut l, written)
 }
 
 /// Makes the types that type functions applied under a node make with the instance's bindings, reporting those that can't be made; an application still open (inside an unrolled loop, say) waits for more bindings.
@@ -19418,6 +19423,9 @@ fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
   }
   for (key, shapes) in batch.member_shapes.items() {
     mut l.member_shapes.insert(key, value: shapes)
+  }
+  for (key, written) in batch.open_applications.items() {
+    mut l.open_applications.insert(key, value: written)
   }
 }
 
