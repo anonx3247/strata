@@ -566,3 +566,31 @@ derived impl[T: Sum] TreeDecode for T {
     }
   }
 }
+
+/// A value written with the keys by their numbers, which a build with the same interfaces gives the same.
+pub fn encoded[T: TreeEncode](leaves_out_types: Bool = false, value: T) -> []u8 {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 4294967295,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+    leaves_out_types,
+    shares_texts: true,
+  }
+  value.encode(mut writer)
+  writer.out
+}
+
+/// A reader of bytes `encoded` wrote.
+pub fn kept_reader(bytes: []u8) -> TreeReader {
+  TreeReader {
+    bytes,
+    at: 0,
+    own_module: 4294967295,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+    shares_texts: true,
+  }
+}

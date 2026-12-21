@@ -139,6 +139,8 @@ use syntax.codec.{
   TreeWriter,
   TreeReader,
   TreeDecodeError,
+  encoded,
+  kept_reader,
   put_number,
   put_bytes,
 }
@@ -20480,21 +20482,6 @@ fn instance_of_kept(index: Index, kept: KeptInstance) -> Instance? {
   }
 }
 
-/// A value written with the keys by their numbers, which a build with the same interfaces gives the same.
-pub fn encoded[T: TreeEncode](leaves_out_types: Bool = false, value: T) -> []u8 {
-  mut writer := TreeWriter {
-    out: [],
-    own_module: 4294967295,
-    module_paths: [],
-    key_names: Dict {},
-    types: Dict {},
-    leaves_out_types,
-    shares_texts: true,
-  }
-  value.encode(mut writer)
-  writer.out
-}
-
 /// A kept instance read by its derived impl.
 fn decoded_kept_lowered(mut reader: TreeReader) -> KeptLowered ! TreeDecodeError {
   TreeDecode.decode(mut reader)
@@ -20543,19 +20530,6 @@ pub fn kept_file_read(mut entries: Dict[String, KeptPlace], bytes: []u8, file: u
     mut entries.insert(key, value: KeptPlace { file, at: length.next, length: length.value })
   }
   true
-}
-
-/// A reader of bytes `encoded` wrote.
-pub fn kept_reader(bytes: []u8) -> TreeReader {
-  TreeReader {
-    bytes,
-    at: 0,
-    own_module: 4294967295,
-    module_numbers: Dict {},
-    named_keys: Dict {},
-    types: [],
-    shares_texts: true,
-  }
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.

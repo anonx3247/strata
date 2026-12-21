@@ -33,7 +33,7 @@ use backend.lower.{
   library_mismatch,
   every_check,
 }
-use backend.mir.count.{counted_program, library_misuse, finished_code}
+use backend.mir.count.{counted_program, library_misuse, finished_code, KeptCounting}
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.lent.{lent_copies, values_counting_moved}
 use backend.mir.library.{
@@ -160,13 +160,14 @@ pub fn build_llvm(
       return messages
     },
   }
-  write_kept(kept, found: lowered.kept_lowered, cap disk)
+  write_kept(files: kept.files, read: kept.lowering.files, found: lowered.kept_lowered, cap disk)
   spent("lower to MIR")
   match lowering_done {
     Some(reply) => reply.send(()),
     None => {},
   }
   finished := write_and_link(
+    kept_counting: kept,
     lowered,
     runtime_path,
     output,
@@ -188,7 +189,13 @@ pub fn build_llvm(
 }
 
 /// The lowering kept by earlier builds that a build may take (`KeptLowering`), read from `~/.cache/strata/lowered/`, and the file each module's instances are kept in there.
-type KeptCache = { lowering: KeptLowering, files: Dict[String, String] }
+type KeptCache = {
+  lowering: KeptLowering,
+  files:    Dict[String, String],
+  /// The counting kept by earlier builds, and the file of each part of it, by the first two digits of its routines' keys.
+  counting:       KeptCounting = KeptCounting {},
+  counting_files: Dict[String, String] = Dict {},
+}
 
 /// The kept lowering of the modules of `sources`: one file a module, named by the hash of the compiler's identity, `settings`, the program's interfaces (`interfaces_hash`), the module's path and its text. Nothing is kept without `HOME` or `sources`, or with `$STRATA_STORE=off`. `$STRATA_CHECK_KEPT` lowers each kept instance again and compares.
 fn kept_cache(
@@ -230,6 +237,28 @@ fn kept_cache(
       }
     }
   }
+  counting_key := join(parts: [f"{program_identity()}"] + settings, separator: "\n")
+  counted_folder := home + "/.cache/strata/counted"
+  _ := disk.make_folder(counted_folder)
+  mut counting_entries: Dict[String, KeptPlace] = Dict {}
+  mut counting_read: [][]u8 = []
+  mut counting_files: Dict[String, String] = Dict {}
+  digits := "0123456789abcdef"
+  for high in 0..16 {
+    for low in 0..16 {
+      shard := digits.slice(from: high, to: high + 1) + digits.slice(from: low, to: low + 1)
+      file := counted_folder + "/" + hexadecimal(sha256((counting_key + "\n" + shard).bytes()))
+      mut counting_files.insert(key: shard, value: file)
+      match disk.read_bytes(file) {
+        Ok(bytes) => {
+          if kept_file_read(entries: mut counting_entries, bytes, file: counting_read.len()) {
+            mut counting_read.push(bytes)
+          }
+        },
+        Err(_) => {},
+      }
+    }
+  }
   KeptCache {
     lowering: KeptLowering {
       key,
@@ -239,11 +268,18 @@ fn kept_cache(
       checks: process.variable("STRATA_CHECK_KEPT") != None,
     },
     files,
+    counting: KeptCounting {
+      key: hexadecimal(sha256(counting_key.bytes())),
+      entries: counting_entries,
+      files: counting_read,
+      checks: process.variable("STRATA_CHECK_KEPT") != None,
+    },
+    counting_files,
   }
 }
 
 /// Writes the instances `found` kept, a module's in its file, where some of them were not read from there.
-fn write_kept(kept: KeptCache, found: []KeptEntry, cap disk: Files) {
+fn write_kept(files: Dict[String, String], read: [][]u8, found: []KeptEntry, cap disk: Files) {
   sorted := found.sorted_by((left, right) -> left.module < right.module)
   mut start: usize = 0
   while start < sorted.len() {
@@ -256,13 +292,10 @@ fn write_kept(kept: KeptCache, found: []KeptEntry, cap disk: Files) {
       }
       end += 1
     }
-    match kept.files.get(module) {
+    match files.get(module) {
       Some(file) => if changed {
         partial := file + ".partial"
-        contents := kept_file_bytes(
-          entries: sorted.slice(from: start, to: end),
-          files:   kept.lowering.files,
-        )
+        contents := kept_file_bytes(entries: sorted.slice(from: start, to: end), files: read)
         match disk.write_bytes(path: partial, contents) {
           Ok(_) => {
             _ := disk.rename(from: partial, to: file)
@@ -803,6 +836,7 @@ fn made_library(
 
 /// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole, its alike routines, shared bodies and panic blocks merged); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. Gives the finished program.
 fn write_and_link(
+  kept_counting: KeptCache = KeptCache { lowering: KeptLowering {}, files: Dict {} },
   lowered: Program,
   runtime_path, output: String,
   task_stack: Int = 0,
@@ -815,7 +849,15 @@ fn write_and_link(
   cap disk: Files,
   cap process: Process,
 ) -> Program ! []Report {
-  counted := finished_program(lowered, checks_mir) except problems { return problems }
+  counted := finished_program(lowered, checks_mir, kept: kept_counting.counting) except problems {
+    return problems
+  }
+  write_kept(
+    files: kept_counting.counting_files,
+    read:  kept_counting.counting.files,
+    found: counted.kept_counted,
+    cap disk,
+  )
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
@@ -901,6 +943,7 @@ fn finished_program(
   lowered: Program,
   library: Dict[String, LibraryRoutine] = Dict {},
   checks_mir: Bool = false,
+  kept: KeptCounting = KeptCounting {},
 ) -> Program ! []Report {
   finished := if checks_mir {
     counted := counted_program(
@@ -923,7 +966,13 @@ fn finished_program(
       lent_copies(program: self_tail_calls_looped(program: lowered)),
       library,
       finishes: true,
+      kept,
     )
+  }
+  if finished.kept_differing.len() > 0 {
+    return [Unplaced {
+      message: f"backend: the kept counting of {name} differs from counting it again",
+    } for name in finished.kept_differing]
   }
   counting_moved := values_counting_moved(program: finished)
   if counting_moved.len() > 0 {

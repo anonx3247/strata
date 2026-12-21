@@ -4,6 +4,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a `u64` read from a byte comes back with garbage in its high bits after `!`, when the function returns early.** With `fn take_number(mut reader: Reader) -> u64 ! Bool { byte := reader.bytes.get(reader.at) or { return Err(true) }; if byte < 128 { reader.at += 1; return u64(byte) }; Err(false) }`, the caller's `count := usize(take_number(mut reader)!)` gave 481036665112 for a byte 3. Writing `number := take_number(mut reader)!` then `usize(number)` gives 3, and so does the same function with no early `return` inside the `if`. Worked around in `backend.mir`'s `taken_words`.
+
 - [ ] **a vector taken out of a tuple by a pattern is read as one word.** `(n, v) := pair` with `pair: (Int, Vector[s64, 4])` binds `v` from a load of the element's slot, as a word or a wide integer, not in the vector's own type; `pair.1` reads it whole (`load_element`).
   Where: compiler lowering of tuple patterns (`element_slots` users other than `load_element`). Source: vector-payloads PR (#1904). Confidence: likely (found reading the code, not run).
 

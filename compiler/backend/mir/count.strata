@@ -4,6 +4,9 @@
 
 use backend.mir.fields.fields_taken
 use parallel.spread.spread
+use bytes.sha256.{sha256, hexadecimal}
+use bytes.word_hash.bytes_hash
+use syntax.codec.{TreeEncode, TreeReader, TreeDecodeError, encoded, kept_reader}
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
@@ -22,6 +25,8 @@ use backend.mir.parts.{routine_typed_after_counting, spread_code}
 use backend.mir.control.simplified_code
 use backend.mir.unwinding.{routine_cleanups, program_unwinds, Unwinds}
 use backend.mir.{
+  KeptEntry,
+  KeptPlace,
   CountedWord,
   Whole,
   BlockIndex,
@@ -529,6 +534,7 @@ pub fn counted_program(
   _program: Program,
   library: Dict[String, LibraryRoutine] = Dict {},
   finishes: Bool = false,
+  kept: KeptCounting = KeptCounting {},
 ) -> Program {
   counted_with(
     _program,
@@ -536,8 +542,17 @@ pub fn counted_program(
       results: with_library_results(results: result_kinds(_program), library),
       library,
       finishes,
+      kept,
     },
   )
+}
+
+/// What a build may take from the counting an earlier build kept: `key`, the hash of what counting reads besides the program (the compiler, the build's settings); `entries`, where each kept counted routine is in `files`, the files read, by its key (`counted_key`). With `checks`, a kept routine is counted again all the same, and a difference is a problem.
+pub type KeptCounting = {
+  pub key:     String = "",
+  pub entries: Dict[String, KeptPlace] = Dict {},
+  pub files:   [][]u8 = [],
+  pub checks:  Bool = false,
 }
 
 /// What counting a program takes besides the program: the result kinds of the routines it calls, those of a library it calls, and whether each routine is finished too.
@@ -545,6 +560,7 @@ type CountingContext = {
   results:  Dict[String, Kind],
   library:  Dict[String, LibraryRoutine],
   finishes: Bool,
+  kept:     KeptCounting = KeptCounting {},
 }
 
 /// A counted routine without the `Dup`s that only pass a value along (`without_passed_along`), with its aggregates' counts spread over their words (`routine_counts_spread`) and its control simplified (`simplified_routine`). The pairs go after counting: the balance `counts_balance` checks is of each value's own holders, which a pair's removal leaves to the block's first holder.
@@ -605,6 +621,32 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     unwinds: program_unwinds(program: _program),
     prepared: prepared_all,
   }
+  if context.kept.key != "" {
+    keeping_counting := KeptCountingRun {
+      counting,
+      kept: context.kept,
+      facts: facts_hash(counting, key: context.kept.key),
+    }
+    found: []CountedOrKept = spread(
+      context: keeping_counting,
+      items:   _program.functions,
+      work:    counted_or_kept,
+    )
+    mut functions: []Code = list_with_room(room: found.len())
+    mut kept_counted: []KeptEntry = []
+    mut differing: []String = []
+    for item in found {
+      mut functions.push(item.code)
+      match item.entry {
+        Some(entry) => mut kept_counted.push(entry),
+        None => {},
+      }
+      if item.differs {
+        mut differing.push(item.code.header.name)
+      }
+    }
+    return Program { ..._program, functions, kept_counted, kept_differing: differing }
+  }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
     externs: _program.externs,
@@ -617,6 +659,115 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     supervised_bodies: _program.supervised_bodies,
     every_task_supervised: _program.every_task_supervised,
   }
+}
+
+/// Counting with a kept counting at hand: `facts`, the hash of what counting any routine reads of the whole program (`facts_hash`).
+type KeptCountingRun = { counting: Counting, kept: KeptCounting, facts: String }
+
+/// A routine counted or taken kept: its key's entry when it was counted here, or taken (`KeptEntry.place`); `differs` when it was taken and counting it again in `checks` gave another routine.
+type CountedOrKept = { code: Code, entry: KeptEntry?, differs: Bool }
+
+/// `counted_at`, or the routine an earlier build counted from the same routine and the same facts.
+fn counted_or_kept(running: KeptCountingRun, position: usize, function: Code) -> CountedOrKept {
+  key := running.facts.slice(from: 0, to: 32) + hexadecimal(bytes_hash(encoded(value: function)))
+  shard := key.slice(from: 32, to: 34)
+  match running.kept.entries.get(key) {
+    Some(place) => match kept_counted_of(files: running.kept.files, place) {
+      Some(code) => {
+        if !running.kept.checks {
+          return CountedOrKept {
+            code,
+            entry: KeptEntry { module: shard, key, bytes: [], place: place },
+            differs: false,
+          }
+        }
+        fresh := counted_at(counting: running.counting, position, function)
+        return CountedOrKept {
+          code: fresh,
+          entry: KeptEntry { module: shard, key, bytes: [], place: place },
+          differs: encoded(value: fresh) != encoded(value: code),
+        }
+      },
+      None => {},
+    },
+    None => {},
+  }
+  code := counted_at(counting: running.counting, position, function)
+  CountedOrKept {
+    code,
+    entry: KeptEntry { module: shard, key, bytes: encoded(value: code) },
+    differs: false,
+  }
+}
+
+/// The counted routine kept at `place`; None when its bytes do not read back as one.
+fn kept_counted_of(files: [][]u8, place: KeptPlace) -> Code? {
+  mut reader := kept_reader(bytes: files.get(place.file)?)
+  reader.at = place.at
+  code := decoded_code(mut reader) except { return None }
+  if reader.at != place.at + place.length {
+    return None
+  }
+  code
+}
+
+/// A routine read by its impl.
+fn decoded_code(mut reader: TreeReader) -> Code ! TreeDecodeError {
+  Code.decode(mut reader)
+}
+
+/// What counting reads of the whole program, written in a fixed order.
+derive TreeEncode for
+type CountingFacts = {
+  results:               []NamedKind,
+  keeping:               []NamedKept,
+  parts:                 []NamedParts,
+  finishes:              Bool,
+  foreign:               []String,
+  stopping:              []String,
+  cancelling:            []String,
+  calm:                  []String,
+  uncancelled:           []String,
+  reached_by_supervised: []String,
+}
+
+/// A routine's result kind, by its name.
+derive TreeEncode for
+type NamedKind = { name: String, kind: Kind }
+
+/// The parameters a routine keeps, by its name.
+derive TreeEncode for
+type NamedKept = { name: String, kept: []usize }
+
+/// An aggregate's counted words, by its release's name.
+derive TreeEncode for
+type NamedParts = { name: String, words: []CountedWord }
+
+/// The hash of `key` and of what counting any routine reads of the whole program: the result kinds, the kept parameters, the counted words of aggregates, what calls may unwind, and whether routines are finished.
+fn facts_hash(counting: Counting, key: String) -> String {
+  unwinds := counting.unwinds
+  facts := CountingFacts {
+    results: [NamedKind { name, kind } for (name, kind) in counting.results.items()].sorted_by(
+      (left, right) -> left.name < right.name,
+    ),
+    keeping: [NamedKept {
+      name,
+      kept: [index.value for index in kept.to_list()].sorted(),
+    } for (name, kept) in counting.keeping.items()].sorted_by(
+      (left, right) -> left.name < right.name,
+    ),
+    parts: [NamedParts { name, words } for (name, words) in counting.parts.items()].sorted_by(
+      (left, right) -> left.name < right.name,
+    ),
+    finishes: counting.finishes,
+    foreign: unwinds.foreign.to_list().sorted(),
+    stopping: unwinds.stopping.to_list().sorted(),
+    cancelling: unwinds.cancelling.to_list().sorted(),
+    calm: unwinds.calm.to_list().sorted(),
+    uncancelled: unwinds.uncancelled.to_list().sorted(),
+    reached_by_supervised: unwinds.reached_by_supervised.to_list().sorted(),
+  }
+  hexadecimal(sha256((key + "\n").bytes() + encoded(value: facts)))
 }
 
 /// What counting a routine takes from the whole program: its routines' result kinds, and the parameters each keeps.

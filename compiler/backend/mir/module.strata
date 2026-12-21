@@ -1,6 +1,16 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
-use syntax.codec.{TreeEncode, TreeDecode, TreeWriter, TreeReader, TreeDecodeError}
+use syntax.codec.{
+  TreeEncode,
+  TreeDecode,
+  TreeWriter,
+  TreeReader,
+  TreeDecodeError,
+  EndOfBytes,
+  put_number,
+  take_number,
+}
+use core.collections.{append_words, words_of_bytes}
 use backend.mir.slot_flow.{
   SlotRows,
   empty_rows,
@@ -455,8 +465,7 @@ type SlotMark =
   | TemporarySlot
 
 /// A routine as arrays. Instruction `i` is `opcodes[i]` with its fields in `defines[i]`, `gives[i]` (a number in `types`), `first[i]`, `second[i]`, `third[i]` and `detail[i]`; what each opcode keeps where is `operation_at`'s. A list of values an instruction takes is `count` numbers of `extra` from `start`; an `Int` is a number in `constants`, a name one in `names`, an operator, comparison or width one in its own list. Block `b` holds the instructions `block_start[b]` up to `block_end[b]` and ends as `endings[b]` with its fields in `end_first[b]`, `end_second[b]` and `end_third[b]`. A kind is 0 for `Plain`, else one more than the number of its release routine in `names`. `header` is the routine with no blocks and no kinds: its other fields.
-pub derive TreeEncode, TreeDecode for
-type Code = {
+pub type Code = {
   pub header:             Routine,
   pub opcodes:            []Opcode,
   pub words:              []usize,
@@ -501,8 +510,12 @@ pub type Program = {
   pub functions: []Code,
   /// The instances lowering kept, by their module's path and their key (`backend.lower.KeptLowering`), for the cache to write.
   pub kept_lowered: []KeptEntry = [],
-  pub externs:      []ForeignFunction,
-  pub texts:        []String,
+  /// The routines counting kept, by their key, in files named by two digits of it (`KeptEntry.module`): what the cache keeps for the next build.
+  pub kept_counted: []KeptEntry = [],
+  /// The routines a kept counting gave otherwise than counting them again (`KeptCounting.checks`).
+  pub kept_differing: []String = [],
+  pub externs:        []ForeignFunction,
+  pub texts:          []String,
   /// The non-negative integers literals write that a word can't hold, each made once, before the program runs.
   pub integers: []Int,
   pub entry:    String,
@@ -3273,4 +3286,111 @@ impl TreeDecode for SlotIndex {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     Ok(SlotIndex(usize.decode(mut reader)!))
   }
+}
+
+/// A routine is written column by column, each list of whole numbers as its raw words (`put_words`).
+impl TreeEncode for Code {
+  fn encode(self, mut writer: TreeWriter) {
+    self.header.encode(mut writer)
+    self.opcodes.encode(mut writer)
+    put_words(mut writer, words: self.words)
+    put_words(mut writer, words: self.extra)
+    self.constants.encode(mut writer)
+    self.names.encode(mut writer)
+    self.operators.encode(mut writer)
+    self.comparisons.encode(mut writer)
+    self.overflow_operators.encode(mut writer)
+    self.vector_operators.encode(mut writer)
+    self.widths.encode(mut writer)
+    self.types.encode(mut writer)
+    put_words(mut writer, words: self.block_start)
+    put_words(mut writer, words: self.block_end)
+    self.endings.encode(mut writer)
+    put_words(mut writer, words: self.end_first)
+    put_words(mut writer, words: self.end_second)
+    put_words(mut writer, words: self.end_third)
+    put_words(mut writer, words: self.value_kinds)
+    put_words(mut writer, words: self.slot_kinds)
+    self.value_marks.encode(mut writer)
+    put_words(mut writer, words: self.lent_from)
+    self.slot_marks.encode(mut writer)
+  }
+}
+
+impl TreeDecode for Code {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    header := taken(mut reader)!
+    opcodes := taken(mut reader)!
+    words := taken_words(mut reader)!
+    extra := taken_words(mut reader)!
+    constants := taken(mut reader)!
+    names := taken(mut reader)!
+    operators := taken(mut reader)!
+    comparisons := taken(mut reader)!
+    overflow_operators := taken(mut reader)!
+    vector_operators := taken(mut reader)!
+    widths := taken(mut reader)!
+    types := taken(mut reader)!
+    block_start := taken_words(mut reader)!
+    block_end := taken_words(mut reader)!
+    endings := taken(mut reader)!
+    end_first := taken_words(mut reader)!
+    end_second := taken_words(mut reader)!
+    end_third := taken_words(mut reader)!
+    value_kinds := taken_words(mut reader)!
+    slot_kinds := taken_words(mut reader)!
+    value_marks := taken(mut reader)!
+    lent_from := taken_words(mut reader)!
+    slot_marks := taken(mut reader)!
+    Ok(
+      Code {
+        header,
+        opcodes,
+        words,
+        extra,
+        constants,
+        names,
+        operators,
+        comparisons,
+        overflow_operators,
+        vector_operators,
+        widths,
+        types,
+        block_start,
+        block_end,
+        endings,
+        end_first,
+        end_second,
+        end_third,
+        value_kinds,
+        slot_kinds,
+        value_marks,
+        lent_from,
+        slot_marks,
+      },
+    )
+  }
+}
+
+/// Writes whole numbers as their count, then their words, eight bytes each.
+fn put_words(mut writer: TreeWriter, words: []usize) {
+  put_number(mut writer, value: u64(words.len()))
+  append_words(bytes: mut writer.out, values: words)
+}
+
+/// Reads whole numbers `put_words` wrote, in one copy.
+fn taken_words(mut reader: TreeReader) -> []usize ! TreeDecodeError {
+  count_number := take_number(mut reader)!
+  count := usize(count_number)
+  if count > (reader.bytes.len() - reader.at) / 8 {
+    return EndOfBytes
+  }
+  words := words_of_bytes(bytes: reader.bytes, offset: reader.at, count)
+  reader.at += count * 8
+  words
+}
+
+/// A value read by its impl, its type the one expected.
+fn taken[T: TreeDecode](mut reader: TreeReader) -> T ! TreeDecodeError {
+  T.decode(mut reader)
 }
