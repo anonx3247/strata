@@ -10,6 +10,7 @@ use backend.mir.{
   opcode_at,
   defines_at,
   gives_at,
+  gives_number,
   first_of,
   operation_at,
   terminator_at,
@@ -178,21 +179,18 @@ pub fn selected_in(
   code: Code,
   mut symbols: SymbolTable,
   constants: PartConstants,
-) -> (AssemblyRoutine ! String) where match it {
-  Ok(made) => fits(routine: made),
-  Err(_) => true,
-} {
+) -> AssemblyRoutine ! String {
   routine := code.header
   reason := unsupported_reason(code)
   if reason != "" {
     return reason
   }
-  value_types := types_of_values(code)
-  mut value_bases: []u32 = []
+  (value_widths, value_wide) := shapes_of_values(code)
+  mut value_bases: []u32 = list_with_room(room: value_widths.len())
   mut next: u32 = 0
-  for value_type in value_types {
+  for width in value_widths {
     mut value_bases.push(next)
-    next += words_of(value_type)
+    next += width
   }
   mut slot_bases: []u32 = []
   mut slot_widths: []u32 = []
@@ -214,13 +212,17 @@ pub fn selected_in(
     next,
     symbols,
     value_bases,
-    value_types,
+    value_widths,
+    value_wide,
     slot_bases,
     slot_widths,
     cell_of_slot,
     constants,
     known_words: [],
     known_registers: [],
+    code,
+    at: 0,
+    name_symbols: filled_list(count: code.names.len(), item: 0),
   }
   symbols = SymbolTable { names: [], numbers: Dict {}, defined: Set {}, routines: Dict {} }
   mut blocks: []Block = []
@@ -258,6 +260,7 @@ pub fn selected_in(
     touched.now += 1
     for at in instructions_of(code, block) {
       defines := defines_at(code, at)
+      state.at = at
       start := state.instructions.len()
       problem := selected_instruction(
         mut state,
@@ -402,6 +405,20 @@ pub fn routine_symbol(mut table: SymbolTable, routine: String) -> u32 {
   }
 }
 
+/// The symbol of `function`, the routine the call being selected names (its name in the code at the call's first field): looked up once per routine for each name.
+fn called_symbol(mut state: SelectionState, function: String) -> u32 {
+  number := first_of(code: state.code, at: state.at)
+  match state.name_symbols.get(number) {
+    Some(known) => if known > 0 {
+      return known - 1
+    },
+    None => return routine_symbol(table: mut state.symbols, routine: function),
+  }
+  symbol := routine_symbol(table: mut state.symbols, routine: function)
+  state.name_symbols[number] = symbol + 1
+  symbol
+}
+
 /// The symbol of a routine or a C function named `name` in the mid-level IR: LLVM's name with Mach-O's leading underscore.
 pub fn symbol_name(_name: String) -> String {
   "_" + llvm_name(_name)
@@ -413,13 +430,19 @@ type SelectionState = {
   next:            u32,
   symbols:         SymbolTable,
   value_bases:     []u32,
-  value_types:     []ValueType,
+  value_widths:    []u32,
+  value_wide:      []Bool,
   slot_bases:      []u32,
   slot_widths:     []u32,
   cell_of_slot:    Dict[usize, u32],
   constants:       PartConstants,
   known_words:     []Int,
   known_registers: []u32,
+  /// The routine's code, and the instruction being selected.
+  code: Code,
+  at:   usize,
+  /// The symbol of each name of the code a call names, plus one, once looked up; 0 before.
+  name_symbols: []u32,
 }
 
 /// Why the native backend does not select the routine `code` holds yet, or "".
@@ -436,32 +459,47 @@ fn unsupported_reason(code: Code) -> String {
       return "a vector slot"
     }
   }
+  vector := [words_of(_type) == 0 && _type != Nothing for _type in code.types]
   for at in 0..code.opcodes.len() {
-    gives := gives_at(code, at)
-    if words_of(gives) == 0 && gives != Nothing {
+    if vector.get(gives_number(code, at)) or false {
       return "a vector value"
     }
   }
   ""
 }
 
-/// The type of each value of the routine `code` holds, by its index: the parameters', then what each instruction gives.
-fn types_of_values(code: Code) -> []ValueType {
-  mut types: []ValueType = filled_list(count: code.value_kinds.len(), item: Nothing)
+/// The words of each value of the routine `code` holds and whether it is a wide integer, by its index: the parameters', then what each instruction gives; each type of the code shaped once.
+fn shapes_of_values(code: Code) -> ([]u32, []Bool) {
+  count := code.value_kinds.len()
+  mut widths: []u32 = filled_list(count, item: 0)
+  mut wide := filled_list(count, item: false)
   mut at: usize = 0
   for parameter in code.header.parameters {
-    if at < types.len() {
-      types[at] = parameter
+    if at < count {
+      widths[at] = words_of(parameter)
+      wide[at] = parameter == Wide
     }
     at += 1
   }
+  type_widths := [words_of(_type) for _type in code.types]
+  type_wide := [_type == Wide for _type in code.types]
   for instruction in 0..code.opcodes.len() {
     index := defines_at(code, at: instruction).value
-    if index < types.len() {
-      types[index] = gives_at(code, at: instruction)
+    number := gives_number(code, at: instruction)
+    if index < count {
+      widths[index] = type_widths.get(number) or 0
+      wide[index] = type_wide.get(number) or false
     }
   }
-  types
+  (widths, wide)
+}
+
+/// How the value `value` is passed: its words, and whether it is a wide integer; a value no instruction gives passes as a word.
+fn value_shape(state: SelectionState, value: ValueIndex) -> ArgumentShape {
+  ArgumentShape {
+    words: state.value_widths.get(value.value) or 1,
+    wide: state.value_wide.get(value.value) or false,
+  }
 }
 
 /// The slots whose address the routine `code` holds takes.
@@ -500,7 +538,7 @@ fn registers_of(words: Words) -> []Register {
 fn value_span(state: SelectionState, value: ValueIndex) -> Words {
   Words {
     first: state.value_bases.get(value.value) or 0,
-    count: words_of(state.value_types.get(value.value) or Nothing),
+    count: state.value_widths.get(value.value) or 0,
   }
 }
 
@@ -516,7 +554,7 @@ fn value_register(state: SelectionState, value: ValueIndex) -> Register {
 
 /// How many words a value is.
 fn value_width(state: SelectionState, value: ValueIndex) -> u32 {
-  words_of(state.value_types.get(value.value) or Nothing)
+  state.value_widths.get(value.value) or 0
 }
 
 /// The registers of the words of a slot whose address is not taken.
@@ -1072,11 +1110,9 @@ fn selected_instruction(
       registers := [value_register(state, value: argument) for argument in arguments]
       all_words := arguments.all(argument -> value_width(state, value: argument) == 1)
       if !(all_words && in_line_access(mut state, name: function, arguments: registers, into)) {
-        symbol := routine_symbol(table: mut state.symbols, routine: function)
+        symbol := called_symbol(mut state, function)
         words := [value_words(state, value: argument) for argument in arguments]
-        shapes := [shape_of(
-          state.value_types.get(argument.value) or Word,
-        ) for argument in arguments]
+        shapes := [value_shape(state, value: argument) for argument in arguments]
         call(
           mut state,
           callee:    Direct(symbol),
@@ -1094,7 +1130,7 @@ fn selected_instruction(
     CallAddress { address, arguments } => {
       target := value_register(state, value: address)
       words := [value_words(state, value: argument) for argument in arguments]
-      shapes := [shape_of(state.value_types.get(argument.value) or Word) for argument in arguments]
+      shapes := [value_shape(state, value: argument) for argument in arguments]
       call(
         mut state,
         callee:    Indirect(target),
