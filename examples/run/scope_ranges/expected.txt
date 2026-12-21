@@ -1,0 +1,1 @@
+counts 20377600, before 0, names 1174 bytes, walked 158432, world label

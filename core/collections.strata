@@ -1762,6 +1762,32 @@ fn range_view_end[I: Integer](key: Range[I]) -> s64 {
   word_of(key.end.as_index())
 }
 
+/// The index of the first item of a list's `xs[key]`.
+fn first_in_range[I: Integer](key: Range[I]) -> s64 {
+  first := word_of(key.start.as_index())
+  if first < 0 {
+    0
+  } else {
+    first
+  }
+}
+
+/// The index past the last item of `xs[key]` in the list whose word is `list`, at most its length.
+fn past_in_range[I: Integer](key: Range[I], list: s64) -> s64 {
+  past := word_of(key.end.as_index())
+  count := runtime_load(address: list, offset: 0)
+  if past < 0 || past > count {
+    count
+  } else {
+    past
+  }
+}
+
+/// A list's word, which holds it with no count: a task walks a list its scope holds (SPEC.md 9.6).
+fn list_word[T](items: []T) -> s64 {
+  word_of(items)
+}
+
 /// The bytes each element of an array takes.
 fn element_size[T](array: [..]T) -> s64 {
   packed_size(elements_of(array))

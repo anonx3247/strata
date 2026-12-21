@@ -496,18 +496,6 @@ pub type Code = {
   pub slot_marks: []SlotMark = [],
 }
 
-/// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
-/// A counted routine as the cache keeps it: the file it belongs in (`module`), its key, and its bytes, or where they are in the files read (`place`) when it was taken from there.
-pub type KeptEntry = {
-  pub module: String,
-  pub key:    String,
-  pub bytes:  []u8,
-  pub place:  KeptPlace? = None,
-}
-
-/// Where a kept instance's bytes are: in which file read, from where, how many.
-pub type KeptPlace = { pub file: usize, pub at: usize, pub length: usize }
-
 pub type Program = {
   pub functions: []Code,
   /// The routines counting kept, by their key, in files named by two digits of it (`KeptEntry.module`): what the cache keeps for the next build.
@@ -1219,6 +1207,9 @@ pub fn credits_step(
   }
 }
 
+/// The start of the name of each routine that gives the block a word in memory holds, made held once where it is.
+pub let BLOCK_AT: String = "strata$block_at"
+
 /// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
@@ -1240,6 +1231,7 @@ fn block_balances(
     }
   }
   mut unique: Set[ValueIndex] = Set {}
+  mut unique_slots := places
   mut dropping := false
   for instruction in block.instructions {
     own := instruction.defines
@@ -1257,16 +1249,25 @@ fn block_balances(
         mut unique.insert(own)
       },
       ReadSlot(slot) => {
-        if places.contains(slot) {
+        if unique_slots.contains(slot) {
           mut unique.insert(own)
         }
       },
       SlotAddress(_) => {
         mut unique.insert(own)
       },
-      WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot))
-        && has_slot(held, row: 0, slot: slot.value) {
-        return false
+      CallNamed { function, .. } => if function.starts_with(BLOCK_AT) {
+        mut unique.insert(own)
+      },
+      WriteSlot { slot, value } => {
+        if is_counted(slot_kind(routine, slot)) && has_slot(held, row: 0, slot: slot.value) {
+          return false
+        }
+        if unique.contains(value) {
+          mut unique_slots.insert(slot)
+        } else if !places.contains(slot) {
+          mut unique_slots.remove(slot)
+        }
       },
       Unique { .. } => {
         mut unique.insert(own)
@@ -3248,6 +3249,18 @@ pub fn set_first(mut code: Code, at, value: usize) {
 pub fn calls_named(code: Code, at: usize, name: String) -> Bool {
   opcode_at(code, at) == CallNamedOpcode && name_at(code, number: first_of(code, at)) == name
 }
+
+/// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
+/// A counted routine as the cache keeps it: the file it belongs in (`module`), its key, and its bytes, or where they are in the files read (`place`) when it was taken from there.
+pub type KeptEntry = {
+  pub module: String,
+  pub key:    String,
+  pub bytes:  []u8,
+  pub place:  KeptPlace? = None,
+}
+
+/// Where a kept instance's bytes are: in which file read, from where, how many.
+pub type KeptPlace = { pub file: usize, pub at: usize, pub length: usize }
 
 /// A value's index is written as its number.
 impl TreeEncode for ValueIndex {
