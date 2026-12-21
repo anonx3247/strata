@@ -602,7 +602,7 @@ fn copied[T](list: []T, count: s64, room: s64 where it >= 0 && it <= 92233720368
   _ := runtime_store(address: buffer, offset: 0, value: count)
   _ := runtime_store(address: buffer, offset: 1, value: room)
   mut at: s64 = 0
-  while at < count
+  while width >= 64 && at < count
     invariant at >= 0 {
     retain_item(list, item: item_load(buffer: items_of(list), index: at))
     at += 1
@@ -856,7 +856,7 @@ impl[T] []T {
         count: item_bytes(count: added, width),
       )
       mut at: s64 = 0
-      while at < added
+      while width >= 64 && at < added
         invariant at >= 0 {
         retain_item(_items, item: item_load(buffer: items_of(_items), index: at))
         at += 1
