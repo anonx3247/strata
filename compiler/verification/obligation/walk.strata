@@ -7148,6 +7148,19 @@ fn run_loop(
   mut fields: Dict[Int, []Expression] = Dict {}
   mut wholly: []Int = []
   written_fields(walk, node: StatementNode(statement), mut fields, whole: mut wholly)
+  mut counters: [](Int, Int, Int) = []
+  mut writes: Dict[Int, usize] = Dict {}
+  mut increments: Dict[Int, usize] = Dict {}
+  match statement {
+    For { .. } => count_writes(
+      walk,
+      node:  ExpressionNode(body),
+      inner: false,
+      mut writes,
+      mut increments,
+    ),
+    _ => (),
+  }
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -7161,6 +7174,11 @@ fn run_loop(
           node,
           role: f"in pass {binder}",
         )
+        if (writes.get(binder) or 0) == 1
+          && (increments.get(binder) or 0) == 1
+          && sort_at(walk, term: current) == IntegerSort {
+          mut counters.push((binder, current, any_pass))
+        }
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
           None => (),
@@ -7185,7 +7203,21 @@ fn run_loop(
       if of_chunks {
         take_chunk_facts(mut walk, mut frame, iterated, chunk: item, node)
       } else {
-        take_item_facts(mut walk, mut frame, iterated, item, node)
+        match take_item_facts(
+          mut walk,
+          mut frame,
+          iterated,
+          item,
+          node,
+          counted: counters.len() > 0,
+        ) {
+          Some(passes) => {
+            for (_, at_entry, now) in counters {
+              take_count_facts(mut walk, mut frame, before: at_entry, now, passes, node)
+            }
+          },
+          None => (),
+        }
       }
       match pattern.type_ {
         Some(declared) => take_type_facts(
@@ -7318,6 +7350,21 @@ fn run_loop(
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
+        }
+        for (counter, at_entry, _) in counters {
+          if counter == binder {
+            match pass_count(mut walk, iterated) {
+              Some(passes) => take_count_facts(
+                mut walk,
+                mut frame,
+                before: at_entry,
+                now:    after,
+                passes,
+                node,
+              ),
+              None => (),
+            }
+          }
         }
         take_named_type_facts(mut walk, mut frame, roots, binder, value: after)
       },
@@ -7499,10 +7546,16 @@ fn range_binding(
   (binder.to_int(), first, ending)
 }
 
-/// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range.
-fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: usize?) {
+/// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range. Gives the number of passes before the item's; where the loop has a counter (`counted`), a list's length is below the memory bound, as `len` gives it.
+fn take_item_facts(
+  mut walk: Walk,
+  mut frame: Frame,
+  iterated, item: Int,
+  node: usize?,
+  counted: Bool,
+) -> Int? {
   if iterated < 0 {
-    return
+    return None
   }
   origin := origin_at(frame, node)
   code := frame.code
@@ -7538,13 +7591,31 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       take_fact(mut walk, mut frame, origin, stamp: code, term: low)
       take_fact(mut walk, mut frame, origin, stamp: code, term: high)
       take_fact(mut walk, mut frame, origin, stamp: code, term: same)
+      if counted {
+        bound := integer(terms: mut walk.logic.terms, value: 281474976710656)
+        below := apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Less,
+          arguments: [length, bound],
+        ) except walk.yes
+        take_fact(
+          mut walk,
+          mut frame,
+          origin: EncodingAxiom { axiom: "a length is below the memory bound" },
+          stamp:  code,
+          term:   below,
+        )
+      }
       mut walk.items.insert(key: item, value: iterated)
+      place
+    } else {
+      None
     },
     DatatypeSort { .. } => {
       if sort_at(walk, term: item) != IntegerSort {
-        return
+        return None
       }
-      (first, second, inclusive) := range_ends(mut walk, iterated) or return
+      (first, second, inclusive) := range_ends(mut walk, iterated)?
       low := apply(
         terms:     mut walk.logic.terms,
         operator:  smt_terms.LessEqual,
@@ -7561,8 +7632,157 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       ) except walk.yes
       take_fact(mut walk, mut frame, origin, stamp: code, term: low)
       take_fact(mut walk, mut frame, origin, stamp: code, term: high)
+      apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Subtract,
+        arguments: [item, first],
+      ) except None
+    },
+    _ => None,
+  }
+}
+
+/// The number of passes a `for` over `iterated` makes when it does not break out: a list's length, or the integers in a range.
+fn pass_count(mut walk: Walk, iterated: Int) -> Int? {
+  if iterated < 0 {
+    return None
+  }
+  match sort_at(walk, term: iterated) {
+    SequenceSort { .. } => apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceLength,
+      arguments: [iterated],
+    ) except None,
+    DatatypeSort { .. } => {
+      (first, second, inclusive) := range_ends(mut walk, iterated)?
+      one := integer(terms: mut walk.logic.terms, value: 1)
+      after_second := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Add,
+        arguments: [second, one],
+      ) except { return None }
+      past_last := if inclusive {
+        after_second
+      } else {
+        second
+      }
+      ordered := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [first, past_last],
+      ) except { return None }
+      between := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Subtract,
+        arguments: [past_last, first],
+      ) except { return None }
+      zero := integer(terms: mut walk.logic.terms, value: 0)
+      apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.IfThenElse,
+        arguments: [ordered, between, zero],
+      ) except None
+    },
+    _ => None,
+  }
+}
+
+/// What a counter (`count_writes`) is after `passes` passes of its loop: from its value `before` the loop, it has grown by at most one a pass. An instance the encoder makes (SPEC.md 8.3).
+fn take_count_facts(mut walk: Walk, mut frame: Frame, before, now, passes: Int, node: usize?) {
+  origin := origin_at(frame, node)
+  code := frame.code
+  grown := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [before, passes],
+  ) except return
+  low := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [before, now],
+  ) except return
+  high := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [now, grown],
+  ) except return
+  take_fact(mut walk, mut frame, origin, stamp: code, term: low)
+  take_fact(mut walk, mut frame, origin, stamp: code, term: high)
+}
+
+/// Counts, for each local, the writes at and below `node` (assignments to it or a part of it, and arguments of it to a `mut` parameter) in `writes`, and its statements `local += 1` outside any loop or closure below the loop's body in `increments`. A local with one of each is a counter: it grows by at most one a pass.
+fn count_writes(walk: Walk, node: Node, inner: Bool, mut writes, increments: Dict[Int, usize]) {
+  mut nested := inner
+  match node {
+    StatementNode(Assign { place, value }) => match root_local(place) {
+      Some(binder) => {
+        written := (writes.get(binder) or 0).saturating_add(1)
+        mut writes.insert(key: binder, value: written)
+        if !inner && is_increment(walk, place, value, binder) {
+          counted := (increments.get(binder) or 0).saturating_add(1)
+          mut increments.insert(key: binder, value: counted)
+        }
+      },
+      None => (),
+    },
+    StatementNode(While { .. }) => {
+      nested = true
+    },
+    StatementNode(For { .. }) => {
+      nested = true
+    },
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => {
+        for argument in arguments {
+          if takes_mutably(walk, target, parameter: argument.parameter) {
+            match root_local(argument.value) {
+              Some(binder) => {
+                written := (writes.get(binder) or 0).saturating_add(1)
+                mut writes.insert(key: binder, value: written)
+              },
+              None => (),
+            }
+          }
+        }
+      },
+      Lambda { .. } => {
+        nested = true
+      },
+      _ => (),
     },
     _ => (),
+  }
+  for child in children(node) {
+    count_writes(walk, node: child, inner: nested, mut writes, mut increments)
+  }
+}
+
+/// Whether `place = value` is `binder = binder + 1`, by core's integer `add`.
+fn is_increment(walk: Walk, place, value: Expression, binder: Int) -> Bool {
+  match place.form {
+    Local { .. } => if root_local(place) != Some(binder) {
+      return false
+    },
+    _ => return false,
+  }
+  match value.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      if arguments.len() != 2 || root_local(arguments[0].value) != Some(binder) {
+        return false
+      }
+      match (arguments[0].value.form, arguments[1].value.form) {
+        (Local { .. }, Integer { value: Small(1) }) => (),
+        _ => return false,
+      }
+      match entry_of(index: walk.logic.index, key: definition) {
+        Some(PrimitiveEntry { name }) => match integer_operator(name) {
+          Some((operator, _)) => operator == smt_terms.Add,
+          None => false,
+        },
+        _ => false,
+      }
+    },
+    _ => false,
   }
 }
 
