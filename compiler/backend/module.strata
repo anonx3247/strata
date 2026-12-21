@@ -74,7 +74,7 @@ use syntax.codec.{TreeWriter, put_number, put_bytes}
 use bytes.read_count
 use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8); `lowering_done` is answered once the program is lowered; `index` is `lowering_index(packages)` when given. Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8); `index` is `lowering_index(packages)` when given. Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -88,7 +88,6 @@ pub fn build_llvm(
   hot_functions: []String = [],
   debug: Bool = false,
   emits_llvm: Bool = false,
-  lowering_done: Reply[()]? = None,
   index: Index? = None,
   cap disk: Files,
   cap process: Process,
@@ -155,10 +154,6 @@ pub fn build_llvm(
     },
   }
   spent("lower to MIR")
-  match lowering_done {
-    Some(reply) => reply.send(()),
-    None => {},
-  }
   finished := write_and_link(
     kept_counting: kept,
     lowered,

@@ -61,18 +61,24 @@ fn checked(
     return 1
   }
   files := loaded.loaded.files
+  unused := unused_of(package: loaded.loaded.package)
   if json {
     console.print(
       "{\"package\": " + json_text(files.name) + f", \"modules\": {files.texts.len()}" + "}",
     )
   } else {
-    for line in unused_of(package: loaded.loaded.package) {
+    for line in unused {
       console.print(f"warning: {line}")
     }
     console.print(f"ok: {files.texts.len()} modules")
   }
   match store {
-    Some(kept) => keep_new(store: kept, packages: dependencies + [loaded.loaded.package], cap disk),
+    Some(kept) => keep_new(
+      store:       kept,
+      packages:    dependencies + [loaded.loaded.package],
+      last_unused: unused,
+      cap disk,
+    ),
     None => (),
   }
   0

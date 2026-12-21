@@ -26,7 +26,15 @@ use syntax.codec.{
 use storage.store.PackageFiles
 use bytes.word_hash.{word_hash, take_text as hash_text, take_bytes, take_hash, finished}
 use bytes.sha256.hexadecimal
-use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module_types, path_text}
+use storage.codec_run.{
+  RunNames,
+  WrittenNames,
+  run_names,
+  written_names,
+  encoded_module,
+  decoded_module_types,
+  path_text,
+}
 use parallel.spread.spread
 use typecheck.unused.unused_members
 
@@ -111,9 +119,8 @@ pub fn holds_entry(store: Store, files_hash: []u8, cap disk: Files) -> Bool {
   disk.exists(entry_path(store, files_hash))
 }
 
-/// An entry's bytes: the format, the key it was made under, the warnings of its members not used, then each module's path, number in the run, the names of its keys (`RunNames`) and what reaching reads of it (`reach_facts.ModuleFacts`), then each module's bytes.
-pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8 {
-  names := run_names(packages: dependencies + [package])
+/// An entry's bytes: the format, the key it was made under, `unused` (the warnings of its members not used), then each module's path, number in the run, the names of its keys (`WrittenNames.own_names`) and what reaching reads of it (`reach_facts.ModuleFacts`), then each module's bytes.
+pub fn entry_bytes(package: Package, key: []u8, names: WrittenNames, unused: []String) -> []u8 {
   mut writer := TreeWriter {
     out: [],
     own_module: 0,
@@ -126,7 +133,6 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
   for byte in key {
     put_number(mut writer, value: u64(byte))
   }
-  unused := unused_members(stored: package)
   put_number(mut writer, value: u64(unused.len()))
   for line in unused {
     put_text(mut writer, text: line)
@@ -139,15 +145,7 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
     for segment in placed.path.path {
       put_text(mut writer, text: segment)
     }
-    mut own: [](String, u64) = []
-    for packed in names.every_name.keys() {
-      if packed / 4294967296 == u64(placed.module_id) {
-        match names.every_name.get(packed) {
-          Some(name) => mut own.push((name, packed % 4294967296)),
-          None => (),
-        }
-      }
-    }
+    own := names.own_names.get(usize(placed.module_id)) or []
     put_number(mut writer, value: u64(own.len()))
     for (name, id) in own {
       put_text(mut writer, text: name)
@@ -184,7 +182,7 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
 }
 
 /// One module's bytes in an entry.
-fn module_part(names: RunNames, position: usize, placed: PackageModule) -> []u8 {
+fn module_part(names: WrittenNames, position: usize, placed: PackageModule) -> []u8 {
   encoded_module(names, placed)
 }
 
@@ -353,11 +351,9 @@ pub fn decoded_package(package: Package) -> Package? {
 pub fn with_modules_decoded(package: Package, wanted: Set[u32]) -> Package? {
   entry := package.pending or { return package }
   names := RunNames {
-    module_paths: [],
+    written: WrittenNames { module_paths: [], key_names: Dict {}, own_names: [] },
     module_numbers: entry.module_numbers,
-    key_names: Dict {},
     named_keys: entry.named_keys,
-    every_name: Dict {},
   }
   mut parts: []EntryPart = []
   for index in 0..package.modules.len() {
@@ -439,15 +435,32 @@ fn decoded_part(
   ) except { return None }
 }
 
-/// Writes the entry of each package the run elaborated and did not read from the store, under a name of its own then renamed into place.
-pub fn keep_new(store: Store, packages: []Package, cap disk: Files) {
+/// Writes the entry of each package the run elaborated and did not read from the store, under a name of its own then renamed into place; `last_unused`, when given, is `unused_members` of the last package, found once by a caller that also warns of them.
+pub fn keep_new(
+  store: Store,
+  packages: []Package,
+  last_unused: ([]String)? = None,
+  cap disk: Files,
+) {
   spent("before storing")
+  if packages.all(package -> match package.stored {
+    Some(mark) => mark.from_store,
+    None => true,
+  }) {
+    return
+  }
   _ := disk.make_folder(store.folder)
+  names := written_names(packages)
   for index in 0..packages.len() {
     package := packages[index]
     match package.stored {
       Some(mark) => if !mark.from_store {
-        bytes := entry_bytes(package, key: mark.key, dependencies: packages.take(index))
+        unused := if index + 1 == packages.len() {
+          last_unused or unused_members(stored: package)
+        } else {
+          unused_members(stored: package)
+        }
+        bytes := entry_bytes(package, key: mark.key, names, unused)
         final := entry_path(store, files_hash: mark.files_hash)
         written := final + ".writing"
         match disk.write_bytes(path: written, contents: bytes) {
