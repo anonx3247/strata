@@ -416,6 +416,9 @@ fn later_writing(mut state: State) -> LaterWriting {
   }
   state.next_node = after + longer
   if longer > 0 {
+    state.placed_records = [at.to_int()
+      |> node_index
+      |> writing.place for at in state.placed_records]
     state.local_names = writing.moved(state, entries: state.local_names)
     state.docs = writing.moved(state, entries: state.docs)
     state.comments = writing.moved(state, entries: state.comments)

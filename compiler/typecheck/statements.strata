@@ -64,6 +64,7 @@ use syntax.written.{
   WrittenWildcard,
   WrittenWitness,
 }
+use typecheck.numbering.place_record
 use typecheck.branches.{condition, logic, require_unit}
 use typecheck.builtin_keys.operator_method
 use typecheck.calls.{coerce, place_root}
@@ -573,6 +574,7 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
           Some(by_) => Some(infer(mut state, written: by_, expected: None).expression),
           None => None,
         }
+        place_record(mut state)
         mut stored_steps.push(CalcStep { relation, value, proof: stored_proof })
       }
       Calc { first: start.expression, steps: stored_steps }

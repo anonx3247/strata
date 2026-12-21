@@ -27,6 +27,7 @@ use typecheck.interfaces.{
   parameter_nodes,
 }
 use typecheck.meanings.ParameterMeaning
+use typecheck.numbering.{Renumbering, interface_renumbering, renumber_kept}
 use typecheck.state.{
   State,
   begin_definition,
@@ -44,11 +45,27 @@ use typecheck.type_forms.{RecordForm, form_of}
 pub fn with_bodies(mut state: State, interface: Interface) -> Definition {
   begin_definition(mut state, id: interface.definition.id)
   state.next_node = interface.nodes
+  arcs_from := state.arc_bounds.len()
+  takes_from := state.owned_takes.len()
   mut definition := interface.definition
   for job in interface.jobs {
-    body := checked_body(mut state, job)
+    checked := checked_body(mut state, job)
+    renumbering := Renumbering {
+      earlier_end: interface.counted,
+      earlier: interface.placed,
+      start: interface.nodes,
+      placed: state.placed_records.sorted(),
+    }
+    body := renumbering.expression(checked)
     definition = with_body(definition, place: job.place, body)
   }
+  renumbering := Renumbering {
+    earlier_end: interface.counted,
+    earlier: interface.placed,
+    start: interface.nodes,
+    placed: state.placed_records.sorted(),
+  }
+  renumber_kept(mut state, renumbering, arcs_from, takes_from)
   definition
 }
 
@@ -146,7 +163,16 @@ pub fn test_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
       body: failed(mut state, position: written.position).expression,
     },
   }
-  closed_definition(mut state, definition: Definition { id, public: written.public, form })
+  closed := closed_definition(
+    mut state,
+    definition: Definition { id, public: written.public, form },
+  )
+  renumbering := interface_renumbering(placed: state.placed_records)
+  if renumbering.placed.len() == 0 {
+    return closed
+  }
+  renumber_kept(mut state, renumbering, arcs_from: 0, takes_from: 0)
+  renumbering.definition(closed)
 }
 
 /// A definition with one of its bodies put in.

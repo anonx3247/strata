@@ -12,6 +12,7 @@ use syntax.tree.{
   Target,
 }
 use syntax.written.WrittenArgument
+use typecheck.numbering.place_made_call
 use typecheck.builtin_keys.OperatorMethod
 use typecheck.calls.coerce
 use typecheck.expressions.infer_all
@@ -297,6 +298,7 @@ pub fn operator_call(
         value := coerce(mut state, typed: operand, expected, position)
         mut arguments.push(Argument { parameter: parameter.key, value })
       }
+      place_made_call(mut state, values: [argument.value for argument in arguments])
       result := with_arguments(mut state, type_: info.result, arguments: instantiation)
       target := BoundTarget { type_parameter: binder, method: method.method }
       form: ExpressionForm = Call { target, arguments }
@@ -348,6 +350,7 @@ pub fn call_of(
     parameter := parameters.get(index) or no_key()
     mut arguments.push(Argument { parameter, value: operand.expression })
   }
+  place_made_call(mut state, values: [operand.expression for operand in operands])
   Typed {
     expression: make(mut state, position, type_: result, form: Call { target, arguments }),
     type_: result,

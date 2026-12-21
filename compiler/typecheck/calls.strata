@@ -41,6 +41,7 @@ use syntax.written.{
   WrittenName,
   WrittenSelfType,
 }
+use typecheck.numbering.{counted_size, place_record, place_record_at}
 use typecheck.expressions.{check, infer, local_value}
 use typecheck.following.{PendingOwned, PendingSend}
 use typecheck.given_up.{after_call, lent_inner, moved, owned_copied, owned_lent, owned_lent_value}
@@ -468,6 +469,8 @@ pub fn call_function(
   arguments: []WrittenArgument,
   inferred: []Typed = [],
 ) -> Typed {
+  target_place(mut state, target, receiver, inferred)
+  inferred_ends := ends_of(state, inferred)
   mut values: []Argument = []
   mut changed: []usize = []
   mut first: usize = 0
@@ -544,6 +547,7 @@ pub fn call_function(
             message: f"`{info.name}` does not change its receiver: write the call with no mark",
           )
         }
+        place_record(mut state)
         mut values.push(Argument { parameter: self_parameter.key, value })
         first = 1
       },
@@ -663,6 +667,10 @@ pub fn call_function(
               }
             },
           }
+          match inferred_ends.get(source or 0) {
+            Some(end) => place_record_at(mut state, at: end),
+            None => place_record(mut state),
+          }
           mut values.push(Argument { parameter: parameter.key, value: given_value })
         },
         None => {
@@ -717,7 +725,10 @@ pub fn call_function(
             }
           }
           match spread_value {
-            Some(value) => mut values.push(Argument { parameter: parameter.key, value }),
+            Some(value) => {
+              place_record(mut state)
+              mut values.push(Argument { parameter: parameter.key, value })
+            },
             None => if !parameter.has_default {
               report(mut state, position, message: f"the call gives no `{parameter.name}`")
             },
@@ -770,6 +781,48 @@ pub fn call_function(
     expression: make(mut state, position, type_: result, form: Call { target, arguments: values }),
     type_: result,
   }
+}
+
+/// Places a call's target: a `Value` after its function, made last; any other, which has no child, before the receiver and the arguments made already.
+fn target_place(mut state: State, target: Target, receiver: Typed?, inferred: []Typed) {
+  if state.scratch || state.signatures_only {
+    return
+  }
+  match target {
+    Value { .. } => place_record(mut state),
+    _ => {
+      mut made := match receiver {
+        Some(given) => counted_size(node: walk.ExpressionNode(given.expression)),
+        None => 0,
+      }
+      for known in inferred {
+        made += counted_size(node: walk.ExpressionNode(known.expression))
+      }
+      next := state.next_node
+      place_record_at(mut state, at: next - made)
+    },
+  }
+}
+
+/// Where the counted nodes of each of `inferred`, made last and in order, end.
+fn ends_of(state: State, inferred: []Typed) -> []usize {
+  if state.scratch || state.signatures_only {
+    return []
+  }
+  mut sizes: []usize = list_with_room(room: inferred.len())
+  mut total: usize = 0
+  for known in inferred {
+    size := counted_size(node: walk.ExpressionNode(known.expression))
+    mut sizes.push(size)
+    total += size
+  }
+  mut end := state.next_node - total
+  mut ends: []usize = list_with_room(room: inferred.len())
+  for size in sizes {
+    end += size
+    mut ends.push(end)
+  }
+  ends
 }
 
 /// A value at a place that expects `expected`: as it is when its type fits;

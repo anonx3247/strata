@@ -29,6 +29,7 @@ use syntax.written.{
   WrittenFieldValue,
   WrittenName,
 }
+use typecheck.numbering.place_record
 use typecheck.branches.arm_generator
 use typecheck.calls.call_function
 use typecheck.expressions.{check, infer, local_value}
@@ -229,6 +230,7 @@ pub fn record(
           }
           id := remember_structural(mut state, position: field_position, name)
           mut structural_fields.push(FieldForm { id, name, type_: typed.type_ })
+          place_record(mut state)
           mut values.push(FieldValue { field: id, value: typed.expression })
         } else {
           mut place := 0
@@ -253,12 +255,9 @@ pub fn record(
                 )
               }
               name_made_field(mut state, position: field_position, field)
-              mut values.push(
-                FieldValue {
-                  field: field.key,
-                  value: check(mut state, written: written_value, expected: field.type_),
-                },
-              )
+              checked_value := check(mut state, written: written_value, expected: field.type_)
+              place_record(mut state)
+              mut values.push(FieldValue { field: field.key, value: checked_value })
             }
             place += 1
           }

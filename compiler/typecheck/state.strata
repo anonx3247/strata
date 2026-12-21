@@ -1,4 +1,4 @@
-//! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here, at its final number.
+//! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here: counted, or placed among the counted ones (typecheck.numbering).
 
 use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
@@ -113,7 +113,9 @@ pub type State = {
   pub filled_predicates: [](usize, Expression),
   pub definition:        Id,
   pub next_node:         usize,
-  pub open_nodes:        []OpenNode,
+  /// Where each record that holds nodes goes: before the counted node of that number (typecheck.numbering).
+  pub placed_records: []usize,
+  pub open_nodes:     []OpenNode,
   /// The types the module's nodes have, by place.
   pub placed_types: []Expression,
   /// The place of each with a type parameter or a predicate.
@@ -291,6 +293,7 @@ pub fn state_for(
     filled_predicates: [],
     definition: Id { module_id, id: 1 },
     next_node: 0,
+    placed_records: [],
     open_nodes: [],
     placed_types: [],
     type_places: Dict {},
@@ -381,6 +384,7 @@ pub fn begin_definition(mut _state: State, id: Id) {
   forget_variables(mut _state.solver)
   _state.definition = id
   _state.next_node = 0
+  _state.placed_records = []
   _state.open_nodes = []
   _state.stored_here = Dict {}
   _state.generics = []

@@ -38,6 +38,7 @@ use syntax.written.{
   WrittenTypeTest,
   WrittenWildcard,
 }
+use typecheck.numbering.place_record
 use typecheck.branches.bound_member
 use typecheck.coverage.{
   ListConstructor,
@@ -418,6 +419,7 @@ pub fn pattern_node(
                 expected: field.type_,
               ),
             }
+            place_record(mut state)
             mut stored.push(FieldPattern { field: field.key, pattern: inner.pattern })
             mut shapes.push(ShapeField { name: field.name, shape: inner.shape })
             mut given.push(field.name)

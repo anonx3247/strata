@@ -15600,7 +15600,9 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
     return None
   }
   element := type_arguments(subject)
+  pass_node(mut l)
   whole := lower_expression(mut l, mut f, expression: arguments.item(0).value)
+  pass_node(mut l)
   source := kept(mut f, value: whole)
   skip(mut l, node: ExpressionNode(parameter.type_))
   match parameter.default {
@@ -15716,6 +15718,7 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
   f.looped -= 1
   mut f.looped_blocks.push(LoopedBlocks { first: first_looped, past: f.builder.blocks })
   _ := take(mut l)
+  pass_node(mut l)
   read_slot(mut f, slot: answer)
 }
 

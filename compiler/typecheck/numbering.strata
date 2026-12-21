@@ -1,0 +1,258 @@
+//! A definition's nodes numbered in two steps: the checker counts the nodes of the forms it makes as it goes, and marks where each record that holds nodes (a call's target, an argument, a field value, …) goes among them; a definition, once checked, is renumbered with those records in (SPEC.md 3.1).
+
+use syntax.tree.{
+  Arm,
+  Bound,
+  Clause,
+  Definition,
+  Expression,
+  Field,
+  Id,
+  KnownType,
+  Local,
+  NodeIndex,
+  NodeKey,
+  Parameter,
+  Pattern,
+  RaceArm,
+  SelectArm,
+  Statement,
+  Target,
+  TypeParameter,
+  node_index,
+}
+use syntax.walk.{
+  ArgumentNode,
+  ArmGeneratorNode,
+  CalcStepNode,
+  ExpressionNode,
+  FieldPatternNode,
+  FieldValueNode,
+  LawProofNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  Node,
+  Rewrite,
+  TargetNode,
+  children,
+  map_arm,
+  map_clause,
+  map_definition,
+  map_expression,
+  map_field,
+  map_parameter,
+  map_pattern,
+  map_race_arm,
+  map_select_arm,
+  map_statement,
+  map_target,
+  map_type_parameter,
+}
+use typecheck.following.{ArcBound, OwnedTake}
+use typecheck.state.State
+
+/// Whether a node is one of the records the checker places among the counted nodes rather than counts.
+pub fn is_placed_record(node: Node) -> Bool {
+  match node {
+    TargetNode(_) | ArgumentNode(_) | FieldValueNode(_) | ArmGeneratorNode(_) | FieldPatternNode(_) | CalcStepNode(_) | ModelDeclarationNode(_) | ModelValueNode(_) | LawProofNode(_) => true,
+    _ => false,
+  }
+}
+
+/// The number of counted nodes in `node`: itself and everything below it, the placed records left out.
+pub fn counted_size(node: Node) -> usize {
+  mut total: usize = if is_placed_record(node) {
+    0
+  } else {
+    1
+  }
+  for child in children(node) {
+    total += counted_size(node: child)
+  }
+  total
+}
+
+/// Marks a placed record before the counted node `at`.
+pub fn place_record_at(mut state: State, at: usize) {
+  if !state.scratch && !state.signatures_only {
+    mut state.placed_records.push(at)
+  }
+}
+
+/// Marks a placed record after every node counted so far.
+pub fn place_record(mut state: State) {
+  next := state.next_node
+  place_record_at(mut state, at: next)
+}
+
+/// Counts the nodes of a tree made elsewhere as the next ones, and marks its placed records among them.
+pub fn count_tree(mut state: State, node: Node) {
+  for child in children(node) {
+    count_tree(mut state, node: child)
+  }
+  if is_placed_record(node) {
+    place_record(mut state)
+  } else {
+    state.next_node += 1
+  }
+}
+
+/// The numbers of a definition's nodes once its placed records are in: a counted node `p` of the part before `earlier_end` moves past the records of `earlier` at or before it; one at `start` or later past those of `placed` at or before it.
+pub type Renumbering = {
+  pub earlier_end: usize,
+  pub earlier:     []usize,
+  pub start:       usize,
+  pub placed:      []usize,
+}
+
+/// The renumbering of a definition's interface, its placed records at `placed`.
+pub fn interface_renumbering(placed: []usize) -> Renumbering {
+  Renumbering { earlier_end: 0, earlier: [], start: 0, placed: placed.sorted() }
+}
+
+/// The number of entries of `sorted` at or before `at`.
+fn at_or_before(sorted: []usize, at: usize) -> usize {
+  mut low: usize = 0
+  mut high := sorted.len()
+  while low < high {
+    middle := low + (high - low) / 2
+    if sorted[middle] <= at {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  low
+}
+
+impl Renumbering {
+  /// The final number of the counted node `_node`.
+  pub fn place(self, _node: usize) -> usize {
+    if _node < self.earlier_end {
+      _node + at_or_before(sorted: self.earlier, at: _node)
+    } else if _node >= self.start {
+      _node + at_or_before(sorted: self.placed, at: _node)
+    } else {
+      _node
+    }
+  }
+  /// `place` of a node index.
+  fn index(self, _node: NodeIndex) -> NodeIndex {
+    node_index(self.place(_node).to_int())
+  }
+  /// What a module keeps by node, the definition's nodes from `start` on at their final numbers.
+  pub fn moved[T](self, definition: Id, entries: Dict[NodeKey, T]) -> Dict[NodeKey, T] {
+    if self.placed.len() == 0 {
+      return entries
+    }
+    mut kept: Dict[NodeKey, T] = Dict {}
+    for (key, value) in entries.items() {
+      if key.definition == definition && key.node >= self.start {
+        mut kept.insert(key: NodeKey { ...key, node: self.index(key.node) }, value)
+      } else {
+        mut kept.insert(key, value)
+      }
+    }
+    kept
+  }
+  /// A node's type, the nodes it names at their final numbers.
+  fn typed(self, _type: Expression?) -> Expression? {
+    written := _type?
+    self.expression(written)
+  }
+}
+
+impl Rewrite for Renumbering {
+  fn expression(self, _expression: Expression) -> Expression {
+    below := map_expression(expression: _expression, change: self)
+    form := match below.form {
+      Local { binder } => Local { binder: self.index(binder) },
+      KnownType { binder } => KnownType { binder: self.index(binder) },
+      _ => below.form,
+    }
+    Expression { type_: self.typed(below.type_), form }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    below := map_pattern(pattern: _pattern, change: self)
+    Pattern { type_: self.typed(below.type_), form: below.form }
+  }
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
+  }
+  fn target(self, _target: Target) -> Target {
+    match _target {
+      Bound { type_parameter, method } => Bound {
+        type_parameter: self.index(type_parameter),
+        method,
+      },
+      _ => map_target(target: _target, change: self),
+    }
+  }
+}
+
+/// Places the records of a call whose argument values `values` were made last and in order: the target, which has no child, before them, and each argument after its value.
+pub fn place_made_call(mut state: State, values: []Expression) {
+  if state.scratch || state.signatures_only {
+    return
+  }
+  mut sizes: []usize = list_with_room(room: values.len())
+  mut total: usize = 0
+  for value in values {
+    size := counted_size(node: ExpressionNode(value))
+    mut sizes.push(size)
+    total += size
+  }
+  mut end := state.next_node - total
+  place_record_at(mut state, at: end)
+  for size in sizes {
+    end += size
+    place_record_at(mut state, at: end)
+  }
+}
+
+/// Moves what the module keeps by node for the definition at hand to final numbers: its names, docs and comments from `renumbering.start` on, and the binders of its `arc` bounds and `owned` takes from `arcs_from` and `takes_from` on.
+pub fn renumber_kept(mut state: State, renumbering: Renumbering, arcs_from, takes_from: usize) {
+  if renumbering.placed.len() == 0 && renumbering.earlier.len() == 0 {
+    return
+  }
+  definition := state.definition
+  state.local_names = renumbering.moved(definition, entries: state.local_names)
+  state.docs = renumbering.moved(definition, entries: state.docs)
+  state.comments = renumbering.moved(definition, entries: state.comments)
+  for at in arcs_from..state.arc_bounds.len() {
+    bound := state.arc_bounds[at]
+    if bound.definition == definition {
+      state.arc_bounds[at] = ArcBound { ...bound, binder: renumbering.place(bound.binder) }
+    }
+  }
+  for at in takes_from..state.owned_takes.len() {
+    taken := state.owned_takes[at]
+    if taken.definition == definition {
+      state.owned_takes[at] = OwnedTake { ...taken, binder: renumbering.place(taken.binder) }
+    }
+  }
+}
