@@ -11391,34 +11391,42 @@ fn closure_copy(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind) ->
 
 /// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`), whose `arc` values then stay counted plainly (`plain_arc_seal`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
 fn placed_polls(routines: []Code, releases: Set[String]) -> []Code {
-  starts_tasks := may_start_tasks(routines, releases)
+  spawning: []Bool = spread(context: (), items: routines, work: spawns_task_at)
+  starts_tasks := may_start_tasks(routines, releases, spawning)
   cyclic: Set[String] = if starts_tasks {
     on_call_cycles(routines, releases)
   } else {
     Set {}
   }
-  mut kept: []Code = []
-  for routine in routines {
-    if !starts_tasks && is_arc_seal(routine) {
-      mut kept.push(plain_arc_seal(routine))
-    } else if !starts_tasks || never_polls(routine.header.name) {
-      mut kept.push(without_polls(routine))
-    } else if cyclic.contains(routine.header.name) {
-      mut kept.push(routine)
-    } else {
-      mut kept.push(without_entry_poll(routine))
-    }
-  }
-  kept
+  spread(context: (starts_tasks, cyclic), items: routines, work: polls_placed_at)
 }
 
-/// Whether a routine reached from the program's entry, or from a release of an `Owned` (which the runtime calls), calls the runtime's `strata_task_spawn`. A routine is reached when a reached routine names it: calls it, takes its address (a function value can only be called after its address was taken) or releases with it. So a call through an address reaches no routine whose address no reached routine took.
-fn may_start_tasks(routines: []Code, releases: Set[String]) -> Bool {
-  mut by_name: Dict[String, Code] = Dict {}
+/// The routine at `position` with the checks `placed_polls` gives it, for `spread`.
+fn polls_placed_at(context: (Bool, Set[String]), position: usize, routine: Code) -> Code {
+  (starts_tasks, cyclic) := context
+  if !starts_tasks && is_arc_seal(routine) {
+    plain_arc_seal(routine)
+  } else if !starts_tasks || never_polls(routine.header.name) {
+    without_polls(routine)
+  } else if cyclic.contains(routine.header.name) {
+    routine
+  } else {
+    without_entry_poll(routine)
+  }
+}
+
+/// `spawns_task` of the routine at `position`, for `spread`.
+fn spawns_task_at(nothing: (), position: usize, routine: Code) -> Bool {
+  spawns_task(routine)
+}
+
+/// Whether a routine reached from the program's entry, or from a release of an `Owned` (which the runtime calls), calls the runtime's `strata_task_spawn`. A routine is reached when a reached routine names it: calls it, takes its address (a function value can only be called after its address was taken) or releases with it. So a call through an address reaches no routine whose address no reached routine took. `spawning` is `spawns_task` of each of `routines`.
+fn may_start_tasks(routines: []Code, releases: Set[String], spawning: []Bool) -> Bool {
+  mut by_name: Dict[String, usize] = Dict {}
   mut spawns := false
-  for routine in routines {
-    mut by_name.insert(key: routine.header.name, value: routine)
-    if spawns_task(routine) {
+  for (position, routine) in routines.enumerate() {
+    mut by_name.insert(key: routine.header.name, value: position)
+    if spawning.get(position) or false {
       spawns = true
     }
   }
@@ -11432,10 +11440,11 @@ fn may_start_tasks(routines: []Code, releases: Set[String]) -> Bool {
   mut seen := set(waiting)
   while waiting.len() > 0 {
     name := mut waiting.pop() or break
-    routine := by_name.get(name) or continue
-    if spawns_task(routine) {
+    position := by_name.get(name) or continue
+    if spawning.get(position) or false {
       return true
     }
+    routine := routines.get(position) or continue
     for callee in called_names_of(code: routine) {
       if !seen.contains(callee) {
         mut seen.insert(callee)
