@@ -1,0 +1,9 @@
+Some(3, 4) Some(1, 2) None
+last 3 4
+Some(Point { x: 2, y: 7 }) None
+n1 1
+none
+n2 2
+true true [Some(Named { name: "n1", size: 1 }), None, Some(Named { name: "n2", size: 2 })]
+Some(Named { name: one, size: 1 }) None
+Some(b, 2)
