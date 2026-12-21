@@ -1439,7 +1439,10 @@ fn carries_duty(mut state: State, type_: TypeId) -> Bool {
 pub fn reads_through(mut state: State, type_: TypeId) -> Bool {
   core := state.core
   match top(mut state, type_) {
-    NamedForm { key, .. } => key == core.owned || key == core.frozen_value || key == core.arc_value,
+    NamedForm { key, .. } => key == core.owned
+      || key == core.view
+      || key == core.frozen_value
+      || key == core.arc_value,
     _ => false,
   }
 }

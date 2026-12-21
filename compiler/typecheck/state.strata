@@ -185,6 +185,10 @@ pub type State = {
   pub duties: []u8,
   /// The questions asked about what types hold.
   pub holdings: []Holding,
+  /// Whether the owned-by-default survey runs on this module (`$STRATA_OWNED`, IDEAS.md), so each node's position is kept.
+  pub surveying: Bool = false,
+  /// The position of each node made, by its definition and number, while `surveying`.
+  pub survey_positions: Dict[NodeKey, usize] = Dict {},
   /// The impls that take operands of known types, by the method and the types.
   pub operator_choices: Dict[(Id, TypeId, []TypeId), []ImplChoice],
   /// Whether a refined type has a whole number among its values, by the type and the number.
@@ -508,6 +512,7 @@ pub fn make(mut _state: State, position: usize, type_: TypeId, form: ExpressionF
   }
   note_references(mut _state, form)
   typed := node_type(mut _state, position, type_)
+  surveyed_at(mut _state, position)
   _state.next_node += 1
   Expression { type_: typed, form }
 }
@@ -522,8 +527,17 @@ pub fn make_pattern(
   node := _state.next_node
   note_pattern_references(mut _state, form)
   typed := node_type(mut _state, position, type_)
+  surveyed_at(mut _state, position)
   _state.next_node += 1
   (Pattern { type_: typed, form }, node)
+}
+
+/// Keeps the position of the node being made, while the module is `surveying`.
+fn surveyed_at(mut _state: State, position: usize) {
+  if _state.surveying {
+    key := NodeKey { definition: _state.definition, node: _state.next_node }
+    mut _state.survey_positions.insert(key, value: position)
+  }
 }
 
 /// The number of a node that holds no type, as it is made.

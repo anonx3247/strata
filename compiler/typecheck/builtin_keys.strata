@@ -108,6 +108,7 @@ pub type CoreKeys = {
   pub own_heap:                    Id,             // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
   pub sealed_heap:                 Id,             // `SealedHeap`: an allocator whose block is sealed and whose value leaves it, an arena (SPEC.md 10.3)
   pub owned:                       Id,             // `Owned`: a value moved, never copied
+  pub view:                        Id,             // `View`: a value owned elsewhere, lent read-only, which reads through
   pub frozen_value:                Id,             // `Frozen`: a value frozen in a region, which reads through (SPEC.md 10.4)
   pub arc_value:                   Id,             // `Arc`: a value counted atomically, which reads through (SPEC.md 10.5)
   pub vector:                      Id,             // `Vector` and `Mask`: SIMD values held in registers, plain data (SPEC.md 9.6)
@@ -253,6 +254,7 @@ pub fn find_builtin_keys(_names: CoreNames) -> CoreKeys {
   own_heap := lookup(names: _names, module: "allocator", name: "OwnHeap", mut missing)
   sealed_heap := lookup(names: _names, module: "allocator", name: "SealedHeap", mut missing)
   owned := lookup(names: _names, module: "memory", name: "Owned", mut missing)
+  view := lookup(names: _names, module: "memory", name: "View", mut missing)
   frozen_value := lookup(names: _names, module: "allocator", name: "Frozen", mut missing)
   arc_value := lookup(names: _names, module: "allocator", name: "Arc", mut missing)
   vector := lookup(names: _names, module: "simd", name: "Vector", mut missing)
@@ -429,6 +431,7 @@ pub fn find_builtin_keys(_names: CoreNames) -> CoreKeys {
     own_heap,
     sealed_heap,
     owned,
+    view,
     frozen_value,
     arc_value,
     vector,

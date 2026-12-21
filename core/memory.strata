@@ -119,6 +119,23 @@ impl[T] Owned[T] {
   }
 }
 
+/// Read-only access to a `T` owned elsewhere, valid while its owner is unchanged (IDEAS.md, single owner by default): a `T` is lent where a `View[T]` is expected, and it reads through as `Owned[T]` does.
+pub type View[T] = { pub value: T }
+
+impl[T] View[T] {
+  /// The value, read without taking it.
+  pub fn held(self) -> T {
+    self.value
+  }
+}
+
+/// The value of a `mut` place, which is left holding `left`.
+pub fn take[T](mut _place: T, left: T) -> T {
+  taken := _place
+  _place = left
+  taken
+}
+
 /// A frozen region (SPEC.md 10.4): `region { body }` builds its value in the region's heap and freezes it there; `region.freeze(x)` freezes a value made elsewhere. Its values live until it closes. `links` is a block of one word, the first of the region's links, each a block of three words: a region of the runtime's, a closure holding the original of the value frozen in it, and the next link.
 pub type FrozenRegion = { heap: s64, links: s64 }
 

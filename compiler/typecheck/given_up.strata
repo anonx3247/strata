@@ -222,7 +222,7 @@ pub fn moved(mut state: State, position: usize, value: WrittenExpression) {
               give_up(mut state, binder: binding.binder, position)
             },
           }
-        } else {
+        } else if !state.surveying {
           shown := show(mut state, type_: binding.type_)
           report(
             mut state,
@@ -232,6 +232,9 @@ pub fn moved(mut state: State, position: usize, value: WrittenExpression) {
         }
       },
       None => (),
+    },
+    WrittenMember { .. } => if !state.surveying {
+      report(mut state, position, message: "`move` is written before a variable")
     },
     _ => report(mut state, position, message: "`move` is written before a variable"),
   }
@@ -260,6 +263,26 @@ pub fn lent_inner(mut state: State, actual, expected: TypeId) -> TypeId? {
     _ => return None,
   }
   if would_fit(mut state.solver, actual: inner, expected) {
+    inner
+  } else {
+    None
+  }
+}
+
+/// The `T` of a `View[T]` parameter given a `T` (IDEAS.md, single owner by default): the argument is lent as a view. None when the parameter is no `View`, or the argument fits it as it is.
+pub fn viewed_inner(mut state: State, actual, expected: TypeId) -> TypeId? {
+  inner := match head_form(mut state.solver, type_: expected) {
+    NamedForm { key, arguments } => if key == state.core.view {
+      arguments.get(0)?
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  if would_fit(mut state.solver, actual, expected) {
+    return None
+  }
+  if would_fit(mut state.solver, actual, expected: inner) {
     inner
   } else {
     None

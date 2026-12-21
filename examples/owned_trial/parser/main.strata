@@ -1,0 +1,41 @@
+//! A parser over a text under one owner (IDEAS.md, single owner by default): the cursor holds a `View` of the text, and the tokens it makes are fresh values.
+
+use std.io.Console
+
+/// A cursor over a text it borrows.
+type Cursor = { text: View[String], at: usize }
+
+/// The numbers written in a text, separated by commas.
+fn numbers(text: View[String]) -> []Int {
+  mut cursor := Cursor { text, at: 0 }
+  mut found: []Int = []
+  mut current := 0
+  bytes := cursor.text.value.byte_len()
+  while cursor.at < bytes {
+    byte := cursor.text.value.byte_at(cursor.at)
+    if byte == 44 {
+      mut found.push(current)
+      current = 0
+    } else {
+      current = current * 10 + Int(byte) - 48
+    }
+    cursor.at += 1
+  }
+  mut found.push(current)
+  move found
+}
+
+fn main(cap console: Console) {
+  mut parts: []String = []
+  for i in 0..20000 {
+    part := f"{i}"
+    mut parts.push(move part)
+  }
+  source := join(parts, separator: ",")
+  mut sum := 0
+  for _ in 0..30 {
+    parsed := numbers(text: source)
+    sum += parsed.get(1) or 0
+  }
+  console.print(f"{sum}")
+}

@@ -31,6 +31,7 @@ use backend.lower.{
 use backend.mir.count.{counted_program, library_misuse, finished_code}
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.lent.{lent_copies, values_counting_moved}
+use backend.mir.owned.{count_tally, owned_program}
 use backend.mir.library.{
   LibraryFacts,
   LibraryRoutine,
@@ -794,7 +795,7 @@ fn finished_program(
   library: Dict[String, LibraryRoutine] = Dict {},
   checks_mir: Bool = false,
 ) -> Program ! []Report {
-  finished := if checks_mir {
+  mut finished := if checks_mir {
     counted := counted_program(
       lent_copies(program: self_tail_calls_looped(program: lowered)),
       library,
@@ -817,6 +818,7 @@ fn finished_program(
       finishes: true,
     )
   }
+  finished = owned_if_asked(program: finished)
   counting_moved := values_counting_moved(program: finished)
   if counting_moved.len() > 0 {
     return [Unplaced {
@@ -834,6 +836,27 @@ fn finished_program(
     }
   }
   finished
+}
+
+extern c "getenv" fn owned_variable(_name: CString) -> Ptr
+
+extern c "write" fn written_out(to: s32, text: String, count: usize) -> s64
+
+/// The program with the routines of `$STRATA_OWNED`'s package lowered as owned (`owned_program`), unless `$STRATA_OWNED_COUNTED` is set; with `$STRATA_OWNED_TALLY`, their count operations written to the error output.
+fn owned_if_asked(program: Program) -> Program {
+  package := optional_text_result(owned_variable("STRATA_OWNED")) or { return program }
+  prefix := package + ":"
+  lowered := if optional_text_result(owned_variable("STRATA_OWNED_COUNTED")) is Some(_) {
+    program
+  } else {
+    owned_program(program, prefix)
+  }
+  if optional_text_result(owned_variable("STRATA_OWNED_TALLY")) is Some(_) {
+    tally := count_tally(program: lowered, prefix)
+    line := f"owned tally {package}: dup {tally.dups} drop {tally.drops} take_out {tally.take_outs} unique {tally.uniques}\n"
+    _ := written_out(to: 2, text: line, count: line.byte_len())
+  }
+  lowered
 }
 
 /// A counted program with each routine finished (`finished_routine`), its routines spread over the carriers.

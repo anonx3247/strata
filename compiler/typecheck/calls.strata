@@ -43,7 +43,15 @@ use syntax.written.{
 }
 use typecheck.expressions.{check, infer, local_value}
 use typecheck.following.{PendingOwned, PendingSend}
-use typecheck.given_up.{after_call, lent_inner, moved, owned_copied, owned_lent, owned_lent_value}
+use typecheck.given_up.{
+  after_call,
+  lent_inner,
+  moved,
+  owned_copied,
+  owned_lent,
+  owned_lent_value,
+  viewed_inner,
+}
 use typecheck.meanings.{
   AtomPayload,
   DistinctShape,
@@ -67,6 +75,7 @@ use typecheck.memory.{
   holds_arc_block,
   owned_taken,
   record_root,
+  wrapped,
   region_part_given,
 }
 use typecheck.methods.{chosen_by_expected, method_call, methods_of, static_call}
@@ -787,6 +796,14 @@ pub fn coerce(mut state: State, typed: Typed, expected: TypeId, position: usize)
   state.solver.cyclic = false
   if fits_here(mut state, actual: typed.type_, expected) {
     return typed.expression
+  }
+  match viewed_inner(mut state, actual: typed.type_, expected) {
+    Some(inner) => {
+      lent_value := coerce(mut state, typed, expected: inner, position)
+      view_key := state.core.view
+      return wrapped(mut state, position, key: view_key, inner, value: lent_value).expression
+    },
+    None => (),
   }
   match head_form(mut state.solver, type_: typed.type_) {
     GenericForm { index } => match state.generics.get(index) {

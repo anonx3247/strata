@@ -65,7 +65,7 @@ use typecheck.questions.held_by_definitions
 use typecheck.state.{State, keep_filled, report, state_for}
 use typecheck.type_forms.{NamedForm, Types, all_shared, form_of, no_types}
 use typecheck.variances.{break_cycles, find_variances}
-use typecheck.whole_package.{CheckedModule, kept_lends, lock_waits, package_problems}
+use typecheck.whole_package.{CheckedModule, kept_lends, lock_waits, owned_survey, package_problems}
 use typecheck.written_types.apply_type_function
 
 /// A module on its way through the check: its names, what checking it carries, and its interfaces.
@@ -79,6 +79,13 @@ type Known = {
   /// The place of each refinement's predicate by its position, for each module.
   places:   []Dict[usize, usize],
   problems: []Problem,
+}
+
+extern c "getenv" fn environment_value(_name: CString) -> Ptr
+
+/// The package the owned-by-default survey runs on: `$STRATA_OWNED` (IDEAS.md).
+fn surveyed_package() -> String? {
+  optional_text_result(environment_value("STRATA_OWNED"))
 }
 
 /// A package's stored form, or every problem found in it.
@@ -103,9 +110,11 @@ pub fn check_package(
   }
   mut asking := modules[0].state
   holdings := held_by_definitions(state: mut asking)
+  surveying := surveyed_package() == Some(written.name)
   for at in 0..modules.len() {
     mut working := modules[at]
     working.state.holdings = holdings
+    working.state.surveying = surveying
     modules[at] = working
   }
   checked: []CheckedModule = spread(context: early, items: modules, work: with_definitions)
@@ -115,6 +124,12 @@ pub fn check_package(
   first := modules.get(0) or { return Package { name: written.name, modules: [] } }
   solver := Solver { ...first.state.solver, types }
   problems += kept_lends(known: solver, dependencies, package_name: written.name, modules: checked)
+  problems += owned_survey(
+    known: solver,
+    dependencies,
+    package_name: written.name,
+    modules:      checked,
+  )
   problems += lock_waits(known: solver, dependencies, package_name: written.name, modules: checked)
   mut comparing := solver
   problems += package_problems(solver: mut comparing, modules: checked, refuse_builders)

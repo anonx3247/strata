@@ -1,0 +1,1281 @@
+//! The owned-by-default survey (IDEAS.md, "Single owner by default"): under `$STRATA_OWNED`, each place in a package's bodies that would need a change if every value holding a block had one owner, with its kind.
+
+use syntax.number.parameter_indices
+use syntax.program.{PackageModule, Problem}
+use syntax.tree.{
+  Argument,
+  Move,
+  Expression,
+  Global,
+  Refinement,
+  TupleType,
+  TypeApplication,
+  Assign,
+  Bind,
+  Binding,
+  Block,
+  Call,
+  Construct,
+  Definition,
+  FieldAccess,
+  For,
+  Function,
+  Id,
+  If,
+  ListLiteral,
+  Local,
+  Match,
+  Mutable,
+  NodeKey,
+  RecordLiteral,
+  Return,
+  Static,
+  Target,
+  Tuple,
+  While,
+}
+use syntax.walk.{
+  ArmNode,
+  DefinitionNode,
+  ExpressionNode,
+  Node,
+  ParameterNode,
+  PatternNode,
+  StatementNode,
+  size,
+}
+use typecheck.keeping.{
+  Keeping,
+  binder_kept,
+  body_range,
+  call_keeps,
+  keeps_beyond_result,
+  numbered,
+  plain_part,
+}
+use interning.table.{NodeId as TypeId}
+use typecheck.meanings.{
+  AtomPayload,
+  MemberMeant,
+  RecordPayload,
+  TuplePayload,
+  WrapperPayload,
+  meaning_of,
+  RecordShape,
+  RefinementShape,
+  DistinctShape,
+  SumShape,
+  TupleShape,
+  function_meaning,
+  type_meaning,
+}
+use typecheck.type_forms.{NamedForm, RefinedForm, TupleForm, ValueForm, form_of}
+
+/// What a place needs under one owner: `move` written at a named variable given away; a move out of a `mut` place written back before it is read (`take`); a field of a built value that stays in the function, which would hold a `View`; a value two owners hold, which needs `.copy()`, `Arc`, `Ref` or interning; a part changed through `mut` while another part of the same value is lent, which needs the code split.
+pub type Change =
+  | MoveWritten
+  | TakenFromMutable
+  | ViewField
+  | SharedValue
+  | Restructured
+
+/// A place that needs a change, at a position of its module, with why.
+pub type Site = { pub change: Change, pub position: usize, pub reason: String }
+
+/// What a value given away at a place needs: from a `mut` place, a take when it is written back first and a share else; from any other, a move when it is not read after, a view when it is a field of a value that stays in the function, a share else.
+pub fn change_of(read_after, written_back, from_mutable, stays: Bool) -> Change
+  ensures (it is MoveWritten) == (!from_mutable && !read_after)
+  ensures (it is TakenFromMutable) == (from_mutable && written_back) {
+  if from_mutable {
+    if written_back {
+      TakenFromMutable
+    } else {
+      SharedValue
+    }
+  } else if !read_after {
+    MoveWritten
+  } else if stays {
+    ViewField
+  } else {
+    SharedValue
+  }
+}
+
+/// The word a report gives a change.
+pub fn change_word(change: Change) -> String {
+  match change {
+    MoveWritten => "move",
+    TakenFromMutable => "take",
+    ViewField => "view",
+    SharedValue => "share",
+    Restructured => "restructure",
+  }
+}
+
+/// A variable and the fields read through it, down to a part.
+type Path = { root: usize, fields: []Id }
+
+/// A read or a write of a part of a variable, at a node.
+type Touch = { at: usize, fields: []Id, write: Bool, moved: Bool = false, changed: Bool = false }
+
+/// One definition's nodes as the survey reads them.
+type Body = {
+  ordered:    []Node,
+  parents:    []usize?,
+  children:   [][]usize,
+  touches:    Dict[usize, []Touch],
+  mutables:   Set[usize],
+  parameters: Set[usize],
+  loops:      [](usize, usize),
+  /// A `for` or `match` binder: the path it reads from, and the node after which that path's later reads count.
+  aliases:       Dict[usize, (Path, usize)],
+  definition:    Id,
+  function_body: usize,
+  first:         usize,
+}
+
+/// The sites of a module's function bodies, as problems of the module, each message starting `owned trial: KIND:`.
+pub fn survey_module(
+  mut keeping: Keeping,
+  module: PackageModule,
+  positions: Dict[NodeKey, usize],
+) -> []Problem {
+  mut problems: []Problem = []
+  for definition in module.module.definitions {
+    for (site, at) in definition_sites(mut keeping, module, home: definition) {
+      position := position_near(positions, definition: definition.id, at)
+      mut problems.push(
+        Problem {
+          module: module.path,
+          position,
+          message: f"owned trial: {change_word(change: site.change)}: {site.reason}",
+        },
+      )
+    }
+  }
+  problems
+}
+
+/// The position of a node, or of the nearest node made before it that has one, or else after it.
+fn position_near(positions: Dict[NodeKey, usize], definition: Id, at: usize) -> usize {
+  mut place := at
+  loop {
+    match positions.get(NodeKey { definition, node: place }) {
+      Some(found) => return found,
+      None => (),
+    }
+    if place == 0 {
+      break
+    }
+    place -= 1
+  }
+  for later in at + 1..at + 4096 {
+    match positions.get(NodeKey { definition, node: later }) {
+      Some(found) => return found,
+      None => (),
+    }
+  }
+  0
+}
+
+/// The sites of each function of a top-level definition, with the node each is at.
+fn definition_sites(
+  mut keeping: Keeping,
+  module: PackageModule,
+  home: Definition,
+) -> [](Site, usize) {
+  ordered := numbered(mut keeping, home)
+  parents := keeping.owners.get(home.id) or { return [] }
+  mut children: [][]usize = [[] for _ in ordered]
+  mut place: usize = 0
+  for parent in parents {
+    match parent {
+      Some(above) => {
+        mut list := children[above]
+        mut list.push(place)
+        children[above] = list
+      },
+      None => (),
+    }
+    place += 1
+  }
+  mut sites: [](Site, usize) = []
+  mut at: usize = 0
+  for node in ordered {
+    match node {
+      DefinitionNode(found) => match found.form {
+        Function { body: Some(_), .. } => match body_range(keeping, home, ordered, owner: at) {
+          Some((first, last)) => {
+            body := body_of(
+              mut keeping,
+              ordered,
+              parents,
+              children,
+              definition: home.id,
+              first,
+              last,
+            )
+            sites += function_sites(mut keeping, module, body, first, last)
+          },
+          None => (),
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+    at += 1
+  }
+  sites
+}
+
+/// The expression children of a node, in order.
+fn expression_children(body: Body, at: usize) -> []usize {
+  mut found: []usize = []
+  for child in body.children[at] {
+    match body.ordered[child] {
+      ExpressionNode(_) => mut found.push(child),
+      _ => (),
+    }
+  }
+  found
+}
+
+/// The binders a pattern node holds, itself included.
+fn binders_in(ordered: []Node, at: usize) -> []usize {
+  start := at + 1 - size(ordered[at])
+  mut found: []usize = []
+  for inside in start..at + 1 {
+    match ordered[inside] {
+      PatternNode(pattern) => match pattern.form {
+        Binding { .. } => mut found.push(inside),
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  found
+}
+
+/// The path a node reads, when it is a variable or a field of one, and not already moved.
+fn path_at(body: Body, at: usize) -> Path? {
+  match body.ordered[at] {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => Path { root: binder, fields: [] },
+      FieldAccess { field, .. } => {
+        record := expression_children(body, at).get(0)?
+        inner := path_at(body, at: record)?
+        Path { root: inner.root, fields: inner.fields + [field] }
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether one list of fields is the start of the other.
+fn overlaps(left, right: []Id) -> Bool {
+  mut i: usize = 0
+  while i < left.len() && i < right.len() {
+    if left[i] != right[i] {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+/// Whether `left` starts with all of `right`.
+fn covers(written, taken: []Id) -> Bool {
+  written.len() <= taken.len() && overlaps(left: written, right: taken)
+}
+
+/// The nodes of one function body, with each variable's reads and writes found.
+fn body_of(
+  mut keeping: Keeping,
+  ordered: []Node,
+  parents: []usize?,
+  children: [][]usize,
+  definition: Id,
+  first, last: usize,
+) -> Body {
+  mut body := Body {
+    ordered,
+    parents,
+    children,
+    touches: Dict {},
+    mutables: Set {},
+    parameters: Set {},
+    loops: [],
+    aliases: Dict {},
+    definition,
+    function_body: last,
+    first,
+  }
+  for index in parameter_indices(ordered).values() {
+    mut body.parameters.insert(index)
+    match ordered[index] {
+      ParameterNode(parameter) => if parameter.mode is Mutable {
+        mut body.mutables.insert(index)
+      },
+      _ => (),
+    }
+  }
+  for at in first..last + 1 {
+    match ordered[at] {
+      PatternNode(pattern) => match pattern.form {
+        Binding { mutable } => if mutable {
+          mut body.mutables.insert(at)
+        },
+        _ => (),
+      },
+      StatementNode(statement) => match statement {
+        While { .. } => mut body.loops.push((at + 1 - size(ordered[at]), at)),
+        For { .. } => {
+          mut body.loops.push((at + 1 - size(ordered[at]), at))
+          parts := expression_children(body, at)
+          pattern_at := body.children[at].get(0) or 0
+          match parts.get(0) {
+            Some(iterable) => match path_at(body, at: iterable) {
+              Some(path) => {
+                for binder in binders_in(ordered, at: pattern_at) {
+                  mut body.aliases.insert(key: binder, value: (path, at))
+                }
+              },
+              None => (),
+            },
+            None => (),
+          }
+        },
+        _ => (),
+      },
+      ExpressionNode(expression) => match expression.form {
+        Local { binder } => {
+          (top, fields) := climbed(body, at)
+          write := match parents[top] {
+            Some(above) => match ordered[above] {
+              StatementNode(Assign { .. }) => expression_children(body, at: above).get(0)
+                == Some(top),
+              _ => false,
+            },
+            None => false,
+          }
+          touch_at := if write {
+            parents[top] or top
+          } else {
+            top
+          }
+          moved := match parents[top] {
+            Some(above) => match ordered[above] {
+              ExpressionNode(parent) => parent.form is Move { .. },
+              _ => false,
+            },
+            None => false,
+          }
+          changed := changed_through_mut(mut keeping, body, top)
+          mut list := body.touches.get(binder) or []
+          mut list.push(Touch { at: touch_at, fields, write, moved, changed })
+          mut body.touches.insert(key: binder, value: list)
+        },
+        Match { .. } => {
+          parts := expression_children(body, at)
+          match parts.get(0) {
+            Some(subject) => match path_at(body, at: subject) {
+              Some(path) => {
+                for arm in body.children[at] {
+                  match ordered[arm] {
+                    ArmNode(_) => match body.children[arm].get(0) {
+                      Some(pattern_at) => {
+                        for binder in binders_in(ordered, at: pattern_at) {
+                          mut body.aliases.insert(key: binder, value: (path, at))
+                        }
+                      },
+                      None => (),
+                    },
+                    _ => (),
+                  }
+                }
+              },
+              None => (),
+            },
+            None => (),
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  body
+}
+
+/// Whether the node at `top` is given to a `mut` parameter of a static callee.
+fn changed_through_mut(mut keeping: Keeping, body: Body, top: usize) -> Bool {
+  above := body.parents[top] or { return false }
+  match body.ordered[above] {
+    ExpressionNode(expression) => match expression.form {
+      Call { target: Static { definition, .. }, arguments } => {
+        parts := expression_children(body, at: above)
+        place := argument_place(parts, arguments, child: top) or { return false }
+        info := function_meaning(keeping.meanings, key: definition) or { return false }
+        argument := arguments[place]
+        info.parameters.any(each -> each.key == argument.parameter && each.mode is Mutable)
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The variables a value lends views of: each read in it whose type is a `View`, or that is wrapped in one where it is lent.
+fn view_sources(keeping: Keeping, body: Body, at: usize) -> []usize {
+  start := at + 1 - size(body.ordered[at])
+  mut found: []usize = []
+  for inside in start..at + 1 {
+    match body.ordered[inside] {
+      ExpressionNode(expression) => match expression.form {
+        Local { binder } => if is_view_type(keeping, type_: expression.type_)
+          || lent_as_view(keeping, body, at: inside) {
+          mut found.push(binder)
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  found
+}
+
+/// Whether the node at `at` is the value of a `View` built where a `T` is lent.
+fn lent_as_view(keeping: Keeping, body: Body, at: usize) -> Bool {
+  above := body.parents[at] or { return false }
+  match body.ordered[above] {
+    ExpressionNode(expression) => match expression.form {
+      RecordLiteral { fields, .. } => fields.any(
+        field -> keeping.read_through.contains(field.field),
+      )
+        && written_name(keeping, type_: expression.type_ or { return false }) == "View",
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a stored type is a `View`.
+fn is_view_type(keeping: Keeping, type_: Expression?) -> Bool {
+  match type_ {
+    Some(found) => written_name(keeping, type_: found) == "View",
+    None => false,
+  }
+}
+
+/// Whether a stored type is a `View` or a record with a `View` field.
+fn holds_view(keeping: Keeping, type_: Expression?) -> Bool {
+  written := type_ or { return false }
+  if is_view_type(keeping, type_) {
+    return true
+  }
+  match written.form {
+    Global { key } => match type_meaning(keeping.meanings, key) {
+      Some(info) => match info.shape {
+        RecordShape { fields } => fields.any(field -> match form_of(
+          keeping.types,
+          type_: field.type_,
+        ) {
+          NamedForm { key: named, .. } => match type_meaning(keeping.meanings, key: named) {
+            Some(inner) => inner.name == "View",
+            None => false,
+          },
+          _ => false,
+        }),
+        _ => false,
+      },
+      None => false,
+    },
+    _ => false,
+  }
+}
+
+/// The highest node of the field reads over a variable's node, and the fields read.
+fn climbed(body: Body, at: usize) -> (usize, []Id) {
+  mut top := at
+  mut fields: []Id = []
+  loop {
+    above := body.parents[top] or { return (top, fields) }
+    match body.ordered[above] {
+      ExpressionNode(expression) => match expression.form {
+        FieldAccess { field, .. } => {
+          mut fields.push(field)
+          top = above
+        },
+        _ => return (top, fields),
+      },
+      _ => return (top, fields),
+    }
+  }
+  (top, fields)
+}
+
+/// Whether a node's type holds no block, as far as its stored form says.
+fn plain_at(keeping: Keeping, body: Body, at: usize) -> Bool {
+  match body.ordered[at] {
+    ExpressionNode(expression) => match expression.type_ {
+      Some(type_) => plain_written(keeping, type_, depth: 0),
+      None => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a stored type holds no block: a machine number or `Bool`, a refinement, tuple or record of such, or a sum of them.
+fn plain_written(keeping: Keeping, type_: Expression, depth: Int) -> Bool {
+  if depth > 4 {
+    return false
+  }
+  match type_.form {
+    Global { key } => plain_key(keeping, key, depth),
+    TypeApplication { generic, .. } => plain_part(plain: keeping.plain_keys, type_: generic),
+    Refinement { base, .. } => plain_written(keeping, type_: base, depth: depth + 1),
+    TupleType { elements } => elements.all(
+      element -> plain_written(keeping, type_: element, depth: depth + 1),
+    ),
+    _ => false,
+  }
+}
+
+/// Whether the type named by a key holds no block.
+fn plain_key(keeping: Keeping, key: Id, depth: Int) -> Bool {
+  if keeping.plain_keys.contains(key) {
+    return true
+  }
+  if depth > 4 {
+    return false
+  }
+  if key == keeping.meanings.core.int {
+    return true
+  }
+  info := match type_meaning(keeping.meanings, key) {
+    Some(found) => found,
+    None => return match meaning_of(keeping.meanings, key) {
+      MemberMeant(member) => match member.payload {
+        AtomPayload => true,
+        RecordPayload { fields } => fields.all(
+          field -> plain_id(keeping, type_: field.type_, depth: depth + 1),
+        ),
+        TuplePayload { elements } => elements.all(
+          element -> plain_id(keeping, type_: element, depth: depth + 1),
+        ),
+        WrapperPayload { inner } => plain_id(keeping, type_: inner, depth: depth + 1),
+      },
+      _ => false,
+    },
+  }
+  if info.generics > 0 {
+    return false
+  }
+  match info.shape {
+    RecordShape { fields } => fields.all(
+      field -> plain_id(keeping, type_: field.type_, depth: depth + 1),
+    ),
+    TupleShape { elements } => elements.all(
+      element -> plain_id(keeping, type_: element, depth: depth + 1),
+    ),
+    SumShape { members } => members.all(
+      member -> plain_id(keeping, type_: member, depth: depth + 1),
+    ),
+    RefinementShape { base } => plain_id(keeping, type_: base, depth: depth + 1),
+    DistinctShape { underlying } => plain_id(keeping, type_: underlying, depth: depth + 1),
+    _ => false,
+  }
+}
+
+/// Whether an interned type holds no block.
+fn plain_id(keeping: Keeping, type_: TypeId, depth: Int) -> Bool {
+  if depth > 4 {
+    return false
+  }
+  match form_of(keeping.types, type_) {
+    NamedForm { key, arguments } => arguments.len() == 0 && plain_key(keeping, key, depth)
+      || arguments.len() > 0 && keeping.plain_keys.contains(key),
+    TupleForm { elements } => elements.all(
+      element -> plain_id(keeping, type_: element, depth: depth + 1),
+    ),
+    RefinedForm { base, .. } => plain_id(keeping, type_: base, depth: depth + 1),
+    ValueForm { .. } => true,
+    _ => false,
+  }
+}
+
+/// The name of the type of a node, as far as its head names one.
+fn type_name(keeping: Keeping, body: Body, at: usize) -> String {
+  match body.ordered[at] {
+    ExpressionNode(expression) => match expression.type_ {
+      Some(type_) => written_name(keeping, type_),
+      None => "?",
+    },
+    _ => "?",
+  }
+}
+
+/// The name a stored type's head names.
+fn written_name(keeping: Keeping, type_: Expression) -> String {
+  match type_.form {
+    Global { key } => match type_meaning(keeping.meanings, key) {
+      Some(info) => info.name,
+      None => "?",
+    },
+    TypeApplication { generic, .. } => written_name(keeping, type_: generic),
+    Refinement { base, .. } => written_name(keeping, type_: base),
+    TupleType { .. } => "tuple",
+    _ => "?",
+  }
+}
+
+/// The first touch after `after` of the path, and whether it writes all of it; None when no touch follows.
+fn next_touch(body: Body, path: Path, after: usize) -> Touch? {
+  for touch in body.touches.get(path.root) or [] {
+    if touch.at > after && overlaps(left: touch.fields, right: path.fields) {
+      return touch
+    }
+  }
+  None
+}
+
+/// Whether the path is read after `after` (in a later round of a loop around it, too), and whether it is written whole before that.
+fn read_after(body: Body, path: Path, after: usize) -> (Bool, Bool) {
+  match next_touch(body, path, after) {
+    Some(touch) => return (
+      !(touch.write && covers(written: touch.fields, taken: path.fields)),
+      touch.write,
+    ),
+    None => (),
+  }
+  for (start, end) in body.loops {
+    if start <= after <= end && path.root < start {
+      for touch in body.touches.get(path.root) or [] {
+        if touch.at >= start
+          && touch.at < after
+          && overlaps(left: touch.fields, right: path.fields) {
+          return (!touch.write, touch.write)
+        }
+      }
+      return (true, false)
+    }
+  }
+  (false, false)
+}
+
+/// Whether a node passes the value of a child on as its own: a value built from it, or a branch, a block or an arm giving it.
+fn passes_on(node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Construct { .. } => true,
+      RecordLiteral { .. } => true,
+      ListLiteral { .. } => true,
+      Tuple { .. } => true,
+      If { .. } => true,
+      Match { .. } => true,
+      Block { .. } => true,
+      _ => false,
+    },
+    ArmNode(_) => true,
+    _ => false,
+  }
+}
+
+/// Whether the value built at a node stays in the function: not returned, kept by a call, nor stored outside.
+fn stays(mut keeping: Keeping, body: Body, at: usize) -> Bool {
+  mut top := at
+  while top != body.function_body {
+    above := body.parents[top] or { return true }
+    if passes_on(node: body.ordered[above]) {
+      top = above
+    } else {
+      return stays_at(mut keeping, body, top, above)
+    }
+  }
+  false
+}
+
+/// Whether the value at `top` stays in the function, given to the node `above`.
+fn stays_at(mut keeping: Keeping, body: Body, top, above: usize) -> Bool {
+  match body.ordered[above] {
+    ExpressionNode(expression) => match expression.form {
+      Return { .. } => false,
+      Call { target, arguments } => {
+        parts := expression_children(body, at: above)
+        place := argument_place(parts, arguments, child: top) or { return true }
+        argument := arguments[place]
+        !static_keeps(mut keeping, target, place, parameter: argument.parameter)
+      },
+      _ => true,
+    },
+    StatementNode(Bind { .. }) => {
+      pattern_at := body.children[above].get(0) or { return true }
+      for binder in binders_in(ordered: body.ordered, at: pattern_at) {
+        if binder_kept(
+          mut keeping,
+          ordered: body.ordered,
+          binder,
+          first: body.first,
+          last:  body.function_body,
+        ) {
+          return false
+        }
+      }
+      true
+    },
+    StatementNode(Assign { .. }) => {
+      place_at := expression_children(body, at: above).get(0) or { return false }
+      match path_at(body, at: place_at) {
+        Some(path) => !body.parameters.contains(path.root)
+          && !binder_kept(
+            mut keeping,
+            ordered: body.ordered,
+            binder:  path.root,
+            first:   body.first,
+            last:    body.function_body,
+          ),
+        None => false,
+      }
+    },
+    _ => true,
+  }
+}
+
+/// The argument a call's child node gives: its arguments are the last of its expression children.
+fn argument_place(parts: []usize, arguments: []Argument, child: usize) -> usize? {
+  if parts.len() < arguments.len() {
+    return None
+  }
+  skip := parts.len() - arguments.len()
+  mut place: usize = 0
+  while place < arguments.len() {
+    if parts[skip + place] == child {
+      return place
+    }
+    place += 1
+  }
+  None
+}
+
+/// The sites of one function body.
+fn function_sites(
+  mut keeping: Keeping,
+  module: PackageModule,
+  body: Body,
+  first, last: usize,
+) -> [](Site, usize) {
+  mut sites: [](Site, usize) = []
+  escaping_views(keeping, module, body, at: last, mut sites)
+  for at in first..last + 1 {
+    match body.ordered[at] {
+      ExpressionNode(expression) => match expression.form {
+        Return { .. } => match expression_children(body, at).get(0) {
+          Some(value) => escaping_views(keeping, module, body, at: value, mut sites),
+          None => (),
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  if !plain_at(keeping, body, at: last) {
+    given_away(
+      mut keeping,
+      module,
+      body,
+      at:        last,
+      why:       "the function's result",
+      in_spread: false,
+      mut sites,
+    )
+  }
+  for at in first..last + 1 {
+    match body.ordered[at] {
+      ExpressionNode(expression) => match expression.form {
+        Move { .. } => match expression_children(body, at).get(0) {
+          Some(moved_at) => match path_at(body, at: moved_at) {
+            Some(path) => {
+              (read, _) := read_after(body, path, after: at)
+              if read {
+                name := name_of_binder(module, body, binder: path.root)
+                mut sites.push(
+                  (
+                    Site {
+                      change: SharedValue,
+                      position: 0,
+                      reason: f"`{name}` is used after its `move`: give a `.copy()` instead",
+                    },
+                    at,
+                  ),
+                )
+              }
+            },
+            None => (),
+          },
+          None => (),
+        },
+        Call { target, arguments } => call_sites(
+          mut keeping,
+          module,
+          body,
+          at,
+          target,
+          arguments,
+          mut sites,
+        ),
+        RecordLiteral { base, fields } => if !fields.any(
+          field -> keeping.read_through.contains(field.field),
+        ) {
+          parts := expression_children(body, at)
+          skip := parts.len() - fields.len()
+          match base {
+            Some(_) => if skip > 0 {
+              given_away(
+                mut keeping,
+                module,
+                body,
+                at:        parts[skip - 1],
+                why:       "a record spread",
+                in_spread: true,
+                mut sites,
+              )
+            },
+            None => (),
+          }
+          for place in skip..parts.len() {
+            given_away(
+              mut keeping,
+              module,
+              body,
+              at:        parts[place],
+              why:       "a record field",
+              in_spread: true,
+              mut sites,
+            )
+          }
+        },
+        ListLiteral { .. } => {
+          for part in expression_children(body, at) {
+            given_away(
+              mut keeping,
+              module,
+              body,
+              at:        part,
+              why:       "a list item",
+              in_spread: true,
+              mut sites,
+            )
+          }
+        },
+        Tuple { .. } => {
+          for part in expression_children(body, at) {
+            given_away(
+              mut keeping,
+              module,
+              body,
+              at:        part,
+              why:       "a tuple item",
+              in_spread: true,
+              mut sites,
+            )
+          }
+        },
+        Construct { .. } => {
+          for part in expression_children(body, at) {
+            given_away(
+              mut keeping,
+              module,
+              body,
+              at:        part,
+              why:       "a wrapped value",
+              in_spread: true,
+              mut sites,
+            )
+          }
+        },
+        Return { .. } => {
+          for part in expression_children(body, at) {
+            given_away(
+              mut keeping,
+              module,
+              body,
+              at:        part,
+              why:       "a `return`",
+              in_spread: false,
+              mut sites,
+            )
+          }
+        },
+        _ => (),
+      },
+      StatementNode(statement) => match statement {
+        Bind { .. } => {
+          pattern_at := body.children[at].get(0) or 0
+          binders := binders_in(ordered: body.ordered, at: pattern_at)
+          match expression_children(body, at).last() {
+            Some(value) => if any_kept(mut keeping, body, binders, first, last) {
+              given_away(
+                mut keeping,
+                module,
+                body,
+                at:        value,
+                why:       "a new name that is kept",
+                in_spread: false,
+                mut sites,
+              )
+            } else {
+              lent_while_changed(keeping, module, body, binders, value, mut sites)
+            },
+            None => (),
+          }
+        },
+        Assign { .. } => match expression_children(body, at).last() {
+          Some(value) => given_away(
+            mut keeping,
+            module,
+            body,
+            at:        value,
+            why:       "an assignment",
+            in_spread: false,
+            mut sites,
+          ),
+          None => (),
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  sites
+}
+
+/// Whether the function keeps one of these variables.
+fn any_kept(mut keeping: Keeping, body: Body, binders: []usize, first, last: usize) -> Bool {
+  for binder in binders {
+    if binder_kept(mut keeping, ordered: body.ordered, binder, first, last) {
+      return true
+    }
+  }
+  false
+}
+
+/// A result that holds a view of a variable of the function: the view would outlive its source.
+fn escaping_views(
+  keeping: Keeping,
+  module: PackageModule,
+  body: Body,
+  at: usize,
+  mut sites: [](Site, usize),
+) {
+  match body.ordered[at] {
+    ExpressionNode(expression) => if holds_view(keeping, type_: expression.type_) {
+      for source in view_sources(keeping, body, at) {
+        if !body.parameters.contains(source) {
+          name := name_of_binder(module, body, binder: source)
+          mut sites.push(
+            (
+              Site {
+                change: SharedValue,
+                position: 0,
+                reason: f"the result holds a view of `{name}`, which ends with the function: return a `.copy()`",
+              },
+              at,
+            ),
+          )
+        }
+      }
+    },
+    _ => (),
+  }
+}
+
+/// The name of a variable, for a message.
+fn name_of_binder(module: PackageModule, body: Body, binder: usize) -> String {
+  match module.module.local_names.get(NodeKey { definition: body.definition, node: binder }) {
+    Some(name) => name,
+    None => match body.ordered[binder] {
+      ParameterNode(parameter) => match parameter.id {
+        Some(id) => module.module.names.get(id) or "a parameter",
+        None => "a parameter",
+      },
+      _ => "a variable",
+    },
+  }
+}
+
+/// A value given away at a node: a site when it is a named variable or a part of one, and not already moved.
+fn given_away(
+  mut keeping: Keeping,
+  module: PackageModule,
+  body: Body,
+  at: usize,
+  why: String,
+  in_spread: Bool,
+  mut sites: [](Site, usize),
+  view_of: usize? = None,
+) {
+  if view_of is Some(_) && !read_after(body, path: path_at(body, at) or return, after: at).0 {
+    return
+  }
+  if plain_at(keeping, body, at) {
+    return
+  }
+  match body.ordered[at] {
+    ExpressionNode(expression) => match expression.form {
+      If { .. } => {
+        parts := expression_children(body, at)
+        for place in 1..parts.len() {
+          given_away(
+            mut keeping,
+            module,
+            body,
+            at: parts[place],
+            why,
+            in_spread,
+            mut sites,
+            view_of,
+          )
+        }
+        return
+      },
+      Block { .. } => {
+        match expression_children(body, at).last() {
+          Some(result) => given_away(
+            mut keeping,
+            module,
+            body,
+            at: result,
+            why,
+            in_spread,
+            mut sites,
+            view_of,
+          ),
+          None => (),
+        }
+        return
+      },
+      _ => (),
+    },
+    _ => return,
+  }
+  path := path_at(body, at) or return
+  if path.fields.any(field -> keeping.read_through.contains(field)) {
+    return
+  }
+  name := name_of_binder(module, body, binder: path.root)
+  (root_path, anchor) := match body.aliases.get(path.root) {
+    Some((source, after)) => {
+      (own_read, _) := read_after(body, path, after: at)
+      if own_read {
+        mut sites.push(
+          (
+            Site {
+              change: SharedValue,
+              position: 0,
+              reason: f"`{name}` is given away as {why} and read after",
+            },
+            at,
+          ),
+        )
+        return
+      }
+      (
+        source,
+        if after > at {
+          after
+        } else {
+          at
+        },
+      )
+    },
+    None => (path, at),
+  }
+  from_mutable := body.mutables.contains(root_path.root)
+    && (root_path.fields.len() > 0 || body.parameters.contains(root_path.root))
+  (read, written) := read_after(body, path: root_path, after: anchor)
+  if !read && !from_mutable && body.parameters.contains(root_path.root) {
+    return
+  }
+  built_stays := match view_of {
+    Some(result) => stays(mut keeping, body, at: result),
+    None => in_spread && stays(mut keeping, body, at),
+  }
+  change := change_of(read_after: read, written_back: written, from_mutable, stays: built_stays)
+  shown := if path.fields.len() > 0 {
+    f"a part of `{name}`"
+  } else {
+    f"`{name}`"
+  }
+  reason := match change {
+    MoveWritten => f"{shown} is given away as {why}: write `move`",
+    TakenFromMutable => f"{shown}, a `mut` place, is given away as {why} and written again before it is read",
+    ViewField => f"{shown} is read after it goes into {why}, and that value stays in the function: it holds a `View`",
+    SharedValue => if from_mutable {
+      f"{shown}, a `mut` place, is given away as {why} and not written back"
+    } else {
+      f"{shown} is given away as {why} and read after"
+    },
+    Restructured => why,
+  }
+  typed := f"{reason} (a `{type_name(keeping, body, at)}`)"
+  mut sites.push((Site { change, position: 0, reason: typed }, at))
+}
+
+/// Whether a call keeps the argument at `place`: a static callee by its body. A call through a contract or a function value is taken to borrow, as its contract would say under one owner.
+fn static_keeps(mut keeping: Keeping, target: Target, place: usize, parameter: Id) -> Bool {
+  match target {
+    Static { .. } => call_keeps(mut keeping, target, place, parameter),
+    _ => false,
+  }
+}
+
+/// The sites of a call: each argument a parameter keeps is given away; a `mut` argument with another argument reading the same part is a split borrow.
+fn call_sites(
+  mut keeping: Keeping,
+  module: PackageModule,
+  body: Body,
+  at: usize,
+  target: Target,
+  arguments: []Argument,
+  mut sites: [](Site, usize),
+) {
+  parts := expression_children(body, at)
+  if parts.len() < arguments.len() {
+    return
+  }
+  skip := parts.len() - arguments.len()
+  callee := match target {
+    Static { definition, .. } => function_meaning(keeping.meanings, key: definition),
+    _ => None,
+  }
+  callee_name := match callee {
+    Some(info) => info.name,
+    None => "a call",
+  }
+  mut changed: []Path = []
+  mut place: usize = 0
+  for argument in arguments {
+    mutable := match callee {
+      Some(info) => info.parameters.any(
+        each -> each.key == argument.parameter && each.mode is Mutable,
+      ),
+      None => false,
+    }
+    value_at := parts[skip + place]
+    if mutable {
+      match path_at(body, at: value_at) {
+        Some(path) => mut changed.push(path),
+        None => (),
+      }
+    } else if callee_name != "copied"
+      && static_keeps(mut keeping, target, place, parameter: argument.parameter) {
+      returned_only := match target {
+        Static { definition, .. } => !keeps_beyond_result(
+          mut keeping,
+          function:  definition,
+          parameter: argument.parameter,
+        ),
+        _ => false,
+      }
+      if returned_only {
+        given_away(
+          mut keeping,
+          module,
+          body,
+          at:        value_at,
+          why:       f"an argument whose view `{callee_name}` returns",
+          in_spread: false,
+          mut sites,
+          view_of: at,
+        )
+      } else {
+        given_away(
+          mut keeping,
+          module,
+          body,
+          at:        value_at,
+          why:       f"an argument `{callee_name}` keeps",
+          in_spread: false,
+          mut sites,
+        )
+      }
+    }
+    place += 1
+  }
+  for path in changed {
+    place = 0
+    for argument in arguments {
+      value_at := parts[skip + place]
+      match path_at(body, at: value_at) {
+        Some(other) => if other.root == path.root
+          && other.fields != path.fields
+          && overlaps(left: other.fields, right: path.fields)
+          && !plain_at(keeping, body, at: value_at) {
+          name := name_of_binder(module, body, binder: path.root)
+          mut sites.push(
+            (
+              Site {
+                change: Restructured,
+                position: 0,
+                reason: f"`{callee_name}` changes a part of `{name}` through `mut` while another argument lends an overlapping part",
+              },
+              value_at,
+            ),
+          )
+        },
+        None => (),
+      }
+      place += 1
+    }
+  }
+}
+
+/// A name bound to a part of a variable and not kept: a view, which is a split borrow when the variable is changed while the name is still read.
+fn lent_while_changed(
+  keeping: Keeping,
+  module: PackageModule,
+  body: Body,
+  binders: []usize,
+  value: usize,
+  mut sites: [](Site, usize),
+) {
+  mut paths: []Path = []
+  match path_at(body, at: value) {
+    Some(path) => mut paths.push(path),
+    None => {
+      for source in view_sources(keeping, body, at: value) {
+        mut paths.push(Path { root: source, fields: [] })
+      }
+    },
+  }
+  for path in paths {
+    for binder in binders {
+      reads := body.touches.get(binder) or []
+      last_read := match reads.last() {
+        Some(touch) => touch.at,
+        None => return,
+      }
+      for touch in body.touches.get(path.root) or [] {
+        if touch.at > value
+          && touch.at < last_read
+          && (touch.write || touch.moved || touch.changed)
+          && overlaps(left: touch.fields, right: path.fields) {
+          name := name_of_binder(module, body, binder: path.root)
+          held := name_of_binder(module, body, binder)
+          mut sites.push(
+            (
+              Site {
+                change: Restructured,
+                position: 0,
+                reason: f"`{name}` is changed while `{held}`, a view of a part of it, is still read",
+              },
+              touch.at,
+            ),
+          )
+          return
+        }
+      }
+    }
+  }
+}
