@@ -62,3 +62,9 @@ int kill(int process, int signal);
 
 /* Waits for a process to end. */
 int waitpid(int process, int *status, int options);
+
+/* Makes a folder only its owner can open, named by `template` with its last six `X`s replaced, and writes the name into `template`. */
+char *mkdtemp(char *template);
+
+/* Removes an empty folder. */
+int rmdir(const char *path);
