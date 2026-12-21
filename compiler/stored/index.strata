@@ -165,6 +165,8 @@ pub type Index = {
   pub entries: Dict[Id, Entry],
   /// Each module of the program, by its number in `table`.
   pub modules: Dict[u32, Module],
+  /// Each module's node types, by place (`PackageModule.types`), by its number in `table`.
+  pub module_types: Dict[u32, []Expression] = Dict {},
   /// The impls of each contract, by the contract's key.
   pub impls: Dict[Id, []ImplEntry],
   /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
@@ -601,10 +603,9 @@ pub fn build_index(_packages: []Package) -> Index {
       mut index.giving.insert(package.name)
     }
     for item in package.modules {
-      mut index.modules.insert(
-        key:   number_of(modules: index.table, path: item.path),
-        value: item.module,
-      )
+      number := number_of(modules: index.table, path: item.path)
+      mut index.modules.insert(key: number, value: item.module)
+      mut index.module_types.insert(key: number, value: item.types)
     }
   }
   for package in _packages {
@@ -846,6 +847,16 @@ pub fn core_key(index: Index, name: String) -> Id? {
 /// The module of the program at a path.
 pub fn module_at(index: Index, path: ModulePath) -> Module? {
   index.modules.get(number_of(modules: index.table, path))
+}
+
+/// The node types of the module at a path, by place.
+pub fn types_at(index: Index, path: ModulePath) -> []Expression {
+  index.module_types.get(number_of(modules: index.table, path)) or []
+}
+
+/// The node types of the module a key names something of, by place.
+pub fn types_of_key(index: Index, key: Id) -> []Expression {
+  index.module_types.get(key.module_id) or []
 }
 
 /// The module a key names something of.
