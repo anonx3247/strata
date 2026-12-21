@@ -3737,27 +3737,34 @@ fn eval_call(
       None => (),
     }
   }
-  indexed := match target {
+  index_method: String? = match target {
     Static { written_as, .. } => match written_as {
       Some(method) => match entry_of(index: walk.logic.index, key: method) {
-        Some(ContractMethodEntry { implemented, name: method_name, .. }) => Some(implemented)
-          == walk.logic.keys.index_contract
-          && method_name == "at",
-        _ => false,
+        Some(ContractMethodEntry { implemented, name: method_name, .. }) => if Some(implemented)
+          == walk.logic.keys.index_contract {
+          method_name
+        } else {
+          None
+        },
+        _ => None,
       },
-      None => false,
+      None => None,
     },
-    _ => false,
+    _ => None,
   }
-  sequence_read := (indexed
-    && key_module(index: walk.logic.index, key: definition).package == "core"
-    || Some(definition) == walk.logic.keys.list_item)
-    && values.len() == 2
+  lending := index_method == Some("lend")
+  in_core := key_module(index: walk.logic.index, key: definition).package == "core"
+  on_sequence := values.len() >= 2
     && sort_at(walk, term: values[1]) == IntegerSort
     && match sort_at(walk, term: values[0]) {
       SequenceSort { .. } => true,
       _ => false,
     }
+  sequence_read := ((index_method == Some("at") || lending) && in_core
+    || Some(definition) == walk.logic.keys.list_item)
+    && values.len() == 2
+    && on_sequence
+  sequence_write := index_method == Some("set") && in_core && values.len() == 3 && on_sequence
   match simd_operation(walk, definition) {
     Some(operation) => match lane_call(
       mut walk,
@@ -3951,7 +3958,54 @@ fn eval_call(
       ),
       None => (),
     }
+    if lending {
+      lent_out(
+        mut walk,
+        mut frame,
+        target,
+        arguments,
+        list:  values[0],
+        index: values[1],
+        item,
+        node,
+      )
+    }
     return item
+  }
+  if sequence_write {
+    index := index_inside_list(mut walk, mut frame, key: values[1])
+    list := under_item_set(mut walk, written_list: values[0], index)
+    match (arguments.get(0), with_item_set(mut walk, list, index, item: values[2])) {
+      (Some(first), Some(updated)) => {
+        match item_set_facts(mut walk, list, index, item: values[2], updated) {
+          Some(facts) => {
+            code := frame.code
+            take_fact(
+              mut walk,
+              mut frame,
+              origin: EncodingAxiom { axiom: "a list with one item set" },
+              stamp:  code,
+              term:   facts,
+            )
+          },
+          None => (),
+        }
+        if written_part(
+          mut walk,
+          mut frame,
+          place: first.value,
+          value: updated,
+          node,
+          role: "after 0",
+        ) {
+          oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
+          return walk.yes
+        }
+      },
+      _ => (),
+    }
+    havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract: false)
+    return walk.yes
   }
   setting := Some(definition) == walk.logic.keys.list_with_item
     || Some(definition) == walk.logic.keys.list_put
@@ -4505,7 +4559,7 @@ fn written_part(
             },
             arguments: [whole],
           ) except { return false }
-          mut parts.push(read)
+          mut parts.push(field_of_built(walk, term: read))
         }
       }
       rebuilt := apply(
@@ -6174,7 +6228,8 @@ fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> I
 
 /// `list` with `item` at `index`, as SMT-LIB's sequences say it: the items before `index`, then `item`, then the items past it. None when the sorts do not fit.
 fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
-  (before, after) := around_item(mut walk, list, index)?
+  base := under_item_set(mut walk, written_list: list, index)
+  (before, after) := around_item(mut walk, list: base, index)?
   unit := apply(
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceUnit,
@@ -6185,6 +6240,134 @@ fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
     operator:  smt_terms.SequenceConcat,
     arguments: [before, unit, after],
   ) except { return None }
+}
+
+/// After `lend` took `item` out of `list` at `index`: the list place written as `list` with a fresh unknown at `index`, its length and other items kept; else the place havocked.
+fn lent_out(
+  mut walk: Walk,
+  mut frame: Frame,
+  target: Target,
+  arguments: []Argument,
+  list, index, item: Int,
+  node: usize?,
+) {
+  key_index := index_inside_list(mut walk, mut frame, key: index)
+  item_sort := sort_at(walk, term: item)
+  left := fresh(mut walk, frame, node, role: "place lend left", sort: item_sort)
+  match (arguments.get(0), with_item_set(mut walk, list, index: key_index, item: left)) {
+    (Some(first), Some(updated)) => {
+      if written_part(
+        mut walk,
+        mut frame,
+        place: first.value,
+        value: updated,
+        node,
+        role: "after 0",
+      ) {
+        return
+      }
+    },
+    _ => (),
+  }
+  havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract: false)
+}
+
+/// The index `as_index` gives for `key`, an integer key that the call's requires keep inside its list: below its length, so below the memory bound, where `as_index` keeps it. The fact that they are equal stands in the frame.
+fn index_inside_list(mut walk: Walk, mut frame: Frame, key: Int) -> Int {
+  index := index_by_law(mut walk, mut frame, value: key) or { return key }
+  same := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
+    arguments: [index, key],
+  ) except { return key }
+  stamp := frame.stamp
+  take_fact(
+    mut walk,
+    mut frame,
+    origin: EncodingAxiom { axiom: "as_index keeps an index inside its list" },
+    stamp,
+    term: same,
+  )
+  index
+}
+
+/// The list `written_list` is with one item set at `index`, when it is written so; else `written_list`. Requires (unchecked): `index` inside that list, where setting the item at `index` again replaces it; each caller passes an index a requires obliged inside.
+fn under_item_set(mut walk: Walk, written_list, index: Int) -> Int {
+  list := field_of_built(walk, term: written_list)
+  if !smt_terms.has_term(terms: walk.logic.terms, id: list) {
+    return written_list
+  }
+  arguments := match walk.logic.terms.nodes[list].form {
+    Apply { operator, arguments } => if operator == smt_terms.SequenceConcat
+      && arguments.len() == 3 {
+      arguments
+    } else {
+      return written_list
+    },
+    _ => return written_list,
+  }
+  parts := match walk.logic.terms.nodes[arguments[0]].form {
+    Apply { operator, arguments: parts } => if operator == smt_terms.SequenceExtract
+      && parts.len() == 3 {
+      parts
+    } else {
+      return written_list
+    },
+    _ => return written_list,
+  }
+  match walk.logic.terms.nodes[arguments[1]].form {
+    Apply { operator, .. } => if operator != smt_terms.SequenceUnit {
+      return written_list
+    },
+    _ => return written_list,
+  }
+  match around_item(mut walk, list: parts[0], index) {
+    Some((before, after)) => if before == arguments[0] && after == arguments[2] {
+      parts[0]
+    } else {
+      written_list
+    },
+    None => written_list,
+  }
+}
+
+/// The field `term` reads, when it reads one of a record built in place; else `term`.
+fn field_of_built(walk: Walk, term: Int) -> Int {
+  if !smt_terms.has_term(terms: walk.logic.terms, id: term) {
+    return term
+  }
+  (read, record) := match walk.logic.terms.nodes[term].form {
+    Apply { operator, arguments } => match (operator, arguments.first()) {
+      (smt_terms.FieldOf { .. }, Some(inner)) => (operator, inner),
+      _ => return term,
+    },
+    _ => return term,
+  }
+  built := match walk.logic.terms.nodes[record].form {
+    Apply { operator, arguments } => match (read, operator) {
+      (smt_terms.FieldOf { datatype, constructor, field }, smt_terms.Construct { datatype: built_datatype, constructor: built_constructor }) => if built_datatype
+        == datatype
+        && built_constructor == constructor {
+        declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return term }
+        declared := declaration.constructors.find(candidate -> candidate.name == constructor) or {
+          return term
+        }
+        mut place: usize = 0
+        for declared_field in declared.fields {
+          if declared_field.name == field && place < arguments.len() {
+            return arguments[place]
+          }
+          place += 1
+        }
+        term
+      } else {
+        term
+      },
+      _ => term,
+    },
+    _ => term,
+  }
+  built
 }
 
 /// The items of `list` before `index` and those past it, as SMT-LIB's sequences say them.
