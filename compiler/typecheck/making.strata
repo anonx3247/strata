@@ -1,7 +1,7 @@
 //! Type functions applied (SPEC.md 6.7): what one makes for its arguments, worked out the first time the type's shape is asked for and kept by the application.
 
 use interning.table.{NodeId as TypeId}
-use stored.evaluate.{made_type, unevaluated_text}
+use stored.evaluate.{Evaluated, made_type_once, unevaluated_text}
 use stored.index.{Index, MadeField, MadeRecord, MadeSum}
 use syntax.tree.{Expression, Id}
 use typecheck.meanings.{
@@ -14,6 +14,7 @@ use typecheck.meanings.{
   RecordShape,
   Shape,
   SumShape,
+  WrapperPayload,
   keep_meaning,
   keep_name,
 }
@@ -68,7 +69,8 @@ fn making(
     binders,
     type_: argument,
   ) for argument in arguments]
-  made := made_type(index, function, arguments: stored) except reason {
+  mut evaluated := Evaluated {}
+  made := made_type_once(index, function, arguments: stored, mut evaluated) except reason {
     return unevaluated_text(reason)
   }
   match made {
@@ -79,9 +81,10 @@ fn making(
         mut read.push(closed_type(mut solver, stored: member))
       }
       for member in own_members {
-        payload := match member.fields {
-          Some(fields) => RecordPayload { fields: made_fields(mut solver, fields) },
-          None => AtomPayload,
+        payload := match (member.payload, member.fields) {
+          (Some(inner), _) => WrapperPayload { inner: closed_type(mut solver, stored: inner) },
+          (None, Some(fields)) => RecordPayload { fields: made_fields(mut solver, fields) },
+          (None, None) => AtomPayload,
         }
         meant := MemberMeaning {
           key: member.id,

@@ -553,10 +553,11 @@ pub fn record_comprehension(
   built or failed(mut state, position)
 }
 
-/// `f.get(record)` in a `derived impl` (SPEC.md 6.6): `f` a variable holding a field of the impl's type parameter, its result of the type `f` names, bound by the derived contract. That type is a type parameter of the body whose binder is `f`'s, so lowering, which knows `f` in each unrolled pass, takes the field's type for it.
+/// `f.get(record)`, `f.take(mut record)` or `f.set(mut record, value)` in a `derived impl` (SPEC.md 6.6): `f` a variable holding a field of the impl's type parameter, its result of the type `f` names, bound by the derived contract. That type is a type parameter of the body whose binder is `f`'s, so lowering, which knows `f` in each unrolled pass, takes the field's type for it.
 pub fn field_get(
   mut state: State,
   position: usize,
+  name: String,
   receiver: Typed,
   only: Id?,
   call_mark: ArgumentMark,
@@ -576,7 +577,7 @@ pub fn field_get(
     name:      "the field's type",
     member_of: None,
   )
-  choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
+  choices := methods_of(mut state, receiver: receiver.type_, name, only)
   for choice in choices {
     instantiation := method_arguments(mut state, choice, receiver: receiver.type_)
     called := call_function(
@@ -589,26 +590,30 @@ pub fn field_get(
       call_mark,
       arguments,
     )
+    value_type := match instantiation.get(1) {
+      Some(read) => read,
+      None => called.type_,
+    }
     record := match instantiation.get(0) {
       Some(read) => settled(mut state.solver, type_: read),
       None => field_type,
     }
     match made_field_type(mut state, record, field_type) {
       Some(made) => {
-        _ := tried_unify(mut state.solver, left: called.type_, right: made)
+        _ := tried_unify(mut state.solver, left: value_type, right: made)
       },
       None => {
         if makes_record_field(mut state, record) {
           bound_by_record(mut state, binder: field_binder)
-          _ := tried_unify(mut state.solver, left: called.type_, right: field_type)
+          _ := tried_unify(mut state.solver, left: value_type, right: field_type)
           return called
         }
-        _ := tried_unify(mut state.solver, left: called.type_, right: field_type)
+        _ := tried_unify(mut state.solver, left: value_type, right: field_type)
       },
     }
     return called
   }
-  refuse(mut state, position, message: "core's `Field.get` is not known")
+  refuse(mut state, position, message: f"core's `Field.{name}` is not known")
 }
 
 /// Whether the fields a type function applied in `record` makes are each of a record a type function makes, `type_: Row[T, k]` (SPEC.md 6.7): the field's type is then a record.

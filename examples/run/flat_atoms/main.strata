@@ -1,0 +1,48 @@
+//! Members with no field as nodes of a flat tree: alone, under a record that wraps their sum, and rewritten.
+
+use std.io.Console
+
+/// A list of numbers.
+type Numbers =
+  | Nothing
+  | Link { head: Int, tail: Numbers }
+
+/// A weighted shape.
+type Node = { weight: Int, form: Shape }
+
+/// What a node is.
+type Shape =
+  | Empty
+  | Pair { left: Node, right: Node }
+
+/// The sum of the numbers from the node `id` on.
+fn total(numbers: Flat[Numbers, Never], id: u32) -> Int {
+  match numbers[id] {
+    Nothing => 0,
+    Link { head, tail } => head + total(numbers, id: tail),
+  }
+}
+
+/// The weights under the node `id`.
+fn weight_of(tree: Flat[Node, Never], id: u32) -> Int {
+  match tree[id] {
+    Empty { weight } => weight,
+    Pair { weight, left, right } => weight + weight_of(tree, id: left) + weight_of(tree, id: right),
+  }
+}
+
+fn main(cap console: Console) {
+  mut numbers: Flat[Numbers, Never] = flat.empty()
+  end := mut numbers.push(node: Nothing)
+  two := mut numbers.push(node: Link { head: 2, tail: end })
+  one := mut numbers.push(node: Link { head: 1, tail: two })
+  console.print(f"{total(numbers, id: one)} {numbers[end] == numbers[two]}")
+  numbers[two] = Nothing
+  console.print(f"{total(numbers, id: one)} {numbers.references(id: two).len()}")
+  numbers[two] = Link { head: 5, tail: end }
+  console.print(f"{total(numbers, id: one)}")
+  mut tree: Flat[Node, Never] = flat.empty()
+  empty := mut tree.push(node: Empty { weight: 3 })
+  pair := mut tree.push(node: Pair { weight: 4, left: empty, right: empty })
+  console.print(f"{weight_of(tree, id: pair)}")
+}
