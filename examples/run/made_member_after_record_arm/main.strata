@@ -1,5 +1,7 @@
 //! A made member matched after a record arm: `Unwrapped` names the member `Shown[s64]` makes, not the one `Wrapped` declares.
 
+use std.io.Console
+
 type Wrapped =
   | Unwrapped
   | Again(Wrapped)
@@ -23,7 +25,7 @@ fn weight(shown: Shown[s64]) -> s64 {
   }
 }
 
-fn main() {
-  _ := weight(shown: Unwrapped)
-  _ := Again(Unwrapped)
+fn main(cap console: Console) {
+  wrapped := Again(Unwrapped)
+  console.print(f"{weight(shown: Unwrapped)} {weight(shown: Number { value: 3 })} {wrapped is Again}")
 }
