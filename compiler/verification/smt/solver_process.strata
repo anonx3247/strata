@@ -13,7 +13,7 @@ pub type SolverProcess =
     pub solver:    String,
     pub arguments: []String,
     pub folder:    String?,
-    pub queries:   u64,
+    pub queries:   Int,
   }
 
 /// The line the solver prints after each query.
@@ -44,7 +44,7 @@ fn private_folder(cap system: SolverSystem) -> String? {
 }
 
 /// The file the `count`th query of a kept process with the folder `folder` is written to.
-fn query_file(folder: String, count: u64) -> String {
+fn query_file(folder: String, count: Int) -> String {
   f"{folder}/{count}.smt2"
 }
 
