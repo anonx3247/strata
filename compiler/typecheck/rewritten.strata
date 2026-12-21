@@ -1434,7 +1434,10 @@ pub fn entry_call(_call: LentCall) -> WrittenExpression? {
   adding := written_form(
     position,
     form: WrittenApply {
-      function: written_form(position, form: WrittenMember { base: entry.dict, name: "add_missing" }),
+      function: written_form(
+        position,
+        form: WrittenMember { base: entry.dict, name: "add_missing" },
+      ),
       arguments: [given(None, key), given(Some("or_"), entry.value)],
     },
   )
