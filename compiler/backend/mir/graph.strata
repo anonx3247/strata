@@ -1,0 +1,73 @@
+//! Graphs over numbered nodes, each node's successors grouped (`Grouped`).
+
+use backend.mir.slot_flow.Grouped
+
+/// The nodes of `among` on a cycle of `successors` through nodes of `among`: going to themselves, or in a strongly connected component of more than one (Tarjan's algorithm, with a stack of the path in place of recursion).
+pub fn cyclic_nodes(successors: Grouped, among: []Bool) -> []Bool {
+  count := among.len()
+  mut order: []usize = filled_list(count, item: 0)
+  mut low: []usize = filled_list(count, item: 0)
+  mut on_stack := filled_list(count, item: false)
+  mut stack: []usize = []
+  mut cyclic := filled_list(count, item: false)
+  mut counter: usize = 1
+  for root in 0..count {
+    if !among.item(root) || order.item(root) != 0 {
+      continue
+    }
+    order[root] = counter
+    low[root] = counter
+    counter += 1
+    mut stack.push(root)
+    on_stack[root] = true
+    mut path := [root]
+    mut edges := [successors.starts.item(root)]
+    while path.len() > 0 {
+      top := path.len() - 1
+      node := path.item(top)
+      edge := edges.item(top)
+      if edge < successors.starts.item(node + 1) {
+        edges[top] = edge + 1
+        successor := successors.items.item(edge)
+        if successor == node {
+          cyclic[node] = true
+        } else if among.item(successor) {
+          if order.item(successor) == 0 {
+            order[successor] = counter
+            low[successor] = counter
+            counter += 1
+            mut stack.push(successor)
+            on_stack[successor] = true
+            mut path.push(successor)
+            mut edges.push(successors.starts.item(successor))
+          } else if on_stack.item(successor) {
+            low[node] = low.item(node).min(order.item(successor))
+          }
+        }
+      } else {
+        _ := mut path.pop()
+        _ := mut edges.pop()
+        if low.item(node) == order.item(node) {
+          mut members: []usize = []
+          mut popping := true
+          while popping {
+            member := mut stack.pop() or break
+            on_stack[member] = false
+            mut members.push(member)
+            popping = member != node
+          }
+          if members.len() > 1 {
+            for member in members {
+              cyclic[member] = true
+            }
+          }
+        }
+        if path.len() > 0 {
+          parent := path.item(path.len() - 1)
+          low[parent] = low.item(parent).min(low.item(node))
+        }
+      }
+    }
+  }
+  cyclic
+}

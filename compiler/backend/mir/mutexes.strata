@@ -21,6 +21,8 @@ use backend.mir.{
   FunctionAddressOpcode,
   first_of,
 }
+use backend.mir.slot_flow.{Grouped, grouped}
+use backend.mir.graph.cyclic_nodes
 
 /// The prefix of the instances of core's `mutex`, and of `mutex_at`, which takes the site.
 let MUTEX_PREFIX: String = "core:memory.mutex#"
@@ -90,113 +92,127 @@ fn makes_mutex(routine: Code, makers: Dict[String, String]) -> Bool {
   false
 }
 
-/// What a routine runs: the routines it calls by name, and the bounded lambdas it writes (`bounded_in`). `looped` is whether the call is in a loop that may run without bound.
-type Runs = { callee: String, looped: Bool }
-
-/// The routines that may run without bound, among those that reach a `mutex` call through what they run (`Runs`): each called through its address (unless it is a bounded lambda), in a cycle, or run by one of them or from a loop that may run without bound. The others run a bounded number of times from the entry.
+/// The routines that may run without bound, among those that reach a `mutex` call through what they run: each called through its address (unless it is a bounded lambda, which its writer runs), in a cycle, or run by one of them or from a loop that may run without bound. The others run a bounded number of times from the entry. Routines are numbered in the program's order, a name's first routine standing for all of its name.
 fn unbounded_routines(program: Program, makers: Dict[String, String]) -> Set[String] {
-  mut runs: Dict[String, []Runs] = Dict {}
-  mut addressed: Set[String] = Set {}
+  mut numbers: Dict[String, usize] = Dict {}
+  mut names: []String = []
   for routine in program.functions {
-    mut running := runs.get(routine.header.name) or []
+    if !numbers.contains(routine.header.name) {
+      mut numbers.insert(key: routine.header.name, value: names.len())
+      mut names.push(routine.header.name)
+    }
+  }
+  count := names.len()
+  mut runs: [](usize, usize) = []
+  mut looped: []usize = []
+  mut calls_maker := filled_list(count, item: false)
+  mut addressed := filled_list(count, item: false)
+  mut bounded_lambda := filled_list(count, item: false)
+  for routine in program.functions {
+    caller := numbers.get(routine.header.name) or 0
     for block_at in 0..block_count(code: routine) {
       for at in instructions_of(code: routine, block: block_at) {
         match opcode_at(code: routine, at) {
           CallNamedOpcode => {
             function := name_at(code: routine, number: first_of(code: routine, at))
-            mut running.push(
-              Runs { callee: function, looped: routine.header.looped_callees.contains(function) },
-            )
+            if makers.contains(function) {
+              calls_maker[caller] = true
+            }
+            match numbers.get(function) {
+              Some(callee) => {
+                mut runs.push((caller, callee))
+                if routine.header.looped_callees.contains(function) {
+                  mut looped.push(callee)
+                  mut looped.push(caller)
+                }
+              },
+              None => {},
+            }
           },
-          FunctionAddressOpcode => {
-            name := name_at(code: routine, number: first_of(code: routine, at))
-            mut addressed.insert(name)
+          FunctionAddressOpcode => match numbers.get(
+            name_at(code: routine, number: first_of(code: routine, at)),
+          ) {
+            Some(taken) => {
+              addressed[taken] = true
+            },
+            None => {},
           },
           _ => {},
         }
       }
     }
-    mut runs.insert(key: routine.header.name, value: running)
     match routine.header.bounded_in {
       Some(writer) => {
-        mut written := mut runs.swap(key: writer, value: []) or []
-        mut written.push(Runs { callee: routine.header.name, looped: false })
-        mut runs.insert(key: writer, value: written)
+        bounded_lambda[caller] = true
+        match numbers.get(writer) {
+          Some(writing) => mut runs.push((writing, caller)),
+          None => {},
+        }
       },
       None => {},
     }
   }
-  mut bounded_lambdas: Set[String] = Set {}
-  for routine in program.functions {
-    if routine.header.bounded_in is Some(_) {
-      mut bounded_lambdas.insert(routine.header.name)
+  callees := grouped(count, pairs: runs)
+  callers := grouped(count, pairs: [(callee, caller) for (caller, callee) in runs])
+  reaching := reaching_makers(callers, calls_maker)
+  cyclic := cyclic_nodes(successors: callees, among: reaching)
+  mut unbounded := filled_list(count, item: false)
+  mut waiting: []usize = []
+  for routine in 0..count {
+    if reaching.item(routine)
+      && (addressed.item(routine) && !bounded_lambda.item(routine) || cyclic.item(routine)) {
+      unbounded[routine] = true
+      mut waiting.push(routine)
     }
   }
-  reaching := reaching_makers(program, runs, makers)
-  mut unbounded: Set[String] = Set {}
-  for name in reaching {
-    if addressed.contains(name) && !bounded_lambdas.contains(name)
-      || in_cycle(name, runs, among: reaching) {
-      mut unbounded.insert(name)
+  mut pair: usize = 0
+  while pair + 1 < looped.len() {
+    callee := looped.item(pair)
+    if reaching.item(looped.item(pair + 1)) && reaching.item(callee) && !unbounded.item(callee) {
+      unbounded[callee] = true
+      mut waiting.push(callee)
     }
+    pair += 2
   }
-  mut changed := true
-  while changed {
-    changed = false
-    for caller in reaching {
-      for run in runs.get(caller) or [] {
-        if reaching.contains(run.callee)
-          && !unbounded.contains(run.callee)
-          && (unbounded.contains(caller) || run.looped) {
-          mut unbounded.insert(run.callee)
-          changed = true
-        }
+  while waiting.len() > 0 {
+    caller := mut waiting.pop() or break
+    for at in callees.starts.item(caller)..callees.starts.item(caller + 1) {
+      callee := callees.items.item(at)
+      if reaching.item(callee) && !unbounded.item(callee) {
+        unbounded[callee] = true
+        mut waiting.push(callee)
       }
     }
   }
-  unbounded
+  mut found: Set[String] = Set {}
+  for routine in 0..count {
+    if unbounded.item(routine) {
+      mut found.insert(names.item(routine))
+    }
+  }
+  found
 }
 
-/// The routines that run an instance of `mutex`, or run one that does.
-fn reaching_makers(
-  program: Program,
-  runs: Dict[String, []Runs],
-  makers: Dict[String, String],
-) -> Set[String] {
-  mut reaching: Set[String] = Set {}
-  mut changed := true
-  while changed {
-    changed = false
-    for routine in program.functions {
-      if !reaching.contains(routine.header.name)
-        && (runs.get(routine.header.name) or []).any(
-          run -> makers.contains(run.callee) || reaching.contains(run.callee),
-        ) {
-        mut reaching.insert(routine.header.name)
-        changed = true
+/// The routines that run an instance of `mutex`, or run one that does: those calling one, and the callers of each found, by `callers`.
+fn reaching_makers(callers: Grouped, calls_maker: []Bool) -> []Bool {
+  mut reaching := calls_maker
+  mut waiting: []usize = []
+  for routine in 0..calls_maker.len() {
+    if calls_maker.item(routine) {
+      mut waiting.push(routine)
+    }
+  }
+  while waiting.len() > 0 {
+    callee := mut waiting.pop() or break
+    for at in callers.starts.item(callee)..callers.starts.item(callee + 1) {
+      caller := callers.items.item(at)
+      if !reaching.item(caller) {
+        reaching[caller] = true
+        mut waiting.push(caller)
       }
     }
   }
   reaching
-}
-
-/// Whether what `name` runs, through routines of `among`, leads back to `name`.
-fn in_cycle(name: String, runs: Dict[String, []Runs], among: Set[String]) -> Bool {
-  mut seen: Set[String] = Set {}
-  mut waiting := [name]
-  while waiting.len() > 0 {
-    at := mut waiting.pop() or ""
-    for run in runs.get(at) or [] {
-      if run.callee == name {
-        return true
-      }
-      if among.contains(run.callee) && !seen.contains(run.callee) {
-        mut seen.insert(run.callee)
-        mut waiting.push(run.callee)
-      }
-    }
-  }
-  false
 }
 
 /// A routine with each `mutex` call at an unbounded site (in a loop that may run without bound, or anywhere when `whole`) made a call of `mutex_at` with the site's number, a new constant defined just before it.
