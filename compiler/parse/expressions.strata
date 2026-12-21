@@ -1553,7 +1553,7 @@ fn element_index(_p: Parser) -> usize? {
         Ok(at) => at,
         Err(_) => None,
       },
-      Large(_) => None,
+      Large { .. } => None,
     },
     _ => None,
   }

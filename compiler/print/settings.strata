@@ -811,8 +811,8 @@ fn written_global(site: Site, written: Expression) -> String? {
       if signed || is_core_global(site, written: generic, name: "Unsigned") {
         match arguments.get(0) {
           Some(argument) => match argument.form {
-            Integer { value: Small(width) } => if width >= 1 && width <= 128 {
-              return integer_spelled(spelling: IntegerSpelling { signed, width })
+            Integer { value: Small(number) } => if Int(number) >= 1 && Int(number) <= 128 {
+              return integer_spelled(spelling: IntegerSpelling { signed, width: Int(number) })
             },
             _ => (),
           },
@@ -958,7 +958,7 @@ pub fn closed_type(_written: Expression) -> Type? {
       inner := closed_type(base)?
       TypeRefined { base: inner, source: _written }
     },
-    Integer { value: Small(number) } => TypeValue { value: number },
+    Integer { value: Small(number) } => TypeValue { value: Int(number) },
     AnyValue => TypeAnyValue,
     _ => None,
   }

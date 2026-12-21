@@ -744,7 +744,7 @@ fn stored_of(declared: Type) -> Expression? {
     },
     TypeValue { value } => Expression {
       type_: None,
-      form: tree.Integer { value: tree.Small(value) },
+      form: tree.Integer { value: tree.literal_number(value) },
     },
     TypeTuple { elements } => {
       mut stored: []Expression = list_with_room(room: elements.len())
@@ -772,7 +772,7 @@ fn closed_type(_stored: Expression) -> Type? {
       _ => None,
     },
     tree.Integer { value } => match value {
-      tree.Small(number) => TypeValue { value: number },
+      tree.Small(number) => TypeValue { value: Int(number) },
       _ => None,
     },
     tree.TupleType { elements } => {

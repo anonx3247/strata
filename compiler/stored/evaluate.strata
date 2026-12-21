@@ -66,9 +66,10 @@ use syntax.tree.{
   Alternatives,
   TypeTest,
   MemberPayload,
-  LiteralNumber,
   Small,
   Large,
+  literal_number,
+  number_value,
   Mutable,
   Capability,
   Definition,
@@ -316,20 +317,6 @@ fn literals(index: Index, values: []Value) -> []Expression ! Unevaluated {
   written
 }
 
-/// A natural number as the tree writes it: below 2^64 in `Small`, else its bytes, least significant first.
-fn literal_number(_number: Int) -> LiteralNumber {
-  if _number < 18446744073709551616 {
-    return Small(_number)
-  }
-  mut bytes: []u8 = []
-  mut left := _number
-  while left > 0 {
-    mut bytes.push(u8(left % 256) except 0)
-    left /= 256
-  }
-  Large(bytes)
-}
-
 /// A negative integer as `Neg.neg` of its distance from 0, as the elaborator writes `-5`.
 fn negative_literal(index: Index, value: Value) -> Expression ! Unevaluated {
   number := match value.form {
@@ -445,18 +432,9 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
   starts := child_starts(node, start)
   first := starts.get(0) or start
   match expression.form {
-    Integer { value } => match value {
-      Small(number) => Gave(
-        Value { type_: expression.type_ or expression, form: IntegerValue(number) },
-      ),
-      Large(bytes) => {
-        mut number := 0
-        for byte in bytes.reversed() {
-          number = number * 256 + Int(byte)
-        }
-        Gave(Value { type_: expression.type_ or expression, form: IntegerValue(number) })
-      },
-    },
+    Integer { value } => Gave(
+      Value { type_: expression.type_ or expression, form: IntegerValue(number_value(value)) },
+    ),
     Text { value } => Gave(Value { type_: expression.type_ or expression, form: TextValue(value) }),
     Local { binder } => match e.locals.get(binder) {
       Some(found) => Gave(found),
@@ -465,7 +443,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
           Value {
             type_: expression.type_ or type_of_types(e),
             form: match argument.form {
-              Integer { value: Small(number) } => IntegerValue(number),
+              Integer { value: Small(number) } => IntegerValue(Int(number)),
               _ => TypeValue(argument),
             },
           },
@@ -648,7 +626,7 @@ fn applied_type(
     match given.form {
       TypeValue(type_) => mut written.push(type_),
       IntegerValue(number) => mut written.push(
-        Expression { type_: argument.type_, form: Integer { value: Small(number) } },
+        Expression { type_: argument.type_, form: Integer { value: literal_number(number) } },
       ),
       _ => return Stopped(NotYet { what: "a type argument that is neither a type nor an integer" }),
     }
@@ -2529,7 +2507,7 @@ pub fn optional_value(index: Index, parameter: TypeParameter, argument: Expressi
     Some(given) => match given.form {
       Integer { value: Small(number) } => MemberValue {
         named: some_key,
-        payload: Value { type_: written_payload, form: IntegerValue(number) },
+        payload: Value { type_: written_payload, form: IntegerValue(Int(number)) },
       },
       _ => AtomValue(none_key),
     },
@@ -2854,9 +2832,9 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
         module: "keys",
         sum:    "Argument",
         member: "ValueArgument",
-        values: [Value { type_: argument.type_ or argument, form: IntegerValue(number) }],
+        values: [Value { type_: argument.type_ or argument, form: IntegerValue(Int(number)) }],
       ),
-      Large(_) => NotYet { what: "a made type's large integer argument" },
+      Large { .. } => NotYet { what: "a made type's large integer argument" },
     },
     _ => core_member_in(
       e,

@@ -27,7 +27,7 @@ pub type TokenKind =
   // characters `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>` (SPEC.md 4.9)
   | ConflictToken
   | IntegerToken(LiteralNumber)
-  | DecimalToken { pub digits: LiteralNumber, pub exponent: Int }
+  | DecimalToken { pub digits: LiteralNumber, pub exponent: s64 }
   | StringToken(String)
   | RawStringToken
   | FormatStringToken([]FormatPart)

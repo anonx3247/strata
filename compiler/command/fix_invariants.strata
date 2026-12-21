@@ -21,6 +21,7 @@ use syntax.tree.{
   Expression,
   Integer,
   Small,
+  literal_number,
   Local,
   Global,
   Call,
@@ -173,7 +174,7 @@ fn operation(
 
 /// An integer literal of an operand's type.
 fn number_like(operand: Expression, number: Int) -> Expression {
-  Expression { type_: operand.type_, form: Integer { value: Small(number) } }
+  Expression { type_: operand.type_, form: Integer { value: literal_number(number) } }
 }
 
 /// The name of a call's method, as its operator is written or else its own.
