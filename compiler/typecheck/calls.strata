@@ -127,7 +127,13 @@ use typecheck.type_forms.{
   named_type,
   type_for,
 }
-use typecheck.values.{bound_law, distinct_underlying, global_value, member_arguments}
+use typecheck.values.{
+  bound_law,
+  distinct_underlying,
+  global_or_made,
+  global_value,
+  member_arguments,
+}
 use typecheck.written_types.{annotation_type, core_entry, generics_of, module_written}
 
 /// A written call: what it calls is settled here, by names first and then by
@@ -160,7 +166,7 @@ pub fn apply(
         },
         None => (),
       }
-      match find_global(mut state, name) {
+      match global_or_made(mut state, position, name, expected) {
         Some(entry) => apply_entry(mut state, position, entry, arguments, call_mark, expected),
         None => match bound_law(mut state, name, only: None) {
           Some(stated) => apply_entry(

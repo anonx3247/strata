@@ -1,0 +1,55 @@
+//! A root that its parts never lead back to: the expressions a function holds are nodes of the function's tree.
+
+use std.io.Console
+
+/// A function: its name, its parameters and its body.
+type Function = { name: String, parameters: []Parameter, body: Expression? }
+
+/// A parameter, with the expression it takes when none is given.
+type Parameter = { label: String, default: Expression?, mode: Mode }
+
+/// How a parameter is passed: no node, since it holds no expression.
+type Mode =
+  | Plain
+  | Mutable
+
+/// An expression.
+type Expression =
+  | Number { value: Int }
+  | Add { left: Expression, right: Expression }
+  | Nested(Wrapped)
+
+/// An expression known only through members that wrap one payload.
+type Wrapped =
+  | Unwrapped
+  | Again(Wrapped)
+
+/// The sum of the numbers in the subtree of the node `id`.
+fn numbers_under(tree: Flat[Function, Never], id: u32) -> Int {
+  own := match tree[id] {
+    Number { value } => value,
+    Unwrapped => 10,
+    _ => 0,
+  }
+  tree.references(id).fold(start: own, combine: (sum: Int, child: u32) -> sum + numbers_under(tree, id: child))
+}
+
+fn main(cap console: Console) {
+  mut tree: Flat[Function, Never] = flat.empty()
+  one := mut tree.push(node: Number { value: 1 })
+  parameter := mut tree.push(node: Parameter { label: "x", default: one + 1, mode: Mutable })
+  two := mut tree.push(node: Number { value: 2 })
+  three := mut tree.push(node: Number { value: 3 })
+  body := mut tree.push(node: Add { left: two, right: three })
+  listed := mut tree.push_children(ids: [parameter])
+  whole := mut tree.push(node: Function { name: "f", parameters: listed, body: body + 1 })
+  console.print(f"{tree.len()} {numbers_under(tree, id: whole)} {numbers_under(tree, id: body)}")
+  innermost := mut tree.push(node: Unwrapped)
+  again := mut tree.push(node: Again(innermost))
+  nested := mut tree.push(node: Nested(again))
+  console.print(f"{numbers_under(tree, id: nested)}")
+  match tree[whole] {
+    Function { name, parameters, .. } => console.print(f"{name} {parameters.count}"),
+    _ => console.print("no function"),
+  }
+}
