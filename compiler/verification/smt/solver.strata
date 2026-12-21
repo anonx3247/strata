@@ -530,6 +530,7 @@ fn answered_in(
       arguments: kept_arguments(budget),
       query:     text,
       seconds:   crash_guard_seconds(),
+      cap disk,
       cap system,
     ) {
       Some(given) => if is_kept_answer(answer: read_answer(given)) {
