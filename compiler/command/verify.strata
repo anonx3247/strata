@@ -148,7 +148,7 @@ use verification.obligation.walk.{
 }
 use storage.store.PackageFiles
 use storage.hashes.{folder_hash, key_names}
-use package.tree_store.{all_decoded, keep_new}
+use package.tree_store.{all_decoded, keep_new, keep_reach}
 use package.reach.decoded_for
 use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
@@ -2849,8 +2849,9 @@ pub fn command(
   loaded := command_line.load(options, lazy, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
   }
-  match command_line.store_of(options, cap disk, cap process) {
-    Some(store) => keep_new(store, packages: loaded.packages, cap disk),
+  store := command_line.store_of(options, cap disk, cap process)
+  match store {
+    Some(found) => keep_new(store: found, packages: loaded.packages, cap disk),
     None => (),
   }
   hashed := match options.values.get("--hash") {
@@ -2879,7 +2880,7 @@ pub fn command(
   }
   packages := match selector {
     Some(selected) => if lazy {
-      decoded_for(packages: loaded.packages, selector: selected) or {
+      decoded_for(given: loaded.packages, selector: selected) or {
         console.print("a store entry does not read back")
         return 1
       }
@@ -2887,6 +2888,10 @@ pub fn command(
       loaded.packages
     },
     None => loaded.packages,
+  }
+  match store {
+    Some(found) => keep_reach(store: found, packages, cap disk),
+    None => (),
   }
   verify_packages(
     packages,

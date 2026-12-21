@@ -34,16 +34,21 @@ pub type Package = {
   pub pending: PendingEntry? = None,
 }
 
-/// A store entry read but not decoded: its bytes, where each module's part is in them, each module's named keys (name, number in its module), what reaching reads of each module, and what renumbers its keys into the run.
+/// A store entry read but not decoded: its bytes, where each module's part is in them, each module's named keys (name, number in its module), what reaching reads of its modules when kept, and what renumbers its keys into the run.
 pub type PendingEntry = {
   pub bytes:          []u8,
   pub parts:          [](usize, usize),
   pub own_names:      [][](String, u64),
   pub module_numbers: Dict[String, u32],
   pub named_keys:     Dict[String, u64],
-  /// Where each module's `reach_facts.ModuleFacts` are in `bytes`.
-  pub facts: [](usize, usize),
-  /// For each module, the place of each top-level definition that implements a contract, and the contract's key, packed (`codec.packed_key`).
+  /// What reaching reads of its modules, when the store holds it (`tree_store.keep_reach`).
+  pub reach: ReachEntry? = None,
+}
+
+/// What reaching reads of an entry's modules (`reach_facts`), kept beside the entry: its bytes, where each module's `reach_facts.ModuleFacts` are in them, and for each module the place of each top-level definition that implements a contract with the contract's key, packed (`codec.packed_key`).
+pub type ReachEntry = {
+  pub bytes:        []u8,
+  pub facts:        [](usize, usize),
   pub implementing: [][](usize, u64),
 }
 
