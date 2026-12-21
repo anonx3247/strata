@@ -3794,18 +3794,67 @@ fn contracts_named(l: Lowering, type_: Expression, mut found: Set[Id]) {
   }
 }
 
+/// `types` cut into runs of about a quarter of each carrier's share, in their order, for `spread`.
+fn chunks_of(types: []Id) -> [][]Id {
+  workers := match usize(carrier_count()) {
+    Ok(carried) => carried.max(1),
+    Err(_) => 1,
+  }
+  run := (types.len() / (workers * 4)).max(1)
+  mut chunks: [][]Id = []
+  mut from: usize = 0
+  while from < types.len() {
+    to := (from + run).min(types.len())
+    mut chunks.push(types.slice(from, to))
+    from = to
+  }
+  chunks
+}
+
+/// `l` with a batch of its own, for a task working out layouts apart: what it finds by type id stays in that batch.
+fn apart(l: Lowering) -> Lowering {
+  mut own := l
+  own.batch = BatchTypes { overlay: types_overlay(types: l.types), machine: Dict {} }
+  own
+}
+
+/// `held_words` at a depth of each type of a run, worked out apart (`apart`).
+fn held_chunk(context: (Lowering, usize), position: usize, keys: []Id) -> []usize {
+  (base, depth) := context
+  mut l := apart(l: base)
+  mut words: []usize = list_with_room(room: keys.len())
+  for key in keys {
+    mut words.push(
+      held_words(mut l, type_: Expression { type_: None, form: Global { key } }, depth),
+    )
+  }
+  words
+}
+
+/// `sum_definition_words` of each type of a run, worked out apart (`apart`).
+fn sum_words_chunk(base: Lowering, position: usize, keys: []Id) -> []usize {
+  mut l := apart(l: base)
+  mut words: []usize = list_with_room(room: keys.len())
+  for key in keys {
+    mut words.push(sum_definition_words(mut l, key))
+  }
+  words
+}
+
 /// Fills `held`: `held_words` of each type definition among `types` written bare at each depth, deepest first so that each depth reads the one below it.
 fn fill_held(mut l: Lowering, types: []Id) {
   l.held = [Dict {} for _ in 0..inline_depth() + 1]
+  chunks := chunks_of(types)
   mut depth := inline_depth() + 1
   while depth > 0 {
     depth -= 1
+    words: [][]usize = spread(context: (l, depth), items: chunks, work: held_chunk)
     mut table: Dict[Id, usize] = Dict {}
-    for key in types {
-      mut table.insert(
-        key,
-        value: held_words(mut l, type_: Expression { type_: None, form: Global { key } }, depth),
-      )
+    for (position, chunk) in chunks.enumerate() {
+      found := words.get(position) or []
+      for (at, key) in chunk.enumerate() {
+        mut table.insert(key, value: found.get(at) or 0)
+      }
     }
     mut l.held.put(index: depth, item: table)
   }
@@ -4311,11 +4360,16 @@ fn fill_sum_words(mut l: Lowering, types: []Id) {
   mut refused: Set[Id] = Set {}
   loop {
     mut found: Dict[Id, usize] = Dict {}
-    for key in types {
-      if !refused.contains(key) {
-        words := sum_definition_words(mut l, key)
-        if words > 0 {
-          mut found.insert(key, value: words)
+    waiting := chunks_of(types: types.filter(key -> !refused.contains(key)))
+    counts: [][]usize = spread(context: l, items: waiting, work: sum_words_chunk)
+    for (position, chunk) in waiting.enumerate() {
+      counted := counts.get(position) or []
+      for (at, key) in chunk.enumerate() {
+        match counted.get(at) {
+          Some(count) => if count > 0 {
+            mut found.insert(key, value: count)
+          },
+          None => {},
         }
       }
     }
