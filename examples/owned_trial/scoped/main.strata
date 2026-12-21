@@ -1,0 +1,29 @@
+//! A scoped spawn reading a shared value under one owner (IDEAS.md, single owner by default): the table is moved into the `scope` (`scope move`), and each task reads it in place, borrowed, with no count.
+
+use std.io.Console
+
+/// The sum of the table's numbers from `start`, every `step`.
+fn strided_sum(table: []s64, start, step: usize) -> s64 {
+  mut total: s64 = 0
+  mut at := start
+  while at < table.len()
+    invariant at >= 0 {
+    total += table[at]
+    at += step
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  table: []s64 = [i for i in 0..100000]
+  mut sum: s64 = 0
+  for _ in 0..200 {
+    total: s64 = scope move table {
+      first: Task[s64] = spawn strided_sum(table, start: 0, step: 2)
+      second: Task[s64] = spawn strided_sum(table, start: 1, step: 2)
+      await first + await second
+    }
+    sum += total
+  }
+  console.print(f"{sum}")
+}

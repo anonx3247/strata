@@ -79,12 +79,42 @@ Counting stays the language's model, with no annotations. The compiler finds the
 - `Owned[T]` stays for what must be unique by type (task handoff, foreign memory); inference covers the rest.
 - **Measured, then targeted first** (user, 2026-12-15). A slot inference, built behind `STRATA_UNIQUE` on the branch `inferred-uniqueness`, was measured on the compiler compiling itself (trial 3). Dups went from 575,153,688 to 575,093,458 (-0.01%), drops from 909,149,262 to 908,807,741 (-0.04%), and allocations were unchanged at 363.6M. It rewrote 0 of 3,653 count tests, and it raised the build from 211 G to 406 G instructions. The dups are in lookups, results lent from a parameter, and fields, not in slots. The decision is to do targeted changes first: (1) core's `get` lends the slot it finds (`Some(lent(…))`), and a frozen dict's value keeps its region mark; (2) a per-function summary of a result lent from a parameter, so that callers skip the dup (`unrefined`, `substituted_in`). The slot inference stays on its branch, parked for later reuse. Measured next (2026-12-15): `get` lending its slot (`Some(lent(…))`, a boxed `V?` left counted) raised dups from 533.1M to 550.6M (+3.3%) and drops by 2.0%, because most callers keep what they look up, so the dup only moves to them (`syntax.tree.path_of` took `get`'s place among the routines that dup most). It was dropped. Lowering now refuses `lent(…)` inside a result that is a new block (#1601). Then (2026-12-15) a result lent from a parameter, inferred for any routine whose result is always a counted parameter or a word read out of one (branch `lent-summary`, parked). `stored.types.unrefined`, 5.6% of dups, has about 35 call sites, and about 32 of them only read the result. `substituted_in` can't be lent, because it gives back a new type on one path. The inference marks such routines `lends`, and a caller takes its own holder of the result right after the call when an argument is let go then. Three versions each built a compiler that reads a freed block early in compiling itself, so nothing was measured; the baseline was 568.6M dups and 901.8M drops. What a caller must keep alive while it reads a lent result needs a full rule before this is tried again.
 
-### Single owner by default (set aside, 2026-12-11)
-The alternative to inference: every value has one owner, as in Rust. Moves are implicit, `clone()` is written, and `Shared[T]` is a counted value asked for where sharing is wanted. Set aside for its costs:
-- **Deep clones for shared trees.** A tree read from two places (an index, a syntax tree kept by several passes) is either cloned whole or wrapped in `Shared` at every node.
-- **Field reads.** Reading a field out of a borrowed record either moves it (not allowed from a borrow) or clones it, so `x.name` needs a borrow type or a clone.
-- **Container noise.** Lists and dicts of shared values become `[]Shared[T]`, and every `get` returns a borrow or a clone.
-- What it gives in exchange: no counts at all unless asked, and costs visible in the text. Inference gives the same where it can prove uniqueness, without the noise.
+### Single owner by default, with views (trial, 2026-12-21)
+Every value holding a block has one owner, as `Owned[T]` (SPEC.md 10.7) today; counting stays only in `Arc`, `Ref`/`Weak`, `Atomic` and `Mutex`. `Frozen[T]` and `Owned[T]` fold into it.
+- Parameters are borrowed with no mark. A callee that keeps a parameter (`typecheck/keeping.strata` infers it) is given `move x` at the call; `move` is written only on named variables, temporaries move implicitly. Copying is `.copy()`. Plain data copies freely.
+- Beyond today's `Owned`: moves per field (`move a.f`, then `a.g` is still usable); moving a name a pattern or `for` binds when the value matched is the function's and not used after; a take from a `mut` place written again before it is read, plus core `take(mut place, left)`; liveness for locals (a borrow ends at its last use).
+- `View[T]` (core.memory): read-only access to a `T` owned elsewhere, valid while the owner is unchanged; a read-through wrapper like `Frozen[T]`; a `T` is lent where a `View[T]` is expected with no mark; `.copy()` gives an owned value. A type holding a `View` is scoped: not stored in an unscoped value, not sent, not kept past its source. While a view is live its source can't be moved, changed through `mut` or reassigned. A function's view result borrows from its parameters, inferred from the body (all block-holding parameters when the analysis can't tell). Tasks in a `scope` may capture views of values that outlive the scope. A view is an address, never counted; no lifetimes in the syntax.
+
+The trial (branch `owned-by-default-trial`): `View[T]` and `take` in core; `$STRATA_OWNED=PACKAGE` (with `STRATA_STORE=off`) turns on the owned check for that package (`typecheck/single_owner.strata`), whose sites are errors: a `move` to write, a value read after its `move` or kept while still read (`.copy()`), a take, a view's source moved or changed while the view is read, a result holding a view of a local. Moves of fields and of any value are allowed under it. A `T` is lent where a `View[T]` is expected (`coerce`). A build under the flag lowers the package's routines as owned (`backend/mir/owned.strata`): an in-place update tests no count. Scoped tasks read shared data through `scope move`, which already reads in place with no count.
+
+Measured over core, std and the compiler (sites, 2026-12-21):
+
+| package | move | take | view | share | restructure |
+|---|---|---|---|---|---|
+| core | 128 | 1 | 18 | 51 | 2 |
+| std | 82 | 2 | 17 | 128 | 1 |
+| compiler | 9758 | 168 | 2111 | 10649 | 107 |
+| total | 9968 | 171 | 2146 | 10828 | 110 |
+
+- Every move site is a last use, so moves inferred at the last use (rule 4) would leave none to write; written moves cost about one per 21 lines of the compiler (9758 in 207k lines).
+- Shares are dominated by `String` and `List` values given to `insert`/`push`/built values and read after, and by the kernel's terms (`NamedTerm`, `Term`, `Expression`) put in several lists. The verification kernel alone has 4018 of them.
+- Record spreads: 341 sites (251 share, 40 view, 49 move, 1 take). `.push(x)`: 744 sites (388 move, 340 share, 16 take).
+- Restructure (110): a variable changed (assigned, moved, or given as `mut`) while a name bound to a part of it, or a value holding a view of it, is still read (`typecheck/lambdas.strata:94-103`, `closing.strata:142-144`, `verification/kernel/translate.strata:6925`, …).
+
+Benchmarks (`examples/owned_trial`, 2026-12-21): instructions retired, median of 7 runs, and peak memory, on an M-series Mac. "Conventional" is the same program with `move` and `View` taken out, counted; "owned source" passes the owned check, lowered counted (`$STRATA_OWNED_COUNTED`) and owned.
+
+| program | conventional | owned source, counted | owned source, owned |
+|---|---|---|---|
+| list building | 1134.0M, 1.7 MiB | 1134.4M, 1.7 MiB | 1134.6M, 1.7 MiB |
+| dict lookups | 1084.6M, 2.3 MiB | 1080.9M, 2.3 MiB | 1080.8M, 2.3 MiB |
+| tree rewriting | 257.3M, 3.5 MiB | 309.8M, 3.4 MiB | 309.9M, 3.5 MiB |
+| scoped spawn | 1089.8M, 11.5 MiB | 1089.3M, 11.5 MiB | 1092.1M, 11.5 MiB |
+| parser | 1153.2M, 3.0 MiB | 1156.8M, 3.0 MiB | 1156.4M, 3.0 MiB |
+
+- The counting pass already leaves almost no count operations in these programs: their own routines hold 0 to 7 `Dup`s and no `Unique` at all, so the owned lowering gives the same code. What is left is the `Drop`s (11 to 32 each), which free at a count of one.
+- Writing `move` on a match binder (`doubled(tree: move left)`) costs 20% in tree rewriting under counting; not yet looked into.
+- The compiler can't pass the owned check, so its bound is measured instead: a one-stage self-build (`strata build compiler`, sampled every 1 ms with `sample`) spends 10.7% of its busy samples (24% of those in the compiler's own code, the rest being LLVM and malloc) in count operations: `strata.drop`, `strata.dup`, `strata_release_last`, `strata_dup`, `counted_once` and the `$release` routines. The frees those drops make (3.3% more) would stay. So owned by default could save at most about a tenth of the compiler's time, less what freeing at the last use still costs; nothing measured here says it would reach that.
+- So, measured: single ownership buys no speed or memory over today's counting on these programs. Its case is the costs it makes visible and the counts it would let the runtime drop (the count word, atomic counts across tasks), not instructions.
 
 ### Allocators as values: what is left (user, 2026-12-10)
 SPEC 10.3 has the `Allocator` contract, `pool`, `arena`, `frozen`, destinations, growth in place and the duty to close. Left:

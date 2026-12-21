@@ -1,0 +1,71 @@
+//! Owned lowering (IDEAS.md, single owner by default): the routines of a package that passes the owned check (`$STRATA_OWNED`), each value of a block type having one holder, update in place with no count test, and their count operations are tallied.
+
+use backend.mir.{
+  BasicBlock,
+  Drop,
+  Dup,
+  Instruction,
+  Move,
+  Program,
+  Routine,
+  TakeOut,
+  Unique,
+  decode,
+  encode,
+}
+
+/// The count operations of a program's routines whose names start with `prefix`: its `Dup`s, `Drop`s, `TakeOut`s and `Unique`s.
+pub type CountTally = { pub dups: Int, pub drops: Int, pub take_outs: Int, pub uniques: Int }
+
+/// The program with each routine whose name starts with `prefix` updating in place with no count test: a `Unique` of a value, held once under the owned check, is the value itself.
+pub fn owned_program(program: Program, prefix: String) -> Program {
+  mut owned := program
+  owned.functions = [if code.header.name.starts_with(prefix) {
+    encode(routine: without_unique_tests(routine: decode(code)))
+  } else {
+    code
+  } for code in program.functions]
+  owned
+}
+
+/// A routine with each `Unique` a `Move` of its value.
+pub fn without_unique_tests(routine: Routine) -> Routine {
+  mut changed := routine
+  changed.blocks = [BasicBlock {
+    instructions: [match instruction.operation {
+      Unique { value, .. } => Instruction { ...instruction, operation: Move(value) },
+      _ => instruction,
+    } for instruction in block.instructions],
+    end: block.end,
+  } for block in routine.blocks]
+  changed
+}
+
+/// The count operations of the routines whose names start with `prefix`.
+pub fn count_tally(program: Program, prefix: String) -> CountTally {
+  mut tally := CountTally { dups: 0, drops: 0, take_outs: 0, uniques: 0 }
+  for code in program.functions {
+    if code.header.name.starts_with(prefix) {
+      for block in decode(code).blocks {
+        for instruction in block.instructions {
+          match instruction.operation {
+            Dup(_) => {
+              tally.dups += 1
+            },
+            Drop { .. } => {
+              tally.drops += 1
+            },
+            TakeOut { .. } => {
+              tally.take_outs += 1
+            },
+            Unique { .. } => {
+              tally.uniques += 1
+            },
+            _ => (),
+          }
+        }
+      }
+    }
+  }
+  tally
+}

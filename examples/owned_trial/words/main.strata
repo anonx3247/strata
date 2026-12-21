@@ -1,0 +1,31 @@
+//! An iterator under one owner (IDEAS.md, single owner by default): the words of a text, each a `View` of the text while it is read, and a `.copy()` where a word is kept.
+
+use std.io.Console
+
+/// The words of a text, read through a view of it.
+fn longest_word(text: View[String]) -> String {
+  mut best := ""
+  for word in text.value.split(" ") {
+    if word.byte_len() > best.byte_len() {
+      best = word.copy()
+    }
+  }
+  move best
+}
+
+/// The words kept: each given away to the list with `move`.
+fn kept_words(text: View[String]) -> []String {
+  mut kept: []String = []
+  for word in text.value.split(" ") {
+    owned_word := word.copy()
+    mut kept.push(move owned_word)
+  }
+  move kept
+}
+
+fn main(cap console: Console) {
+  text := "one owner per value and a view to read it"
+  console.print(longest_word(text: text))
+  words := kept_words(text: text)
+  console.print(f"{words.len()}")
+}

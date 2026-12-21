@@ -72,7 +72,7 @@ pub fn keeping_of(types: Types, meanings: Meanings, packages: []Package) -> Keep
         }
         wrapping := module.path.package == "core"
           && (module.path.path == ["allocator"] && (name == Some("Frozen") || name == Some("Arc"))
-            || module.path.path == ["memory"] && name == Some("Owned"))
+            || module.path.path == ["memory"] && (name == Some("Owned") || name == Some("View")))
         if wrapping {
           match type_meaning(meanings, key: definition.id) {
             Some(info) => match info.shape {
@@ -322,7 +322,7 @@ fn calls(target: Target, function: Id) -> Bool {
 }
 
 /// The nodes of a top-level definition, numbered once.
-fn numbered(mut keeping: Keeping, home: Definition) -> []Node {
+pub fn numbered(mut keeping: Keeping, home: Definition) -> []Node {
   match keeping.numbered.get(home.id) {
     Some(known) => return known,
     None => (),
@@ -347,7 +347,7 @@ fn built_in_keeps(keeping: Keeping, function, parameter: Id) -> Bool {
 }
 
 /// The nodes of the body of the function whose own node is at `owner`, as the first and last index: None when it has none.
-fn body_range(
+pub fn body_range(
   keeping: Keeping,
   home: Definition,
   ordered: []Node,
@@ -377,10 +377,43 @@ fn body_keeps(
 ) -> Bool {
   (first, last) := body_range(keeping, home, ordered, owner) or { return true }
   binder := parameter_indices(ordered).get(parameter) or { return true }
+  binder_kept(mut keeping, ordered, binder, first, last)
+}
+
+/// Whether `function` keeps its parameter other than by returning it (IDEAS.md, single owner by default): a result that only returns it is a view of it. A function with no body to read counts as keeping it.
+pub fn keeps_beyond_result(mut keeping: Keeping, function, parameter: Id) -> Bool {
+  home := keeping.homes.get(function) or { return true }
+  ordered := numbered(mut keeping, home)
+  for (at, node) in ordered.enumerate() {
+    match node {
+      DefinitionNode(found) => if found.id == function {
+        return match found.form {
+          Function { body: Some(_), .. } => {
+            (first, last) := body_range(keeping, home, ordered, owner: at) or { return true }
+            binder := parameter_indices(ordered).get(parameter) or { return true }
+            binder_kept(mut keeping, ordered, binder, first, last, results: false)
+          },
+          Extern { .. } => false,
+          _ => keeps(mut keeping, function, parameter),
+        }
+      },
+      _ => (),
+    }
+  }
+  true
+}
+
+/// Whether the value of the variable bound at `binder` leaves the body's nodes `first` to `last`: returned (when `results`), moved, given to a task, given to a call that keeps it, or stored in a place outside them.
+pub fn binder_kept(
+  mut keeping: Keeping,
+  ordered: []Node,
+  binder, first, last: usize,
+  results: Bool = true,
+) -> Bool {
   plain := keeping.plain_keys
   carriers := carriers_of(plain, ordered, binder, first, last)
   match ordered.get(last) {
-    Some(ExpressionNode(body)) => if has_carrier(plain, carriers, value: body) {
+    Some(ExpressionNode(body)) => if results && has_carrier(plain, carriers, value: body) {
       return true
     },
     _ => (),
@@ -388,7 +421,7 @@ fn body_keeps(
   for at in first..last + 1 {
     match ordered.get(at) {
       Some(ExpressionNode(expression)) => match expression.form {
-        Return { value } => if has_carrier(plain, carriers, value) {
+        Return { value } => if results && has_carrier(plain, carriers, value) {
           return true
         },
         Move { value } => if has_carrier(plain, carriers, value) {
@@ -424,7 +457,7 @@ fn body_keeps(
 }
 
 /// The names given the value of the variable bound at `binder` in the body's nodes `first` to `last`, the variable included, to a fixed point.
-fn carriers_of(plain: Set[Id], ordered: []Node, binder, first, last: usize) -> Set[usize] {
+pub fn carriers_of(plain: Set[Id], ordered: []Node, binder, first, last: usize) -> Set[usize] {
   mut carriers: Set[usize] = Set {}
   mut carriers.insert(binder)
   mut changed := true
@@ -465,7 +498,7 @@ fn carriers_of(plain: Set[Id], ordered: []Node, binder, first, last: usize) -> S
 }
 
 /// Whether a call keeps the argument at `place`: a static callee by its body; any other is not known and keeps it, but for its receiver.
-fn call_keeps(mut keeping: Keeping, target: Target, place: usize, parameter: Id) -> Bool {
+pub fn call_keeps(mut keeping: Keeping, target: Target, place: usize, parameter: Id) -> Bool {
   match target {
     Static { definition, .. } => keeps(mut keeping, function: definition, parameter),
     _ => place > 0,
@@ -473,7 +506,7 @@ fn call_keeps(mut keeping: Keeping, target: Target, place: usize, parameter: Id)
 }
 
 /// The variable a place written to is part of: None for any other place.
-fn root(place: Expression) -> usize? {
+pub fn root(place: Expression) -> usize? {
   match place.form {
     Local { binder } => binder,
     FieldAccess { record, .. } => root(place: record),
@@ -483,7 +516,7 @@ fn root(place: Expression) -> usize? {
 }
 
 /// Whether a part read out of a value is of a type that holds no block: one of `plain`'s types, or a type application of one (`Signed[64]`).
-fn plain_part(plain: Set[Id], type_: Expression?) -> Bool {
+pub fn plain_part(plain: Set[Id], type_: Expression?) -> Bool {
   match type_ {
     Some(found) => match found.form {
       Global { key } => plain.contains(key),
@@ -495,7 +528,7 @@ fn plain_part(plain: Set[Id], type_: Expression?) -> Bool {
 }
 
 /// Whether a value is, or holds, one of the carriers, as a whole or as a part read through fields and tuple elements that may hold a block.
-fn has_carrier(plain: Set[Id], carriers: Set[usize], value: Expression) -> Bool {
+pub fn has_carrier(plain: Set[Id], carriers: Set[usize], value: Expression) -> Bool {
   match value.form {
     Local { binder } => carriers.contains(binder),
     FieldAccess { record, .. } => !plain_part(plain, type_: value.type_)

@@ -1,0 +1,28 @@
+//! A benchmark under one owner: a dict of texts filled once, then looked up through a view.
+
+use std.io.Console
+
+/// A dict from each key's text to its number.
+fn filled(count: Int) -> Dict[String, Int] {
+  mut table: Dict[String, Int] = Dict {}
+  for i in 0..count {
+    key := f"key {i}"
+    mut table.insert(key: move key, value: i)
+  }
+  move table
+}
+
+/// The sum of the values found for `rounds` lookups.
+fn looked_up(table: View[Dict[String, Int]], rounds: Int) -> Int {
+  mut sum := 0
+  for i in 0..rounds {
+    key := f"key {i % 5000}"
+    sum += table.value.get(key) or 0
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  table := filled(count: 5000)
+  console.print(f"{looked_up(table: table, rounds: 400000)}")
+}

@@ -4,6 +4,7 @@ use interning.table.{NodeId as TypeId}
 use syntax.program.{OnlyBuildsValue, Package, PackageModule, Problem}
 use syntax.tree.{Expression, Id}
 use typecheck.keeping.{gives_to_task, keeping_of, keeps, other_holder, reaches_task}
+use typecheck.single_owner.survey_module
 use typecheck.meanings.{
   ConditionBound,
   ConstantMeant,
@@ -38,6 +39,35 @@ use typecheck.type_forms.{NamedForm, OpenForm, Types, ValueForm, form_of, instan
 
 /// A module with its definitions checked, and what its state gathered for the package's checks.
 pub type CheckedModule = { pub placed: PackageModule, pub opened: Opened, pub state: State }
+
+/// The owned-by-default survey of the modules checked with `surveying` (IDEAS.md): each site as a problem.
+pub fn owned_survey(
+  known: Solver,
+  dependencies: []Package,
+  package_name: String,
+  modules: []CheckedModule,
+) -> []Problem {
+  if !modules.any(module -> module.state.surveying) {
+    return []
+  }
+  own := [module.placed for module in modules]
+  mut keeping := keeping_of(
+    types:    known.types,
+    meanings: known.meanings,
+    packages: dependencies + [Package { name: package_name, modules: own }],
+  )
+  mut problems: []Problem = []
+  for module in modules {
+    if module.state.surveying {
+      problems += survey_module(
+        mut keeping,
+        module:    module.placed,
+        positions: module.state.survey_positions,
+      )
+    }
+  }
+  problems
+}
 
 /// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), and that give a lambda capturing what can't cross tasks to a parameter its callee gives to a task (SPEC.md 9.6), each as a problem.
 pub fn kept_lends(

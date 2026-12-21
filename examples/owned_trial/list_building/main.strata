@@ -1,0 +1,31 @@
+//! A benchmark under one owner: lists of texts built, grown and handed on with `move`.
+
+use std.io.Console
+
+/// The texts of one round, each given to the list with `move`.
+fn round_texts(round: Int) -> []String {
+  mut texts: []String = []
+  for i in 0..200 {
+    text := f"item {round} {i}"
+    mut texts.push(move text)
+  }
+  move texts
+}
+
+/// The bytes of all the texts.
+fn total_bytes(texts: View[[]String]) -> Int {
+  mut total := 0
+  for text in texts.value {
+    total += Int(text.byte_len())
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  mut sum := 0
+  for round in 0..2000 {
+    texts := round_texts(round)
+    sum += total_bytes(texts: texts)
+  }
+  console.print(f"{sum}")
+}

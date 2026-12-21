@@ -1,0 +1,40 @@
+//! A benchmark under one owner: a tree of sums rewritten into a new tree, the old one given away with `move`.
+
+use std.io.Console
+
+/// A tree of sums over numbers.
+type Tree =
+  | Leaf(Int)
+  | Sum { left: Tree, right: Tree }
+
+/// A full tree of `depth` levels.
+fn built(depth, start: Int) -> Tree {
+  if depth == 0 {
+    return Leaf(start)
+  }
+  Sum { left: built(depth: depth - 1, start), right: built(depth: depth - 1, start: start + 1) }
+}
+
+/// The tree with each leaf doubled.
+fn doubled(tree: Tree) -> Tree {
+  match tree {
+    Leaf(number) => Leaf(number * 2),
+    Sum { left, right } => Sum { left: doubled(tree: move left), right: doubled(tree: move right) },
+  }
+}
+
+/// The sum of the leaves.
+fn total(tree: View[Tree]) -> Int {
+  match tree.value {
+    Leaf(number) => number,
+    Sum { left, right } => total(tree: left) + total(tree: right),
+  }
+}
+
+fn main(cap console: Console) {
+  mut tree := built(depth: 14, start: 1)
+  for _ in 0..20 {
+    tree = doubled(tree: move tree)
+  }
+  console.print(f"{total(tree: tree)}")
+}

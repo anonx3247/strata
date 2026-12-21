@@ -620,6 +620,12 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         return expression(site, part: content, place)
       }
       match value.form {
+        RecordLiteral { base: None, fields: [only] } => if is_core(site, key: named, name: "View") {
+          return expression(site, part: placed(written: only.value, start: part.start), place)
+        },
+        _ => (),
+      }
+      match value.form {
         RecordLiteral { base: None, fields: [only] } => match only.value.form {
           Allocated { .. } => return expression(
             site,
@@ -737,7 +743,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ) for element in placed_in_order(items: elements, start: part.start)],
       closing: "]",
     ),
-    FieldAccess { record, field } => if lends_owned(site, field) {
+    FieldAccess { record, field } => if lends_owned(site, record, field) {
       postfix_base(site, part: placed(written: record, start: part.start), place)
     } else {
       Sequence(
@@ -2274,18 +2280,30 @@ fn operand_unchecked(
 /// Whether an expression is an `Owned` lent as its value (`lends_owned`): its text is the `Owned` itself, whose type is the one to write.
 fn is_owned_lent(site: Site, written: Expression) -> Bool {
   match written.form {
-    FieldAccess { field, .. } => lends_owned(site, field),
+    FieldAccess { record, field } => lends_owned(site, record, field),
     _ => false,
   }
 }
 
-/// Whether a field is the `value` of a wrapper that reads through as its `T` (`Owned`, `Frozen`, `Arc`), read outside its module: written as the wrapper itself.
-fn lends_owned(site: Site, field: Id) -> Bool {
+/// Whether a field is the `value` of a wrapper that reads through as its `T` (`Owned`, `Frozen`, `Arc`), read outside its module: written as the wrapper itself. A `View`'s is written: `for` and `match` don't read through it.
+fn lends_owned(site: Site, record: Expression, field: Id) -> Bool {
   path := key_path(site, key: field)
-  path.package == "core"
+  !is_view(site, type_: record.type_)
+    && path.package == "core"
     && (path.path == ["memory"] || path.path == ["allocator"])
     && site.module.path != path
     && name_of_key(site, key: field) == "value"
+}
+
+/// Whether a stored type is core's `View`.
+fn is_view(site: Site, type_: Expression?) -> Bool {
+  match type_ {
+    Some(found) => match found.form {
+      TypeApplication { generic, .. } => is_core_global(site, written: generic, name: "View"),
+      _ => is_core_global(site, written: found, name: "View"),
+    },
+    None => false,
+  }
 }
 
 fn field_name(site: Site, field: Id) -> String {
