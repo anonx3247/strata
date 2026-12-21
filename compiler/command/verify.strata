@@ -145,8 +145,10 @@ use verification.obligation.walk.{
   proof_is_auto,
 }
 use storage.store.PackageFiles
+use backend.llvm.spent.spent
 use storage.hashes.{folder_hash, key_names}
 use package.tree_store.all_decoded
+use package.reach.decoded_for
 use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
@@ -918,8 +920,10 @@ pub fn verify_packages(
   }
   table := modules_of(packages)
   run_key_names := key_names(packages)
+  spent("key_names")
   to_stable := stable_texts_of(names: run_key_names, table)
   from_stable := inverted(texts: to_stable)
+  spent("stable texts")
   solver_path := find_solver(given, cap disk, cap process) except problem {
     if options.rung == Some(Static) {
       ""
@@ -976,6 +980,7 @@ pub fn verify_packages(
   mut cache_changed := kept_entries.keys().any(key -> !to_stable.contains(key))
     || kept_definitions.keys().any(key -> !to_stable.contains(key))
   mut walk := start_walk(packages, hashing: keeps, names: run_key_names)
+  spent("start_walk")
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
       say(quiet, cap console, line)
@@ -1001,6 +1006,7 @@ pub fn verify_packages(
   }
   provable_ones := provable(walk, package)
   supporting := laws_relied_on(mut walk, placed: provable_ones, selector)
+  spent("provable+relied")
   mut wanted_ones: []Placed = []
   for placed in provable_ones {
     if wanted_by(selector, name: shown_name(walk, placed))
@@ -1033,6 +1039,7 @@ pub fn verify_packages(
   }
   end_walks := end_facts(mut walk, settings, roots, workers, cap disk, cap process, cap system)
   facts := end_walks.facts
+  spent("end_facts")
   mut pending: []Pending = []
   mut to_walk: []usize = []
   for placed in placed_ones {
@@ -1733,7 +1740,8 @@ pub fn verify_packages(
   if runs > 0 && options.rung is None && !given.contains("--scripts") {
     mut open: []Target = []
     mut harmless: Set[String] = Set {}
-    for key in sealed_functions(packages) {
+    whole := all_decoded(packages) or packages
+    for key in sealed_functions(whole) {
       mut harmless.insert(key_text(key, table))
     }
     for target in targets {
@@ -1768,9 +1776,9 @@ pub fn verify_packages(
     mut found := match files.last() {
       Some(own) => if open.len() > 0 {
         fuzz(
-          packages,
-          files:   own,
-          targets: open,
+          packages: whole,
+          files:    own,
+          targets:  open,
           runs,
           seed,
           limit: case_limit(given),
@@ -1785,7 +1793,7 @@ pub fn verify_packages(
       },
       None => [],
     }
-    for binding in packages {
+    for binding in whole {
       if !binding.binding {
         continue
       }
@@ -1793,7 +1801,7 @@ pub fn verify_packages(
       binding_files := files.find(each -> each.name == binding.name) or continue
       if promised.len() > 0 {
         found += fuzz(
-          packages: packages.filter(each -> each.name != package.name && each.name != binding.name)
+          packages: whole.filter(each -> each.name != package.name && each.name != binding.name)
             + [binding],
           files:    binding_files,
           targets:  promised,
@@ -2528,7 +2536,10 @@ fn kept_translator(
     },
   }
   base = Some(library.copy())
-  with_strings(t: translator_from(packages, library))
+  spent("library")
+  made_translator := with_strings(t: translator_from(packages, library))
+  spent("translator")
+  made_translator
 }
 
 /// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
@@ -2803,9 +2814,12 @@ pub fn command(
   cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
-  loaded := command_line.load(options, cap disk, cap process) except messages {
+  selector := selector_of(with_rung_names(options.rest))
+  lazy := selector is Some && !options.rest.contains("--assumed")
+  loaded := command_line.load(options, lazy, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
   }
+  spent("load")
   hashed := match options.values.get("--hash") {
     Some(part) => match hashed_part(part) {
       Some(found) => Some(found),
@@ -2830,8 +2844,20 @@ pub fn command(
     },
     None => (),
   }
+  packages := match selector {
+    Some(selected) => if lazy {
+      decoded_for(packages: loaded.packages, selector: selected) or {
+        console.print("a store entry does not read back")
+        return 1
+      }
+    } else {
+      loaded.packages
+    },
+    None => loaded.packages,
+  }
+  spent("decoded")
   verify_packages(
-    packages:  loaded.packages,
+    packages,
     files:     loaded.files,
     folder:    options.folder,
     arguments: options.rest,
