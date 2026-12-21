@@ -220,7 +220,7 @@ pub fn expression_text(names: Dict[Id, String], expression: Expression) -> Strin
 fn number_text(_value: LiteralNumber) -> String {
   match _value {
     Small(number) => f"{number}",
-    Large(_) => "large",
+    Large { .. } => "large",
   }
 }
 

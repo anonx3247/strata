@@ -861,6 +861,20 @@ impl FlatDecode for u64 {
   }
 }
 
+/// An s64: its two's complement bits in one word.
+impl FlatEncode for s64 {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_word(mut writer, word: u64.wrapped(self.to_int()))
+  }
+}
+
+impl FlatDecode for s64 {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    word := take_word(mut reader)!
+    Ok(s64.wrapped(word.to_int()))
+  }
+}
+
 /// A whole number: a field of variable size, its sign then its magnitude, since a number may need the whole word.
 impl FlatEncode for Int {
   fn put_field(self, mut writer: PayloadWriter) {
@@ -1076,8 +1090,15 @@ impl FlatEncode for LiteralNumber {
         put_word(mut writer, word: 0)
         value.put_field(mut writer)
       },
-      Large(bytes) => {
-        put_word(mut writer, word: 1)
+      Large { bytes, negative } => {
+        put_word(
+          mut writer,
+          word: if negative {
+            2
+          } else {
+            1
+          },
+        )
         bytes.put_field(mut writer)
       },
     }
@@ -1093,7 +1114,7 @@ impl FlatDecode for LiteralNumber {
       Small(taken(mut reader)!)
     } else {
       bytes := taken(mut reader)!
-      Large(bytes)
+      Large { bytes, negative: place == 2 }
     }
     close_read(mut reader)
     Ok(number)

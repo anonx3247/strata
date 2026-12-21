@@ -58,7 +58,7 @@ pub fn identity_of(_type: Expression) -> TypeIdentity {
     },
     Local { binder } => LocalIdentity { binder },
     KnownType { binder } => KnownIdentity { binder },
-    Integer { value: Small(number) } => SmallIntegerIdentity { value: number },
+    Integer { value: Small(number) } => SmallIntegerIdentity { value: Int(number) },
     _ => UnknownType,
   }
 }

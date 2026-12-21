@@ -44,6 +44,7 @@ use syntax.tree.{
   TupleElement,
   Text,
   Large,
+  number_value,
   Block,
   If,
   Match,
@@ -705,7 +706,7 @@ fn integer_range(t: Translator, type_: Expression) -> (Int, Int)? {
     Global { key } => machine_range(qualified(t, key)),
     TypeApplication { generic, arguments } => match (generic.form, arguments.get(0)) {
       (Global { key }, Some(argument)) => match argument.form {
-        Integer { value: Small(width) } => width_range(name: qualified(t, key), width),
+        Integer { value: Small(width) } => width_range(name: qualified(t, key), width: Int(width)),
         _ => None,
       },
       _ => None,
@@ -4706,14 +4707,8 @@ fn list_call(
 fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
   match e.form {
     Integer { value: number } => match number {
-      Small(small) => Number(small),
-      Large(bytes) => {
-        mut total := 0
-        for byte in bytes.reversed() {
-          total = total * 256 + Int(byte)
-        }
-        Number(total)
-      },
+      Small(small) => Number(Int(small)),
+      Large { .. } => Number(number_value(number)),
     },
     Text { value: text } => {
       string_key := core_key(index: t.index, name: "core:text.String") or {
@@ -8176,7 +8171,7 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
         }
         made_of(mut t, f, pattern, position: member.position, parts: [])
       },
-      Integer { value: Small(number) } => Literal { number },
+      Integer { value: Small(number) } => Literal { number: Int(number) },
       _ => unsupported("a literal pattern that is no atom and no natural number"),
     },
     NamedPattern { named, inner } => {
@@ -9528,7 +9523,7 @@ fn refinements(
     TypeApplication { generic, arguments } => {
       width := match arguments.get(0) {
         Some(argument) => match argument.form {
-          Integer { value: Small(number) } => Some(number),
+          Integer { value: Small(number) } => Some(Int(number)),
           _ => None,
         },
         None => None,

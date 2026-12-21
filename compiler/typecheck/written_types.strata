@@ -19,6 +19,7 @@ use syntax.tree.{
   Refinement,
   SelfType,
   Small,
+  literal_number,
   SumType,
   TupleType,
   TypeApplication,
@@ -329,9 +330,9 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
     WrittenInteger { value } => match value {
       Small(number) => Typed {
         expression: value_node(mut state, position, form: Integer { value }),
-        type_: type_for(mut state.solver.types, form: ValueForm { value: number }),
+        type_: type_for(mut state.solver.types, form: ValueForm { value: Int(number) }),
       },
-      Large(_) => refuse(
+      Large { .. } => refuse(
         mut state,
         position,
         message: "a value argument is too large for any value parameter's type",
@@ -561,7 +562,11 @@ fn arithmetic_argument(
       Some(value) => {
         state.next_node = before
         return Typed {
-          expression: value_node(mut state, position, form: Integer { value: Small(value) }),
+          expression: value_node(
+            mut state,
+            position,
+            form: Integer { value: literal_number(value) },
+          ),
           type_: type_for(mut state.solver.types, form: ValueForm { value }),
         }
       },

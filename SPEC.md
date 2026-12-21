@@ -1054,7 +1054,7 @@ Every expression has a type, which is itself an expression, in its field `type_`
 type Expression =
   // literals
   | Integer { value: LiteralNumber }
-  | Decimal { digits: LiteralNumber, exponent: s32 }
+  | Decimal { digits: LiteralNumber, exponent: s64 }
   | Text { value: String }
   // names
   | Local { binder: NodeIndex }
@@ -1124,7 +1124,7 @@ with {
   type_: Option[Expression],
 }
 
-type LiteralNumber = | Small(u64) | Large([..]u8)
+type LiteralNumber = | Small(s64) | Large { bytes: [..]u8, negative: Bool }
 
 type Target =
   | Static { definition: Id, written_as: Option[Id] }
@@ -1138,7 +1138,7 @@ type RaceArm = { supervised_: Bool, task: Expression, binding: Option[Pattern], 
 ```
 
 Literals:
-- A `LiteralNumber` is a natural number. `Small` holds it when it is below 2^64, so most literals take one word and no allocation. `Large` holds a larger one as its bytes, least significant first, with no trailing zero byte.
+- A `LiteralNumber` is an integer, and each integer has one form. `Small` holds it when it fits `s64`, so most literals take one word and no allocation. `Large` holds any other as its magnitude's bytes, least significant first, with no trailing zero byte, and its sign. The lexer reads only naturals, so it gives `Large` from 2^63 up, never negative; a value computed while compiling (a type's value argument, section 6.7) may be negative.
 - `Integer` holds the literal's value, with no sign. `-1` is the call `Neg.neg(1)`. Checking that a literal fits its type (section 6.4) reads `-` and the literal together: `-128` fits `s8`, though `128` alone doesn't.
 - `Decimal` is the exact value `digits × 10^exponent`, with no trailing zero in `digits` (`1.50` is `{ digits: 15, exponent: -1 }`); zero is `{ digits: 0, exponent: 0 }`. No float is ever stored: a decimal is exact.
 - `Text` holds valid UTF-8. An f-string is stored as calls (section 2).
@@ -1191,7 +1191,7 @@ Unfinished code:
 
 ```strata
 law one_form(n: LiteralNumber)
-  holds n is Large ==> value_of(n) >= 2 ** 64
+  holds n is Large ==> value_of(n) < -(2 ** 63) || value_of(n) >= 2 ** 63
 
 law types_end(e: Expression)
   holds (e.type_ == None) == (e == Global { key: core.Type })

@@ -586,7 +586,7 @@ fn stored_type(
     KnownType { binder } => GenericForm { index: position_in(within, binder) },
     AnyValue => AnyValueForm,
     Integer { value } => match value {
-      Small(number) => ValueForm { value: number },
+      Small(number) => ValueForm { value: Int(number) },
       _ => TupleForm { elements: [] },
     },
     SelfType => return within.self_type or type_for(mut _types, form: TupleForm { elements: [] }),

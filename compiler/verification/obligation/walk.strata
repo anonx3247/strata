@@ -590,7 +590,7 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
 /// The value of a constant written as an integer literal, or the negation of one.
 fn written_integer(walk: Walk, written: Expression) -> Int? {
   match written.form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     Call { target: Static { definition, .. }, arguments } => if arguments.len() == 1
       && name_of(index: walk.logic.index, key: definition) == "neg"
       && key_text(definition, table: walk.logic.index.table).starts_with("core:") {
@@ -5503,17 +5503,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
   node := node_at(expression, start)
   match expression.form {
     Integer { value } => match value {
-      Small(number) => integer(terms: mut walk.logic.terms, value: number),
-      tree.Large(bytes) => {
-        mut number := 0
-        mut place := bytes.len().to_int() - 1
-        while place >= 0
-          decreases place + 1 {
-          number = number * 256 + Int(bytes[place])
-          place -= 1
-        }
-        integer(terms: mut walk.logic.terms, value: number)
-      },
+      Small(number) => integer(terms: mut walk.logic.terms, value: Int(number)),
+      tree.Large { .. } => integer(terms: mut walk.logic.terms, value: tree.number_value(value)),
     },
     tree.Text { value } => {
       bytes := value.bytes()
@@ -7870,7 +7861,7 @@ fn vector_type_lanes(walk: Walk, type_: Expression) -> (IntegerKind?, Int)? {
   }
   lanes := match arguments.get(1) {
     Some(given) => match given.form {
-      Integer { value: Small(number) } => number,
+      Integer { value: Small(number) } => Int(number),
       _ => 128 / width,
     },
     None => 128 / width,

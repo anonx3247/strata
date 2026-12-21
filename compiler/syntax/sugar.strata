@@ -1,6 +1,6 @@
 //! The builders of sugar: one per sugar form of SPEC.md section 2, each giving the core form its table states.
 
-use syntax.tree.{ParameterMode, Plain, Mutable, Small}
+use syntax.tree.{ParameterMode, Plain, Mutable, literal_number}
 use syntax.written.{
   WrittenExpression,
   WrittenExpressionForm,
@@ -193,7 +193,9 @@ pub fn name_or_integer(position: usize, text: String) -> WrittenExpression {
             },
           },
         ),
-        items: [expression(position, form: WrittenInteger { value: Small(spelling.width) })],
+        items: [
+          expression(position, form: WrittenInteger { value: literal_number(spelling.width) }),
+        ],
       },
     ),
     None => name(position, text),

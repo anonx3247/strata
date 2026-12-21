@@ -109,6 +109,8 @@ use syntax.tree.{
   LiteralNumber,
   Small,
   Large,
+  is_canonical_number,
+  number_value,
   ParameterMode,
   Plain,
   Mutable,
@@ -549,15 +551,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
         fail(mut writer, message: "a decimal's digits end in a zero")
       }
       put_number(mut writer, number: digits)
-      if exponent < -2147483648 || exponent > 2147483647 {
-        fail(mut writer, message: "a decimal's exponent does not fit 32 bits")
-        put(mut writer, value: 0)
-      } else {
-        match s64(exponent) {
-          Ok(word) => put_word(mut writer, word: zigzag(word)),
-          Err(_) => put(mut writer, value: 0),
-        }
-      }
+      put_word(mut writer, word: zigzag(exponent))
     },
     Text { value } => {
       put_head(mut writer, tag, typed)
@@ -817,41 +811,32 @@ pub fn write_type_entry(mut writer: Writer, stored: Expression) {
 
 /// Writes a literal number.
 fn put_number(mut writer: Writer, number: LiteralNumber) {
+  if !is_canonical_number(number) {
+    fail(mut writer, message: "a large number fits s64 or ends with a zero byte")
+  }
   match number {
     Small(value) => {
       put(mut writer, value: 0)
-      put(mut writer, value)
+      put_word(mut writer, word: zigzag(value))
     },
-    Large(content) => {
-      put(mut writer, value: 1)
-      if !is_large(content) {
-        fail(mut writer, message: "a large number is below 2^64 or ends with a zero byte")
-      }
-      put_bytes_words(mut writer, content)
+    Large { bytes, negative } => {
+      put(
+        mut writer,
+        value: if negative {
+          2
+        } else {
+          1
+        },
+      )
+      put_bytes_words(mut writer, content: bytes)
     },
   }
 }
 
-/// Whether bytes are a `Large` number in its one form: 2^64 or more, no
-/// zero byte at the most significant end.
-pub fn is_large(_number: []u8) -> Bool {
-  _number.len() > 8 && _number[_number.len() - 1] != 0
-}
-
-/// Whether a literal number is a multiple of ten above zero.
+/// Whether a literal number is a multiple of ten other than zero.
 pub fn ends_in_zero(_number: LiteralNumber) -> Bool {
-  match _number {
-    Small(value) => value != 0 && value % 10 == 0,
-    Large(content) => {
-      mut remainder := 0
-      mut index := content.len()
-      while index > 0 {
-        index -= 1
-        remainder = (remainder * 256 + Int(content[index])) % 10
-      }
-      remainder == 0
-    },
-  }
+  value := number_value(_number)
+  value != 0 && value % 10 == 0
 }
 
 /// Writes a text in full.
