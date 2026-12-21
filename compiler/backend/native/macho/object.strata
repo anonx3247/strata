@@ -25,10 +25,9 @@ pub type ObjectSymbol = {
   pub external: Bool,
 }
 
-/// A compact unwind entry: the routine whose code starts at byte `start` of the code, `length` bytes long, under the symbol `symbol`, with its frame's encoding; for a routine with landing pads, the symbols of its personality routine and of its exception table.
+/// A compact unwind entry: the routine under the symbol `symbol`, `length` bytes long, with its frame's encoding; for a routine with landing pads, the symbols of its personality routine and of its exception table.
 pub type UnwindEntry = {
   pub symbol:          u32,
-  pub start:           u32,
   pub length:          u32,
   pub encoding:        u32,
   pub personality:     u32?,
@@ -174,7 +173,7 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   mut out.append(contents.exception_tables)
   padded(mut out, length: first_section + unwind_start)
   for entry in contents.unwind {
-    words(mut out, values: [u64(entry.start)], width: 8)
+    words(mut out, values: [0], width: 8)
     words(mut out, values: [u64(entry.length), u64(entry.encoding)], width: 4)
     words(mut out, values: [0, 0], width: 8)
   }

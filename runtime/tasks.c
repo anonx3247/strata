@@ -2014,16 +2014,6 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
-  if (strata_heap != n->heap->pages) {
-    // it ended in a heap not its own (core.memory's `heap_switched`): the `Mutex` it holds is poisoned, and its waiters, woken by its closed sender, panic. A `Mutex`'s own heap names its cell; for one of a site's heaps (core.pages' `site_heap`), the task's own heap names it
-    word *cell = (word *)((word *)strata_heap)[HEAP_MUTEX_CELL];
-    if (!cell) cell = (word *)((word *)n->heap->pages)[HEAP_MUTEX_CELL];
-    if (cell) {
-      __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
-      end_close((End *)cell[MUTEX_SENDER]);
-    }
-    strata_heap_set(n->heap->pages);
-  }
   // the values held are closed first, the latest first: a close may still send, read or write; its routine lets go of its entry and the count it held
   for (;;) {
     End *latest = NULL;
@@ -2107,6 +2097,17 @@ static void task_stop(Task *me) {
     me->unwinding.exception_class = 0x5354524154410000ull;
     me->unwinding.exception_cleanup = NULL;
     _Unwind_ForcedUnwind(&me->unwinding, strata_unwind_stop, me);
+  }
+  Now *n = now();
+  if (strata_heap != n->heap->pages) {
+    // it stops in a heap not its own (core.memory's `heap_switched`): the `Mutex` it holds is poisoned, and its waiters, woken by its closed sender, panic; before anything it holds is dropped, as its closure may hold the `Mutex` and so its heap. A `Mutex`'s own heap names its cell; for one of a site's heaps (core.pages' `site_heap`), the task's own heap names it
+    word *cell = (word *)((word *)strata_heap)[HEAP_MUTEX_CELL];
+    if (!cell) cell = (word *)((word *)n->heap->pages)[HEAP_MUTEX_CELL];
+    if (cell) {
+      __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
+      end_close((End *)cell[MUTEX_SENDER]);
+    }
+    strata_heap_set(n->heap->pages);
   }
   me->stopping = 1;
   me->selecting = 0;

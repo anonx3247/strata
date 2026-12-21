@@ -1,0 +1,18 @@
+//! A `Mutex` moved into a task whose `lock` body panics: the `Mutex` is poisoned before the task lets go of what it captured, the `Mutex` among it, and each unwound frame lets go of what it held (SPEC.md 9.2).
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  total := mutex(1)
+  first: Bool = scope {
+    task: Task[Int ! Panic] = supervised spawn total.lock(mut count -> {
+      count += 1
+      if count > 1 {
+        panic("the body panics")
+      }
+      count
+    })
+    await task is Err(_)
+  }
+  console.print(f"caught: {first}")
+}
