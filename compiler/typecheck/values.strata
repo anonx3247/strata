@@ -639,6 +639,9 @@ pub fn made_member_entry(
   applied := settled(mut state.solver, type_: type_here)
   members := match form_of(state.solver.types, type_: applied) {
     NamedForm { key, arguments } => {
+      if member_meaning(state.solver.meanings, key) is Some(_) {
+        return member_named(mut state, members: [applied], name)
+      }
       apply_type_function(mut state, position, function: key, arguments)
       match state.solver.meanings.made.get(applied)? {
         SumShape { members } => members,
@@ -648,6 +651,11 @@ pub fn made_member_entry(
     SumForm { members } => members,
     _ => return None,
   }
+  member_named(mut state, members, name)
+}
+
+/// The made member named `name` among `members`.
+fn member_named(mut state: State, members: []TypeId, name: String) -> Entry? {
   for member in members {
     match form_of(state.solver.types, type_: member) {
       NamedForm { key: member_key, .. } => match member_meaning(

@@ -1,0 +1,29 @@
+//! A made member matched after a record arm: `Unwrapped` names the member `Shown[s64]` makes, not the one `Wrapped` declares.
+
+type Wrapped =
+  | Unwrapped
+  | Again(Wrapped)
+
+/// A number or none, its members made here: one of them named as a member of `Wrapped`.
+type Shown[T] = Sum {
+  members: [],
+  made: [
+    Member {
+      name: "Number",
+      kind: RecordKind { fields: [Field { name: "value", type_: T, public: true }] },
+    },
+    Member { name: "Unwrapped", kind: AtomKind },
+  ],
+}
+
+fn weight(shown: Shown[s64]) -> s64 {
+  match shown {
+    Number { value } => value,
+    Unwrapped => 10,
+  }
+}
+
+fn main() {
+  _ := weight(shown: Unwrapped)
+  _ := Again(Unwrapped)
+}
