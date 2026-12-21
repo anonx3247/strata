@@ -9489,7 +9489,7 @@ fn made_member_tags(l: Lowering, made_sum: Expression) -> []Int {
 /// Where a made member's texts and integers are among its value's words (word 0 its tag), which a `Flat` keeps in columns of their own; `other` when another counted value is in it, which it keeps whole.
 type ColumnSlots = { texts: []usize, integers: []usize, other: Bool }
 
-/// `ColumnSlots` of each member of a made sum, in its members' order: every member `other` for a sum not held in place.
+/// `ColumnSlots` of each member of a made sum, in its members' order, at the slots its values are built with (`payload_type`, `member_slots`): every member `other` for a sum not held in place.
 fn member_columns(mut l: Lowering, made_sum: Expression, held: usize) -> []ColumnSlots {
   made := match l.index.made.get(identity_of(made_sum)) {
     Some(MadeSum { made, .. }) => made,
@@ -9501,44 +9501,32 @@ fn member_columns(mut l: Lowering, made_sum: Expression, held: usize) -> []Colum
   mut found: []ColumnSlots = []
   for member in made {
     mut slots := ColumnSlots { texts: [], integers: [], other: false }
-    match member.payload {
-      Some(payload) => match payload.form {
-        RecordType { fields, .. } => {
-          placed := declared_slots(mut l, fields)
-          mut position: usize = 0
-          for field in fields {
-            add_column_slot(
-              mut l,
-              mut slots,
-              type_: field.type_,
-              placed: placed.get(position) or whole_slot(position + 1),
-            )
-            position += 1
-          }
-        },
-        TupleType { elements } => {
-          placed := element_slots(mut l, elements)
-          mut position: usize = 0
-          for element in elements {
-            add_column_slot(
-              mut l,
-              mut slots,
-              type_: element,
-              placed: placed.get(position) or whole_slot(position + 1),
-            )
-            position += 1
-          }
-        },
-        _ => add_column_slot(mut l, mut slots, type_: payload, placed: whole_slot(1)),
-      },
-      None => {
-        types := [field.type_ for field in member.fields or []]
-        placed := record_slots(mut l, types)
+    payload := payload_type(index: l.index, type_: made_sum, key: member.id) or unknown_type()
+    match payload.form {
+      RecordType { fields, .. } => {
+        types := [field.type_ for field in fields]
+        placed := member_slots(mut l, record: made_sum, member: member.id, types)
         mut position: usize = 0
         for type_ in types {
           add_column_slot(mut l, mut slots, type_, placed: placed.get(position) or whole_slot(position + 1))
           position += 1
         }
+      },
+      TupleType { elements } => {
+        placed := element_slots(mut l, elements)
+        mut position: usize = 0
+        for element in elements {
+          add_column_slot(
+            mut l,
+            mut slots,
+            type_: element,
+            placed: placed.get(position) or whole_slot(position + 1),
+          )
+          position += 1
+        }
+      },
+      _ => if member.payload is Some(_) || member.fields is Some(_) {
+        add_column_slot(mut l, mut slots, type_: payload, placed: whole_slot(1))
       },
     }
     mut found.push(slots)

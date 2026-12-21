@@ -24,7 +24,7 @@ use collections.{
   WORDS_AHEAD,
   push_ahead,
 }
-use runtime.{retain, lent, runtime_load, word_of, value_of}
+use runtime.{lent, runtime_load, word_of, value_of}
 
 /// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
@@ -705,14 +705,10 @@ impl[T, Kept] Flat[T, Kept] {
       texts_from := word_of(self.texts.len())
       integers_from := word_of(self.integers.len())
       for at in 0..texts_in(node) {
-        text := text_in(node, at)
-        retain(text)
-        mut self.texts.push(text)
+        mut self.texts.push(text_in(node, at))
       }
       for at in 0..integers_in(node) {
-        integer := integer_in(node, at)
-        retain(integer)
-        mut self.integers.push(integer)
+        mut self.integers.push(integer_in(node, at))
       }
       start := add_payload(mut self.words, node, width, texts_from, integers_from)
       Node { head: kind | width << 16 | IN_WORDS, payload: start }
