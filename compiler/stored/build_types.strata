@@ -1,6 +1,7 @@
 //! The build's types: one table of every module's types, each placed type's id, and substitution worked out once per type and bindings.
 
 use syntax.tree.{
+  TypeIndex,
   Expression,
   Hole,
   Integer,
@@ -97,7 +98,7 @@ pub fn types_of_packages(packages: []Package) -> Types {
       }
       mut ids: []NodeId = list_with_room(room: placed.types.len())
       for type_ in placed.types {
-        mut ids.push(appended_type(mut nodes, type_: Expression { ...type_, place: 0 }))
+        mut ids.push(appended_type(mut nodes, type_))
       }
       module_ids[module] = ids
     }
@@ -110,18 +111,9 @@ pub fn types_of_packages(packages: []Package) -> Types {
   }
 }
 
-/// The id of a type by its place (`Expression.place`), when it has one: a lookup, no walk.
-pub fn id_of_place(types: Types, place: u64) -> NodeId? {
-  if place == 0 {
-    return None
-  }
-  module := usize(place >> 32)
-  index := usize((place & 4294967295) - 1)
-  if module < types.module_ids.len() && index < types.module_ids[module].len() {
-    types.module_ids[module][index]
-  } else {
-    None
-  }
+/// The id of the type at a place of a module's types: a lookup, no walk.
+pub fn id_of_place(types: Types, module_id: u32, place: TypeIndex) -> NodeId? {
+  types.module_ids.get(usize(module_id))?.get(usize(place.value))
 }
 
 /// An overlay on `types` with nothing added.
@@ -579,12 +571,6 @@ fn small_number_of(types: Types, overlay: TypesOverlay, type_: NodeId) -> Int? {
 
 /// The id of a type written as an expression, as the task sees it: its place's when it has one, else interned over the overlay.
 pub fn id_over(types: Types, mut overlay: TypesOverlay, type_: Expression) -> NodeId {
-  match id_of_place(types, place: type_.place) {
-    Some(placed) => {
-      return placed
-    },
-    None => {},
-  }
   shallow := shallow_node(type_)
   mut ids: []NodeId = list_with_room(room: shallow.parts.len())
   for part in shallow.parts {

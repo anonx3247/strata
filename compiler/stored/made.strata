@@ -15,7 +15,7 @@ use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members, module_at}
 use stored.identity.identity_of
 use stored.evaluate.{Evaluated, made_type_once, is_type_function_value, Unevaluated}
-use syntax.tree.{TypeDefinition, path_of}
+use syntax.tree.{TypeDefinition, path_of, type_tree}
 
 /// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
 pub fn with_made_types(index: Index) -> Index {
@@ -23,9 +23,10 @@ pub fn with_made_types(index: Index) -> Index {
     return index
   }
   mut pending: []Expression = []
-  for module in index.modules.values() {
+  for (number, module) in index.modules.items() {
+    types := index.types.get(number) or []
     for definition in module.definitions {
-      applications_in(index, node: DefinitionNode(definition), found: mut pending)
+      applications_in(index, types, node: DefinitionNode(definition), found: mut pending)
     }
   }
   mut unmade: []Unmade = []
@@ -65,21 +66,22 @@ pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade)
           MadeRecord(fields) => {
             for field in fields {
               mut made.names.insert(key: field.id, value: field.name)
-              applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
+              applications_in(index: made, types: [], node: ExpressionNode(field.type_), found: mut pending)
             }
           },
           MadeSum { members, made: made_members } => {
             for member in members {
-              applications_in(index: made, node: ExpressionNode(member), found: mut pending)
+              applications_in(index: made, types: [], node: ExpressionNode(member), found: mut pending)
             }
             for member in made_members {
               mut made.made_owners.insert(key: member.id, value: applied)
               for field in member.fields or [] {
-                applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
+                applications_in(index: made, types: [], node: ExpressionNode(field.type_), found: mut pending)
               }
               match member.payload {
                 Some(inner) => applications_in(
                   index: made,
+                  types: [],
                   node:  ExpressionNode(inner),
                   found: mut pending,
                 ),
@@ -111,41 +113,41 @@ fn has_type_functions(index: Index) -> Bool {
   })
 }
 
-/// Adds to `found` each type function applied under a node, its arguments known (no type parameter among them), the types written on its expressions included.
-fn applications_in(index: Index, node: Node, mut found: []Expression) {
+/// Adds to `found` each type function applied under a node, its arguments known (no type parameter among them), the types of its expressions (places in `types`) included.
+fn applications_in(index: Index, types: []Expression, node: Node, mut found: []Expression) {
   match node {
     ExpressionNode(expression) => {
       if is_made_application(index, expression) {
         mut found.push(expression)
       }
-      match expression.type_ {
-        Some(declared) => applications_in(index, node: ExpressionNode(declared), mut found),
+      match type_tree(types, place: expression.type_) {
+        Some(declared) => applications_in(index, types, node: ExpressionNode(declared), mut found),
         None => (),
       }
     },
     _ => (),
   }
   for child in children(node) {
-    applications_in(index, node: child, mut found)
+    applications_in(index, types, node: child, mut found)
   }
 }
 
-/// Adds to `found` each type function applied under a node, whatever its arguments: in generic code, to be made once the type parameters are known.
-pub fn open_applications_in(index: Index, node: Node, mut found: []Expression) {
+/// Adds to `found` each type function applied under a node, whatever its arguments, the types of its expressions (places in `types`) included: in generic code, to be made once the type parameters are known.
+pub fn open_applications_in(index: Index, types: []Expression, node: Node, mut found: []Expression) {
   match node {
     ExpressionNode(expression) => {
       if applies_type_function(index, expression) {
         mut found.push(expression)
       }
-      match expression.type_ {
-        Some(declared) => open_applications_in(index, node: ExpressionNode(declared), mut found),
+      match type_tree(types, place: expression.type_) {
+        Some(declared) => open_applications_in(index, types, node: ExpressionNode(declared), mut found),
         None => (),
       }
     },
     _ => (),
   }
   for child in children(node) {
-    open_applications_in(index, node: child, mut found)
+    open_applications_in(index, types, node: child, mut found)
   }
 }
 
