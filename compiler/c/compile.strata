@@ -1,0 +1,2233 @@
+//! The C compiler: one pass over a preprocessed C file, straight to an LLVM module. It shares nothing with Strata's compiler but LLVM, so it shows what compiling costs without the language.
+
+use c.tokens.{
+  CAbove,
+  CAmpersand,
+  CAmpersandAssign,
+  CAndAnd,
+  CArrow,
+  CAssign,
+  CAtLeast,
+  CAtMost,
+  CAttribute,
+  CBang,
+  CBangEqual,
+  CBar,
+  CBarAssign,
+  CBelow,
+  CBool,
+  CBreak,
+  CCaret,
+  CCaretAssign,
+  CCase,
+  CChar,
+  CCloseBrace,
+  CCloseBracket,
+  CCloseParenthesis,
+  CColon,
+  CComma,
+  CContinue,
+  CDefault,
+  CDo,
+  CDot,
+  CDoubleWord,
+  CEllipsis,
+  CElse,
+  CEnd,
+  CEnum,
+  CEqualEqual,
+  CExtern,
+  CFloatToken,
+  CFloatWord,
+  CFor,
+  CGeneric,
+  CGoto,
+  CIf,
+  CIgnored,
+  CInt,
+  CInt128,
+  CIntegerToken,
+  CLeftAssign,
+  CLong,
+  CMinus,
+  CMinusAssign,
+  CMinusMinus,
+  CNameToken,
+  COpenBrace,
+  COpenBracket,
+  COpenParenthesis,
+  COrOr,
+  CPercent,
+  CPercentAssign,
+  CPlus,
+  CPlusAssign,
+  CPlusPlus,
+  CQuestion,
+  CReturn,
+  CRightAssign,
+  CSemicolon,
+  CShiftLeftMark,
+  CShiftRightMark,
+  CShort,
+  CSigned,
+  CSizeof,
+  CSlash,
+  CSlashAssign,
+  CStar,
+  CStarAssign,
+  CStatic,
+  CStaticAssert,
+  CStructWord,
+  CSwitch,
+  CTextToken,
+  CTilde,
+  CTokenKind,
+  CTypedefWord,
+  CTypeof,
+  CUnion,
+  CUnsigned,
+  CVoid,
+  CWhile,
+  c_tokens,
+}
+use c.state.{
+  ArrayType,
+  BOOLEAN,
+  CHAR,
+  CMember,
+  CType,
+  Compiler,
+  Constant,
+  DOUBLE,
+  FLOAT,
+  FunctionType,
+  INT,
+  INT128,
+  LONG,
+  OpenSwitch,
+  Operand,
+  PointerType,
+  RecordType,
+  Target,
+  TypeName,
+  UNSIGNED,
+  UNSIGNED_LONG,
+  USHORT,
+  VOID,
+  Variable,
+  VoidType,
+  advance,
+  array_of,
+  begin,
+  bind,
+  bind_tag,
+  block,
+  case_added,
+  close_scope,
+  common_types,
+  constant_float,
+  constant_value,
+  expect,
+  expect_name,
+  first_types,
+  flow_into,
+  function_deleted,
+  global_replaced,
+  is_float,
+  is_used,
+  kind,
+  kind_ahead,
+  kind_of,
+  llvm_signature,
+  llvm_type,
+  made_variable,
+  name_text,
+  new_type,
+  open_scope,
+  packed_constant,
+  pointer_to,
+  problem,
+  signature,
+  switch_on,
+  taken,
+  type_at,
+}
+use c.values.{
+  assigned,
+  bytes_after,
+  called,
+  cleared,
+  combined,
+  common_type,
+  converted,
+  copied,
+  declared_function,
+  known,
+  promoted,
+  read,
+  slot,
+  truth,
+}
+use backend.llvm.llvm_c.{
+  ExternalLinkage,
+  InternalLinkage,
+  LlvmBlock,
+  LlvmContext,
+  LlvmModule,
+  LlvmValue,
+  PrivateLinkage,
+  append_block,
+  array_type,
+  branch,
+  builder_in,
+  call,
+  constant_array,
+  constant_bytes,
+  constant_global,
+  constant_integer,
+  dispose_builder,
+  external_global,
+  function_in,
+  function_named,
+  jump,
+  module_in,
+  parameter,
+  position_at_end,
+  return_nothing,
+  return_value,
+  set_linkage,
+  store,
+  zeros,
+}
+
+/// What a declaration's first words say: a type, and where its names go.
+type Specifiers = { type_: usize, typedef: Bool, external: Bool, static_: Bool }
+
+/// A declared name (None in a cast or a prototype), its type, the parameters' names when a function's, and the symbol an `asm` label gives.
+type Declared = { name: usize?, type_: usize, parameters: []usize?, label: String? }
+
+/// One value of an initializer: where it goes, its type, and the width of the bit-field it is.
+type Written = { offset: usize, value: Operand, type_: usize, first_bit: usize, bit_count: usize }
+
+/// Whether the token `offset` ahead starts a declaration.
+fn starts_type(c: Compiler, offset: usize) -> Bool {
+  match kind_ahead(c, offset) {
+    CVoid | CChar | CShort | CInt | CLong | CFloatWord | CDoubleWord | CSigned | CUnsigned | CBool | CStructWord | CUnion | CEnum | CTypedefWord | CExtern | CStatic | CIgnored | CAttribute | CInt128 | CTypeof => true,
+    CNameToken => c.symbols.get(c.tokens.numbers.item(c.at + offset)) is Some(TypeName { .. }),
+    _ => false,
+  }
+}
+
+/// Passes a parenthesis and all it holds.
+fn pass_group(mut c: Compiler) {
+  mut depth := 0
+  while kind(c) != CEnd {
+    if kind(c) == COpenParenthesis {
+      depth += 1
+    } else if kind(c) == CCloseParenthesis {
+      depth -= 1
+    }
+    c.at += 1
+    if depth == 0 {
+      return
+    }
+  }
+}
+
+/// Passes qualifiers and attributes; the symbol the last `asm` label names.
+fn pass_attributes(mut c: Compiler) -> String? {
+  mut label: String? = None
+  while kind(c) == CIgnored || kind(c) == CAttribute {
+    if kind(c) == CAttribute {
+      c.at += 1
+      if kind(c) == CIgnored {
+        c.at += 1
+      }
+      if kind_ahead(c, offset: 1) == CTextToken {
+        mut bytes: []u8 = []
+        mut at := c.at + 1
+        while (c.tokens.kinds.get(at) or CEnd) == CTextToken {
+          mut bytes.append(c.tokens.texts.item(c.tokens.numbers.item(at)))
+          at += 1
+        }
+        label = text_of_bytes(bytes.drop(1)) except Some("")
+      }
+      pass_group(mut c)
+    } else {
+      c.at += 1
+    }
+  }
+  label
+}
+
+fn specifiers(mut c: Compiler) -> Specifiers ! String {
+  mut made := Specifiers { type_: INT, typedef: false, external: false, static_: false }
+  mut found: usize? = None
+  mut base := CInt
+  mut unsigned := false
+  mut words := 0
+  mut longs := 0
+  while starts_type(c, offset: 0) {
+    word := kind(c)
+    match word {
+      CIgnored | CAttribute => {
+        _ := pass_attributes(mut c)
+        continue
+      },
+      CTypedefWord => {
+        made.typedef = true
+      },
+      CExtern => {
+        made.external = true
+      },
+      CStatic => {
+        made.static_ = true
+      },
+      CNameToken => {
+        if found is Some(_) || words > 0 {
+          break
+        }
+        match c.symbols.get(c.tokens.numbers.item(c.at)) {
+          Some(TypeName { type_ }) => {
+            found = Some(type_)
+          },
+          _ => {},
+        }
+      },
+      CStructWord | CUnion => {
+        c.at += 1
+        found = Some(record(mut c, union: word == CUnion)!)
+        continue
+      },
+      CEnum => {
+        c.at += 1
+        found = Some(enumeration(mut c)!)
+        continue
+      },
+      CTypeof => {
+        c.at += 1
+        found = Some(type_or_expression(mut c)!)
+        continue
+      },
+      CInt128 => {
+        found = Some(INT128)
+      },
+      CUnsigned => {
+        unsigned = true
+        words += 1
+      },
+      CLong => {
+        longs += 1
+        words += 1
+      },
+      CInt | CSigned => {
+        words += 1
+      },
+      _ => {
+        base = word
+        words += 1
+      },
+    }
+    c.at += 1
+  }
+  made.type_ = match found {
+    Some(type_) => type_,
+    None => {
+      signed := match base {
+        CVoid => VOID,
+        CBool => BOOLEAN,
+        CChar => CHAR,
+        CShort => 4,
+        CFloatWord => FLOAT,
+        CDoubleWord => DOUBLE,
+        _ => if longs > 0 {
+          LONG
+        } else {
+          INT
+        },
+      }
+      if unsigned {
+        signed + 1
+      } else {
+        signed
+      }
+    },
+  }
+  made
+}
+
+/// The type in parentheses, or that of the expression there, whose code is left where nothing runs it.
+fn type_or_expression(mut c: Compiler) -> usize ! String {
+  if kind(c) == COpenParenthesis && starts_type(c, offset: 1) {
+    c.at += 1
+    named := type_name(mut c)!
+    expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+    return named
+  }
+  after := block(c)
+  jump(builder: c.builder, target: after)
+  begin(c, block: block(c))
+  found := unary(mut c)!
+  flow_into(c, block: after)
+  found.type_
+}
+
+fn type_name(mut c: Compiler) -> usize ! String {
+  base := specifiers(mut c)!
+  declarator(mut c, base: base.type_)!.type_
+}
+
+/// A struct or union after its word.
+fn record(mut c: Compiler, union: Bool) -> usize ! String {
+  _ := pass_attributes(mut c)
+  tag: usize? = if kind(c) == CNameToken {
+    advance(mut c)
+  } else {
+    None
+  }
+  _ := pass_attributes(mut c)
+  opens := kind(c) == COpenBrace
+  known_tag := match tag {
+    Some(name) => c.tags.get(name),
+    None => None,
+  }
+  reuses := match known_tag {
+    Some(before) => !opens || !type_at(c, type_: before).complete && bound_here(c, name: tag or 0),
+    None => false,
+  }
+  made := if reuses {
+    known_tag or 0
+  } else {
+    new := new_type(mut c, type_: CType { kind: RecordType, union, complete: false })
+    match tag {
+      Some(name) => bind_tag(mut c, name, type_: new),
+      None => {},
+    }
+    new
+  }
+  if !taken(mut c, wanted: COpenBrace) {
+    return made
+  }
+  mut members: []CMember = []
+  mut bit: usize = 0
+  mut size: usize = 0
+  mut alignment: usize = 1
+  while !taken(mut c, wanted: CCloseBrace) {
+    if taken(mut c, wanted: CSemicolon) {
+      continue
+    }
+    base := specifiers(mut c)!
+    mut more := true
+    if kind(c) == CSemicolon {
+      held := type_at(c, type_: base.type_)
+      if held.kind == RecordType {
+        start := if union {
+          0
+        } else {
+          rounded(value: (bit + 7) / 8, to: held.alignment)
+        }
+        mut members.push(CMember { name: 0, named: false, type_: base.type_, offset: start })
+        alignment = alignment.max(held.alignment)
+        size = size.max(start + held.size)
+        bit = size * 8
+      }
+      more = false
+    }
+    while more {
+      declared := declarator(mut c, base: base.type_)!
+      held := type_at(c, type_: declared.type_)
+      if taken(mut c, wanted: CColon) {
+        written_width := constant(mut c)!
+        width := usize(written_width) except 0
+        unit := held.size * 8
+        if width == 0 {
+          bit = rounded(value: bit, to: unit)
+        } else {
+          if union {
+            bit = 0
+          }
+          if bit / unit.max(1) != (bit + width - 1) / unit.max(1) {
+            bit = rounded(value: bit, to: unit)
+          }
+          match declared.name {
+            Some(name) => {
+              mut members.push(
+                CMember {
+                  name,
+                  named: true,
+                  type_: declared.type_,
+                  offset: bit / unit.max(1) * held.size,
+                  first_bit: bit % unit.max(1),
+                  bit_count: width,
+                },
+              )
+              alignment = alignment.max(held.alignment)
+            },
+            None => {},
+          }
+          bit += width
+          size = size.max((bit + 7) / 8)
+        }
+      } else {
+        start := if union {
+          0
+        } else {
+          rounded(value: (bit + 7) / 8, to: held.alignment)
+        }
+        mut members.push(
+          CMember { name: declared.name or 0, named: true, type_: declared.type_, offset: start },
+        )
+        alignment = alignment.max(held.alignment)
+        size = size.max(start + held.size)
+        bit = (start + held.size) * 8
+      }
+      _ := pass_attributes(mut c)
+      more = taken(mut c, wanted: CComma)
+    }
+    expect(mut c, wanted: CSemicolon, shown: ";")!
+  }
+  _ := pass_attributes(mut c)
+  c.types[made] = CType {
+    kind: RecordType,
+    size: rounded(value: size, to: alignment),
+    alignment,
+    members,
+    union,
+  }
+  made
+}
+
+/// Whether a tag was bound in the innermost scope.
+fn bound_here(c: Compiler, name: usize) -> Bool {
+  start := c.scopes.last() or { return true }
+  (start..c.undo.len()).any(at -> {
+    (tag, bound, _, _) := c.undo.item(at)
+    tag && bound == name
+  })
+}
+
+/// `value` rounded up to a multiple of `to`.
+fn rounded(value, to: usize) -> usize {
+  unit := to.max(1)
+  (value + unit - 1) / unit * unit
+}
+
+/// An enum after its word, its constants bound: `unsigned int` unless one is negative.
+fn enumeration(mut c: Compiler) -> usize ! String {
+  _ := pass_attributes(mut c)
+  tag: usize? = if kind(c) == CNameToken {
+    advance(mut c)
+  } else {
+    None
+  }
+  mut type_ := UNSIGNED
+  if taken(mut c, wanted: CColon) {
+    type_ = specifiers(mut c)!.type_
+  }
+  if !taken(mut c, wanted: COpenBrace) {
+    return Ok(
+      match tag {
+        Some(name) => c.tags.get(name) or type_,
+        None => type_,
+      },
+    )
+  }
+  mut value := 0
+  while !taken(mut c, wanted: CCloseBrace) {
+    name := expect_name(mut c)!
+    _ := pass_attributes(mut c)
+    if taken(mut c, wanted: CAssign) {
+      value = constant(mut c)!
+    }
+    if value < 0 && type_ == UNSIGNED {
+      type_ = INT
+    }
+    bind(mut c, name, symbol: Constant { value })
+    value += 1
+    _ := taken(mut c, wanted: CComma)
+  }
+  _ := pass_attributes(mut c)
+  match tag {
+    Some(name) => bind_tag(mut c, name, type_),
+    None => {},
+  }
+  type_
+}
+
+/// A declarator around the type `base`.
+fn declarator(mut c: Compiler, base: usize) -> Declared ! String {
+  _ := pass_attributes(mut c)
+  mut type_ := base
+  while taken(mut c, wanted: CStar) {
+    type_ = pointer_to(mut c, type_)
+    _ := pass_attributes(mut c)
+  }
+  inner_follows := kind(c) == COpenParenthesis
+    && (kind_ahead(c, offset: 1) == CStar
+      || kind_ahead(c, offset: 1) == COpenParenthesis
+      || kind_ahead(c, offset: 1) == CIgnored
+      || kind_ahead(c, offset: 1) == CAttribute
+      || kind_ahead(c, offset: 1) == COpenBracket
+      || kind_ahead(c, offset: 1) == CNameToken && !starts_type(c, offset: 1))
+  if inner_follows {
+    opening := c.at
+    pass_group(mut c)
+    outer := suffix(mut c, type_)!
+    end := c.at
+    c.at = opening + 1
+    inner := declarator(mut c, base: outer.type_)!
+    c.at = end
+    return Declared {
+      ...inner,
+      parameters: if inner.parameters.len() > 0 {
+        inner.parameters
+      } else {
+        outer.parameters
+      },
+      label: outer.label,
+    }
+  }
+  name: usize? = if kind(c) == CNameToken {
+    advance(mut c)
+  } else {
+    None
+  }
+  Declared { ...suffix(mut c, type_)!, name }
+}
+
+/// The arrays and parameters after a declarator's name.
+fn suffix(mut c: Compiler, type_: usize) -> Declared ! String {
+  mut made := Declared { name: None, type_, parameters: [], label: None }
+  if taken(mut c, wanted: COpenBracket) {
+    _ := pass_attributes(mut c)
+    _ := taken(mut c, wanted: CStatic)
+    _ := pass_attributes(mut c)
+    if kind(c) == CStar && kind_ahead(c, offset: 1) == CCloseBracket {
+      c.at += 1
+    }
+    complete := kind(c) != CCloseBracket
+    count := if complete {
+      length := constant(mut c)!
+      usize(length) except { return problem(c, message: "a negative length") }
+    } else {
+      0
+    }
+    expect(mut c, wanted: CCloseBracket, shown: "]")!
+    inner := suffix(mut c, type_)!
+    return Declared { ...inner, type_: array_of(mut c, inner: inner.type_, count, complete) }
+  }
+  if taken(mut c, wanted: COpenParenthesis) {
+    mut parameters: []usize = []
+    mut variadic := false
+    mut complete := true
+    if kind(c) == CVoid && kind_ahead(c, offset: 1) == CCloseParenthesis {
+      c.at += 1
+    } else if kind(c) == CCloseParenthesis {
+      complete = false
+    }
+    open_scope(mut c)
+    while kind(c) != CCloseParenthesis {
+      if taken(mut c, wanted: CEllipsis) {
+        variadic = true
+        break
+      }
+      if !starts_type(c, offset: 0) {
+        return problem(c, message: "expected a parameter's type")
+      }
+      base := specifiers(mut c)!
+      given := declarator(mut c, base: base.type_)!
+      held := type_at(c, type_: given.type_)
+      mut parameters.push(match held.kind {
+        ArrayType => pointer_to(mut c, type_: held.inner),
+        FunctionType => pointer_to(mut c, type_: given.type_),
+        _ => given.type_,
+      })
+      mut made.parameters.push(given.name)
+      if !taken(mut c, wanted: CComma) {
+        break
+      }
+    }
+    close_scope(mut c)
+    expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+    made.type_ = new_type(
+      mut c,
+      type_: CType { kind: FunctionType, size: 1, inner: type_, parameters, variadic, complete },
+    )
+  }
+  made.label = pass_attributes(mut c)
+  made
+}
+
+/// The value of a constant expression.
+fn constant(mut c: Compiler) -> Int ! String {
+  found := conditional(mut c)!
+  match found.known {
+    Some(value) => value,
+    None => problem(c, message: "expected an integer constant"),
+  }
+}
+
+fn expression(mut c: Compiler) -> Operand ! String {
+  mut found := assignment(mut c)!
+  while taken(mut c, wanted: CComma) {
+    next := assignment(mut c)!
+    found = read(mut c, operand: next)
+  }
+  found
+}
+
+/// The operator of a compound assignment.
+fn compound_operator(_kind: CTokenKind) -> CTokenKind? {
+  Some(
+    match _kind {
+      CPlusAssign => CPlus,
+      CMinusAssign => CMinus,
+      CStarAssign => CStar,
+      CSlashAssign => CSlash,
+      CPercentAssign => CPercent,
+      CAmpersandAssign => CAmpersand,
+      CBarAssign => CBar,
+      CCaretAssign => CCaret,
+      CLeftAssign => CShiftLeftMark,
+      CRightAssign => CShiftRightMark,
+      _ => return None,
+    },
+  )
+}
+
+fn assignment(mut c: Compiler) -> Operand ! String {
+  left := conditional(mut c)!
+  if kind(c) == CAssign {
+    c.at += 1
+    if !left.place {
+      return problem(c, message: "an assignment to what is no place")
+    }
+    right := assignment(mut c)!
+    return assigned(mut c, place: left, value: right)
+  }
+  operator := compound_operator(kind(c)) or { return left }
+  c.at += 1
+  right := assignment(mut c)!
+  changed(mut c, place: left, operator, amount: right)
+}
+
+/// `place` given what it holds `operator` `by`; the value it then holds.
+fn changed(
+  mut c: Compiler,
+  place: Operand,
+  operator: CTokenKind,
+  amount: Operand,
+) -> Operand ! String {
+  if !place.place {
+    return problem(c, message: "a change of what is no place")
+  }
+  before := read(mut c, operand: place)
+  given := read(mut c, operand: amount)
+  after := combined(c, operator, left: before, right: given)!
+  assigned(mut c, place, value: after)
+}
+
+/// A read operand whose value is an integer, a float or a pointer branched on.
+fn branch_on(mut c: Compiler, condition: Operand, then, otherwise: LlvmBlock) {
+  given := read(mut c, operand: condition)
+  branch(builder: c.builder, condition: truth(c, operand: given), then, otherwise)
+}
+
+fn conditional(mut c: Compiler) -> Operand ! String {
+  condition := binary_from(mut c, level: 0)!
+  if !taken(mut c, wanted: CQuestion) {
+    return condition
+  }
+  then := block(c)
+  otherwise := block(c)
+  after := block(c)
+  then_end := block(c)
+  branch_on(mut c, condition, then, otherwise)
+  begin(c, block: then)
+  first_place := expression(mut c)!
+  first := read(mut c, operand: first_place)
+  jump(builder: c.builder, target: then_end)
+  expect(mut c, wanted: CColon, shown: ":")!
+  begin(c, block: otherwise)
+  second_place := conditional(mut c)!
+  second := read(mut c, operand: second_place)
+  first_kind := kind_of(c, type_: first.type_)
+  second_kind := kind_of(c, type_: second.type_)
+  type_ := if first_kind == RecordType || first_kind == VoidType {
+    first.type_
+  } else if second_kind == VoidType {
+    VOID
+  } else if first_kind == PointerType && second_kind == PointerType {
+    if type_at(c, type_: first.type_).inner == VOID {
+      second.type_
+    } else {
+      first.type_
+    }
+  } else if first_kind == PointerType {
+    first.type_
+  } else if second_kind == PointerType {
+    second.type_
+  } else {
+    common_type(left: first.type_, right: second.type_)
+  }
+  if type_ == VOID {
+    flow_into(c, block: after)
+    begin(c, block: then_end)
+    jump(builder: c.builder, target: after)
+    begin(c, block: after)
+    return Operand { type_, value: first.value }
+  }
+  record_value := kind_of(c, type_) == RecordType
+  held_type := if record_value {
+    pointer_to(mut c, type_)
+  } else {
+    type_
+  }
+  place := Operand { type_: held_type, value: slot(c, type_: held_type), place: true }
+  second_value := converted(c, operand: second, type_)
+  _ := assigned(mut c, place, value: Operand { ...second_value, type_: held_type, place: false })!
+  jump(builder: c.builder, target: after)
+  begin(c, block: then_end)
+  first_value := converted(c, operand: first, type_)
+  _ := assigned(mut c, place, value: Operand { ...first_value, type_: held_type, place: false })!
+  jump(builder: c.builder, target: after)
+  begin(c, block: after)
+  chosen := match condition.known {
+    Some(value) => if value != 0 {
+      first_value.known
+    } else {
+      second_value.known
+    },
+    None => None,
+  }
+  match chosen {
+    Some(value) => return known(c, value, type_),
+    None => {},
+  }
+  result := read(mut c, operand: place)
+  Operand { type_, value: result.value, place: record_value }
+}
+
+/// How tightly a binary operator holds, 0 for none.
+fn binding(_kind: CTokenKind) -> Int {
+  match _kind {
+    COrOr => 1,
+    CAndAnd => 2,
+    CBar => 3,
+    CCaret => 4,
+    CAmpersand => 5,
+    CEqualEqual | CBangEqual => 6,
+    CBelow | CAtMost | CAbove | CAtLeast => 7,
+    CShiftLeftMark | CShiftRightMark => 8,
+    CPlus | CMinus => 9,
+    CStar | CSlash | CPercent => 10,
+    _ => 0,
+  }
+}
+
+/// A chain of binary operators that hold tighter than `level`.
+fn binary_from(mut c: Compiler, level: Int) -> Operand ! String {
+  mut left := unary(mut c)!
+  while binding(kind(c)) > level {
+    operator := kind(c)
+    c.at += 1
+    if operator == CAndAnd || operator == COrOr {
+      left = short_circuit(mut c, left, operator)!
+      continue
+    }
+    first := read(mut c, operand: left)
+    right := binary_from(mut c, level: binding(operator))!
+    second := read(mut c, operand: right)
+    left = combined(c, operator, left: first, right: second)!
+  }
+  left
+}
+
+/// `left && …` or `left || …`, the right side run only when it decides.
+fn short_circuit(mut c: Compiler, left: Operand, operator: CTokenKind) -> Operand ! String {
+  both := operator == CAndAnd
+  more := block(c)
+  after := block(c)
+  place := Operand { type_: INT, value: slot(c, type_: INT), place: true }
+  given := read(mut c, operand: left)
+  first := converted(c, operand: converted(c, operand: given, type_: BOOLEAN), type_: INT)
+  _ := assigned(mut c, place, value: first)!
+  if both {
+    branch_on(mut c, condition: first, then: more, otherwise: after)
+  } else {
+    branch_on(mut c, condition: first, then: after, otherwise: more)
+  }
+  begin(c, block: more)
+  right := binary_from(mut c, level: binding(operator))!
+  read_right := read(mut c, operand: right)
+  second := converted(c, operand: converted(c, operand: read_right, type_: BOOLEAN), type_: INT)
+  _ := assigned(mut c, place, value: second)!
+  flow_into(c, block: after)
+  match first.known {
+    Some(value) => if (value != 0) != both {
+      return known(c, value, type_: INT)
+    } else {
+      match second.known {
+        Some(decided) => return known(c, value: decided, type_: INT),
+        None => {},
+      }
+    },
+    None => {},
+  }
+  read(mut c, operand: place)
+}
+
+fn unary(mut c: Compiler) -> Operand ! String {
+  operator := kind(c)
+  match operator {
+    CPlusPlus | CMinusMinus => {
+      c.at += 1
+      place := unary(mut c)!
+      one := known(c, value: 1, type_: INT)
+      step: CTokenKind = if operator == CPlusPlus {
+        CPlus
+      } else {
+        CMinus
+      }
+      changed(mut c, place, operator: step, amount: one)
+    },
+    CPlus | CMinus | CTilde => {
+      c.at += 1
+      place := unary(mut c)!
+      value := read(mut c, operand: place)
+      type_ := promoted(value.type_)
+      if operator == CPlus {
+        converted(c, operand: value, type_)
+      } else if operator == CTilde {
+        combined(c, operator: CCaret, left: value, right: known(c, value: -1, type_: INT))
+      } else if is_float(c, type_) {
+        minus_zero := Operand {
+          type_,
+          value: constant_float(type_: llvm_type(c, type_), text: "-0.0"),
+        }
+        combined(c, operator: CMinus, left: minus_zero, right: value)
+      } else {
+        combined(c, operator: CMinus, left: known(c, value: 0, type_), right: value)
+      }
+    },
+    CBang => {
+      c.at += 1
+      place := unary(mut c)!
+      value := read(mut c, operand: place)
+      zero := if is_float(c, type_: value.type_) {
+        converted(c, operand: known(c, value: 0, type_: INT), type_: value.type_)
+      } else {
+        known(c, value: 0, type_: INT)
+      }
+      combined(c, operator: CEqualEqual, left: value, right: zero)
+    },
+    CStar => {
+      c.at += 1
+      place := unary(mut c)!
+      value := read(mut c, operand: place)
+      held := type_at(c, type_: value.type_)
+      if held.kind != PointerType {
+        return problem(c, message: "`*` of what is no pointer")
+      }
+      Operand { type_: held.inner, value: value.value, place: true }
+    },
+    CAmpersand => {
+      c.at += 1
+      place := unary(mut c)!
+      if !place.place || place.bit_count > 0 {
+        return problem(c, message: "`&` of what has no address")
+      }
+      Operand { type_: pointer_to(mut c, type_: place.type_), value: place.value }
+    },
+    CSizeof => {
+      alignment := c.source.byte_at(c.tokens.starts.item(c.at)) == 95
+      c.at += 1
+      measured := type_or_expression(mut c)!
+      held := type_at(c, type_: measured)
+      bytes := if alignment {
+        held.alignment
+      } else {
+        held.size
+      }
+      known(c, value: Int(bytes), type_: UNSIGNED_LONG)
+    },
+    COpenParenthesis => {
+      if !starts_type(c, offset: 1) {
+        return postfix(mut c)
+      }
+      c.at += 1
+      type_ := type_name(mut c)!
+      expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+      if kind(c) == COpenBrace {
+        made := literal(mut c, type_)!
+        return after_operand(mut c, start: made)
+      }
+      place := unary(mut c)!
+      value := read(mut c, operand: place)
+      converted(c, operand: value, type_)
+    },
+    _ => postfix(mut c),
+  }
+}
+
+/// A compound literal: a variable of its own, a global's outside a function.
+fn literal(mut c: Compiler, type_: usize) -> Operand ! String {
+  if !c.in_function {
+    return global_made(mut c, name: "", type_, internal: true)
+  }
+  variable_made(mut c, type_)
+}
+
+fn postfix(mut c: Compiler) -> Operand ! String {
+  first := primary(mut c)!
+  after_operand(mut c, start: first)
+}
+
+/// What follows an operand: calls, indexes, members, `++`.
+fn after_operand(mut c: Compiler, start: Operand) -> Operand ! String {
+  mut found := start
+  loop {
+    operator := kind(c)
+    match operator {
+      COpenBracket => {
+        c.at += 1
+        base := read(mut c, operand: found)
+        place := expression(mut c)!
+        index := read(mut c, operand: place)
+        expect(mut c, wanted: CCloseBracket, shown: "]")!
+        address := combined(c, operator: CPlus, left: base, right: index)!
+        found = Operand {
+          type_: type_at(c, type_: address.type_).inner,
+          value: address.value,
+          place: true,
+        }
+      },
+      COpenParenthesis => {
+        c.at += 1
+        callee := read(mut c, operand: found)
+        mut arguments: []Operand = []
+        while kind(c) != CCloseParenthesis {
+          given := assignment(mut c)!
+          mut arguments.push(read(mut c, operand: given))
+          if !taken(mut c, wanted: CComma) {
+            break
+          }
+        }
+        expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+        found = called(mut c, callee, arguments)!
+      },
+      CDot | CArrow => {
+        c.at += 1
+        name := expect_name(mut c)!
+        base := if operator == CArrow {
+          pointer := read(mut c, operand: found)
+          Operand {
+            type_: type_at(c, type_: pointer.type_).inner,
+            value: pointer.value,
+            place: true,
+          }
+        } else {
+          found
+        }
+        (member, offset) := member_named(c, type_: base.type_, name) or {
+          return problem(c, message: f"no member `{name_text(c, name)}`")
+        }
+        found = Operand {
+          type_: member.type_,
+          value: bytes_after(c, address: base.value, offset),
+          place: true,
+          first_bit: member.first_bit,
+          bit_count: member.bit_count,
+        }
+      },
+      CPlusPlus | CMinusMinus => {
+        c.at += 1
+        before := read(mut c, operand: found)
+        one := known(c, value: 1, type_: INT)
+        step: CTokenKind = if operator == CPlusPlus {
+          CPlus
+        } else {
+          CMinus
+        }
+        _ := changed(mut c, place: found, operator: step, amount: one)!
+        found = before
+      },
+      _ => return found,
+    }
+  }
+  found
+}
+
+/// The member `name` of a struct or union, in an anonymous one it holds too, and its offset.
+fn member_named(c: Compiler, type_, name: usize) -> (CMember, usize)? {
+  for member in type_at(c, type_).members {
+    if member.named {
+      if member.name == name {
+        return (member, member.offset)
+      }
+    } else {
+      match member_named(c, type_: member.type_, name) {
+        Some((found, offset)) => return (found, member.offset + offset),
+        None => {},
+      }
+    }
+  }
+  None
+}
+
+fn primary(mut c: Compiler) -> Operand ! String {
+  token := kind(c)
+  match token {
+    CIntegerToken => {
+      written := c.tokens.integers.item(advance(mut c))
+      value := written.value
+      type_ := if !written.unsigned && !written.long && value <= 2147483647 {
+        INT
+      } else if !written.long && (written.unsigned || written.based) && value <= 4294967295 {
+        UNSIGNED
+      } else if !written.unsigned && value <= 9223372036854775807 {
+        LONG
+      } else {
+        UNSIGNED_LONG
+      }
+      known(c, value, type_)
+    },
+    CFloatToken => {
+      written := c.tokens.floats.item(advance(mut c))
+      single := written.ends_with("f") || written.ends_with("F")
+      bare := if single || written.ends_with("l") || written.ends_with("L") {
+        written.slice(from: 0, to: written.byte_len() - 1)
+      } else {
+        written
+      }
+      type_ := if single {
+        FLOAT
+      } else {
+        DOUBLE
+      }
+      Operand { type_, value: constant_float(type_: llvm_type(c, type_), text: bare) }
+    },
+    CTextToken => {
+      number := joined_text(mut c)
+      text_operand(mut c, number)
+    },
+    COpenParenthesis => {
+      c.at += 1
+      if kind(c) == COpenBrace {
+        found := statements_value(mut c)!
+        expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+        return found
+      }
+      found := expression(mut c)!
+      expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+      found
+    },
+    CGeneric => generic(mut c),
+    CNameToken => {
+      name := advance(mut c)
+      match c.symbols.get(name) {
+        Some(Variable { operand }) => operand,
+        Some(Constant { value }) => known(c, value, type_: INT),
+        _ => {
+          spelled := name_text(c, name)
+          builtin(mut c, name: spelled)
+        },
+      }
+    },
+    _ => problem(c, message: "expected an expression"),
+  }
+}
+
+/// `_Generic`: the arm whose type is the value's.
+fn generic(mut c: Compiler) -> Operand ! String {
+  c.at += 1
+  expect(mut c, wanted: COpenParenthesis, shown: "(")!
+  given := assignment(mut c)!
+  wanted := read(mut c, operand: given)
+  mut chosen: Operand? = None
+  mut otherwise: Operand? = None
+  while taken(mut c, wanted: CComma) {
+    matches: Bool? = if taken(mut c, wanted: CDefault) {
+      None
+    } else {
+      named := type_name(mut c)!
+      same_type(c, left: named, right: wanted.type_)
+    }
+    expect(mut c, wanted: CColon, shown: ":")!
+    arm := assignment(mut c)!
+    match matches {
+      None => {
+        otherwise = Some(arm)
+      },
+      Some(true) => {
+        chosen = Some(arm)
+      },
+      Some(false) => {},
+    }
+  }
+  expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+  match (chosen, otherwise) {
+    (Some(arm), _) => arm,
+    (None, Some(arm)) => arm,
+    _ => problem(c, message: "no arm of `_Generic` has the type"),
+  }
+}
+
+fn same_type(c: Compiler, left, right: usize) -> Bool {
+  if left == right {
+    return true
+  }
+  first := type_at(c, type_: left)
+  second := type_at(c, type_: right)
+  first.kind == second.kind
+    && (first.kind == PointerType || first.kind == FunctionType || first.kind == ArrayType)
+    && first.count == second.count
+    && first.parameters.len() == second.parameters.len()
+    && same_type(c, left: first.inner, right: second.inner)
+    && first.parameters.zip(second.parameters).all(
+      pair -> same_type(c, left: pair.0, right: pair.1),
+    )
+}
+
+/// The compiler's own functions: those of `va_list`, and `__builtin_…` names that stand for the C library's.
+fn builtin(mut c: Compiler, name: String) -> Operand ! String {
+  if name == "__builtin_va_start"
+    || name == "__builtin_va_end"
+    || name == "__builtin_va_copy"
+    || name == "__builtin_va_arg" {
+    expect(mut c, wanted: COpenParenthesis, shown: "(")!
+    list := assignment(mut c)!
+    if name == "__builtin_va_arg" {
+      expect(mut c, wanted: CComma, shown: ",")!
+      type_ := type_name(mut c)!
+      expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+      by_address := kind_of(c, type_) == RecordType
+      before := read(mut c, operand: list)
+      next := bytes_after(c, address: before.value, offset: 8)
+      _ := assigned(mut c, place: list, value: Operand { ...before, value: next })!
+      place := Operand { type_, value: before.value, place: true }
+      if by_address {
+        held := Operand { ...place, type_: pointer_to(mut c, type_) }
+        pointer := read(mut c, operand: held)
+        return Operand { type_, value: pointer.value, place: true }
+      }
+      return read(mut c, operand: place)
+    }
+    if name == "__builtin_va_copy" {
+      expect(mut c, wanted: CComma, shown: ",")!
+      from := assignment(mut c)!
+      _ := assigned(mut c, place: list, value: from)!
+    } else if name == "__builtin_va_start" {
+      while kind(c) != CCloseParenthesis && kind(c) != CEnd {
+        c.at += 1
+      }
+      type_ := signature(result: c.common.void, parameters: [c.common.pointer], variadic: false)
+      _ := call(
+        builder: c.builder,
+        type_,
+        function:  declared_function(c, name: "llvm.va_start.p0", type_),
+        arguments: [list.value],
+      )
+    }
+    expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+    return Operand { type_: VOID, value: list.value }
+  }
+  plain := if name.starts_with("__builtin_") {
+    name.slice(from: 10, to: name.byte_len())
+  } else {
+    name
+  }
+  if kind(c) != COpenParenthesis {
+    return problem(c, message: f"the name `{name}` is not declared")
+  }
+  if plain == "bswap16" || plain == "bswap32" || plain == "bswap64" {
+    c.at += 1
+    given := assignment(mut c)!
+    value := read(mut c, operand: given)
+    expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+    (type_, spelled) := match plain {
+      "bswap16" => (USHORT, "llvm.bswap.i16"),
+      "bswap32" => (UNSIGNED, "llvm.bswap.i32"),
+      _ => (UNSIGNED_LONG, "llvm.bswap.i64"),
+    }
+    held := llvm_type(c, type_)
+    function_type := signature(result: held, parameters: [held], variadic: false)
+    return Operand {
+      type_,
+      value: call(
+        builder:   c.builder,
+        type_:     function_type,
+        function:  declared_function(c, name: spelled, type_: function_type),
+        arguments: [converted(c, operand: value, type_).value],
+      ),
+    }
+  }
+  if plain == "expect" {
+    c.at += 1
+    found := assignment(mut c)!
+    expect(mut c, wanted: CComma, shown: ",")!
+    _ := assignment(mut c)!
+    expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+    return found
+  }
+  for (number, text) in c.tokens.names.enumerate() {
+    if text == plain && plain != name {
+      match c.symbols.get(number) {
+        Some(Variable { operand }) => return operand,
+        _ => {},
+      }
+    }
+  }
+  implicit := new_type(
+    mut c,
+    type_: CType { kind: FunctionType, size: 1, inner: INT, complete: false },
+  )
+  function_operand(c, name: plain, type_: implicit)
+}
+
+/// The function `name` as an operand.
+fn function_operand(c: Compiler, name: String, type_: usize) -> Operand {
+  Operand { type_, value: declared_function(c, name, type_: llvm_signature(c, type_)), place: true }
+}
+
+/// Adjacent string literals as one text of the tokens'; its number.
+fn joined_text(mut c: Compiler) -> usize {
+  first := advance(mut c)
+  if kind(c) != CTextToken {
+    return first
+  }
+  mut bytes := c.tokens.texts.item(first)
+  while kind(c) == CTextToken {
+    mut bytes.append(c.tokens.texts.item(advance(mut c)))
+  }
+  mut c.tokens.texts.push(bytes)
+  c.tokens.texts.len() - 1
+}
+
+/// The constant bytes `bytes`.
+fn byte_constant(c: Compiler, bytes: []u8) -> LlvmValue {
+  match text_of_bytes(bytes) {
+    Ok(text) => constant_bytes(context: c.context, text),
+    Err(_) => constant_array(
+      element: c.common.byte,
+      values:  [constant_integer(integer: c.common.byte, value: Int(byte)) for byte in bytes],
+    ),
+  }
+}
+
+fn text_operand(mut c: Compiler, number: usize) -> Operand ! String {
+  bytes: []u8 = c.tokens.texts.item(number) + [0]
+  made := constant_global(
+    module:    c.module,
+    name:      ".text",
+    initial:   byte_constant(c, bytes),
+    linkage:   PrivateLinkage,
+    alignment: 1,
+    unnamed:   true,
+  )
+  Operand {
+    type_: array_of(mut c, inner: CHAR, count: bytes.len(), complete: true),
+    value: made,
+    place: true,
+    text: number,
+  }
+}
+
+/// The values an initializer gives a place of `type_` at `offset`, added to `into`; `pending` is an expression read already that starts it. Gives the length an array of none gets.
+fn initializer(
+  mut c: Compiler,
+  type_, offset: usize,
+  mut pending: Operand?,
+  mut into: []Written,
+  first_bit: usize = 0,
+  bit_count: usize = 0,
+) -> usize ! String {
+  held := type_at(c, type_)
+  if held.kind == ArrayType && type_at(c, type_: held.inner).size == 1 && pending is None {
+    braced := kind(c) == COpenBrace && kind_ahead(c, offset: 1) == CTextToken
+    if braced || kind(c) == CTextToken {
+      if braced {
+        c.at += 1
+      }
+      number := joined_text(mut c)
+      if braced {
+        _ := taken(mut c, wanted: CComma)
+        expect(mut c, wanted: CCloseBrace, shown: "}")!
+      }
+      bytes: []u8 = c.tokens.texts.item(number) + [0]
+      count := if held.complete {
+        held.count
+      } else {
+        bytes.len()
+      }
+      kept: []u8 = bytes.take(count)
+      mut into.push(
+        Written {
+          offset,
+          value: Operand { type_: held.inner, value: byte_constant(c, bytes: kept) },
+          type_: array_of(mut c, inner: held.inner, count: kept.len(), complete: true),
+          first_bit: 0,
+          bit_count: 0,
+        },
+      )
+      return count
+    }
+  }
+  if held.kind != ArrayType && held.kind != RecordType {
+    braced := pending is None && taken(mut c, wanted: COpenBrace)
+    given := match pending {
+      Some(found) => found,
+      None => assignment(mut c)!,
+    }
+    pending = None
+    held_value := read(mut c, operand: given)
+    value := converted(c, operand: held_value, type_)
+    mut into.push(Written { offset, value, type_, first_bit, bit_count })
+    if braced {
+      _ := taken(mut c, wanted: CComma)
+      expect(mut c, wanted: CCloseBrace, shown: "}")!
+    }
+    return 0
+  }
+  braced := pending is None && taken(mut c, wanted: COpenBrace)
+  if !braced && pending is None {
+    pending = Some(assignment(mut c)!)
+  }
+  match pending {
+    Some(given) => if held.kind == RecordType && kind_of(c, type_: given.type_) == RecordType {
+      pending = None
+      mut into.push(Written { offset, value: given, type_, first_bit: 0, bit_count: 0 })
+      return 0
+    },
+    None => {},
+  }
+  mut index: usize = 0
+  mut length: usize = 0
+  while !(braced && taken(mut c, wanted: CCloseBrace)) {
+    mut target := next_element(c, type_, index)
+    if braced && (kind(c) == CDot || kind(c) == COpenBracket) {
+      mut first := true
+      while kind(c) == CDot || kind(c) == COpenBracket {
+        (within, base) := if first {
+          (type_, 0)
+        } else {
+          match target {
+            Some(member) => (member.type_, member.offset),
+            None => return problem(c, message: "no such element"),
+          }
+        }
+        mut position: usize = 0
+        if taken(mut c, wanted: COpenBracket) {
+          written_position := constant(mut c)!
+          position = usize(written_position) except 0
+          expect(mut c, wanted: CCloseBracket, shown: "]")!
+        } else {
+          c.at += 1
+          name := expect_name(mut c)!
+          position = member_position(c, type_: within, name) or {
+            return problem(c, message: "no such member")
+          }
+          inside := type_at(c, type_: within).members.get(position)
+          anonymous := match inside {
+            Some(member) => !member.named,
+            None => false,
+          }
+          if anonymous {
+            c.at -= 2
+          }
+        }
+        if first {
+          index = position
+        }
+        target = match element_of(c, type_: within, index: position) {
+          Some(member) => Some(CMember { ...member, offset: base + member.offset }),
+          None => None,
+        }
+        first = false
+      }
+      _ := taken(mut c, wanted: CAssign)
+    }
+    element := target or {
+      if braced {
+        return problem(c, message: "more values than the type holds")
+      }
+      break
+    }
+    _ := initializer(
+      mut c,
+      type_:  element.type_,
+      offset: offset + element.offset,
+      mut pending,
+      mut into,
+      first_bit: element.first_bit,
+      bit_count: element.bit_count,
+    )!
+    index += 1
+    length = length.max(index)
+    if !braced
+      && (next_element(c, type_, index) is None
+        || kind(c) != CComma
+        || kind_ahead(c, offset: 1) == CCloseBrace
+        || kind_ahead(c, offset: 1) == CDot
+        || kind_ahead(c, offset: 1) == COpenBracket) {
+      break
+    }
+    if !taken(mut c, wanted: CComma) && braced {
+      expect(mut c, wanted: CCloseBrace, shown: "}")!
+      break
+    }
+  }
+  length
+}
+
+/// The place of the member `name`, or of the anonymous member that holds it.
+fn member_position(c: Compiler, type_, name: usize) -> usize? {
+  for (at, member) in type_at(c, type_).members.enumerate() {
+    if member.named && member.name == name
+      || !member.named && member_named(c, type_: member.type_, name) is Some(_) {
+      return at
+    }
+  }
+  None
+}
+
+/// The element `index` of an array, a struct or a union (its first only), as a member.
+fn element_of(c: Compiler, type_, index: usize) -> CMember? {
+  held := type_at(c, type_)
+  if held.kind == ArrayType {
+    if held.complete && index >= held.count {
+      return None
+    }
+    return CMember {
+      name: 0,
+      named: true,
+      type_: held.inner,
+      offset: index * type_at(c, type_: held.inner).size,
+    }
+  }
+  held.members.get(index)
+}
+
+/// The element an initializer fills after `index` others: a union has one.
+fn next_element(c: Compiler, type_, index: usize) -> CMember? {
+  if index > 0 && type_at(c, type_).union {
+    None
+  } else {
+    element_of(c, type_, index)
+  }
+}
+
+/// `type_`, or the array of `length` elements when it has no length.
+fn sized(mut c: Compiler, type_, length: usize) -> usize {
+  held := type_at(c, type_)
+  if held.kind == ArrayType && !held.complete {
+    array_of(mut c, inner: held.inner, count: length, complete: true)
+  } else {
+    type_
+  }
+}
+
+/// A local variable of `type_` given the initializer at the current token.
+fn variable_made(mut c: Compiler, type_: usize) -> Operand ! String {
+  held := type_at(c, type_)
+  if held.kind != ArrayType && held.kind != RecordType {
+    place := Operand { type_, value: slot(c, type_), place: true }
+    given := if kind(c) == COpenBrace {
+      c.at += 1
+      found := assignment(mut c)!
+      expect(mut c, wanted: CCloseBrace, shown: "}")!
+      found
+    } else {
+      assignment(mut c)!
+    }
+    _ := assigned(mut c, place, value: given)!
+    return place
+  }
+  mut written: []Written = []
+  mut pending: Operand? = None
+  length := initializer(mut c, type_, offset: 0, mut pending, into: mut written)!
+  settled := sized(mut c, type_, length)
+  place := Operand { type_: settled, value: slot(c, type_: settled), place: true }
+  cleared(c, address: place.value, size: type_at(c, type_: settled).size)
+  for each in written {
+    address := bytes_after(c, address: place.value, offset: each.offset)
+    if kind_of(c, type_: each.type_) == ArrayType {
+      store(builder: c.builder, value: each.value.value, address, alignment: 1)
+    } else {
+      _ := assigned(
+        mut c,
+        place: Operand {
+          type_: each.type_,
+          value: address,
+          place: true,
+          first_bit: each.first_bit,
+          bit_count: each.bit_count,
+        },
+        value: each.value,
+      )!
+    }
+  }
+  place
+}
+
+/// The constant a global holds from what its initializer gives.
+fn initial_value(c: Compiler, written: []Written, size: usize) -> LlvmValue ! String {
+  mut parts: []LlvmValue = []
+  mut at: usize = 0
+  mut index: usize = 0
+  ordered := written.sorted_by((left, right) -> left.offset < right.offset)
+  while index < ordered.len() {
+    first := ordered.item(index)
+    mut value := first.value
+    if !constant_value(value.value) || value.place && kind_of(c, type_: value.type_) == RecordType {
+      return problem(c, message: "a global's value that is not constant")
+    }
+    if first.bit_count > 0 {
+      mut whole := 0
+      while index < ordered.len() && ordered.item(index).offset == first.offset {
+        field := ordered.item(index)
+        low := (field.value.known or 0) & 2 ** field.bit_count.to_int() - 1
+        whole = whole | low << field.first_bit.to_int()
+        index += 1
+      }
+      value = known(c, value: whole, type_: first.type_)
+    } else {
+      while index + 1 < ordered.len()
+        && ordered.item(index + 1).offset == first.offset
+        && ordered.item(index + 1).type_ == first.type_ {
+        index += 1
+        value = ordered.item(index).value
+      }
+      index += 1
+    }
+    if first.offset > at {
+      mut parts.push(zeros(array_type(element: c.common.byte, count: Int(first.offset - at))))
+    }
+    mut parts.push(value.value)
+    at = first.offset + type_at(c, type_: first.type_).size
+  }
+  if size > at {
+    mut parts.push(zeros(array_type(element: c.common.byte, count: Int(size - at))))
+  }
+  packed_constant(context: c.context, values: parts)
+}
+
+/// A global `name` of `type_` given the initializer at the current token; a name of its own when `internal` and "".
+fn global_made(mut c: Compiler, name: String, type_: usize, internal: Bool) -> Operand ! String {
+  outside := c.in_function
+  c.in_function = false
+  mut written: []Written = []
+  mut pending: Operand? = None
+  length := initializer(mut c, type_, offset: 0, mut pending, into: mut written)!
+  c.in_function = outside
+  settled := sized(mut c, type_, length)
+  initial := initial_value(c, written, size: type_at(c, type_: settled).size)!
+  global_defined(mut c, name, type_: settled, initial, internal)
+}
+
+/// Defines a global with its constant `initial`, in place of one declared before under its name.
+fn global_defined(
+  mut c: Compiler,
+  name: String,
+  type_: usize,
+  initial: LlvmValue,
+  internal: Bool,
+) -> Operand {
+  c.made += 1
+  made := constant_global(
+    module: c.module,
+    name:   f"c.{c.made}",
+    initial,
+    linkage:   if internal {
+      InternalLinkage
+    } else {
+      ExternalLinkage
+    },
+    alignment: Int(type_at(c, type_).alignment.max(1)),
+    unnamed:   false,
+  )
+  made_variable(made)
+  Operand { type_, value: made, place: true }
+}
+
+/// One declaration and its `;`; a function's definition when `outside`.
+fn declaration(mut c: Compiler, outside: Bool) -> () ! String {
+  if taken(mut c, wanted: CStaticAssert) {
+    pass_group(mut c)
+    return expect(mut c, wanted: CSemicolon, shown: ";")
+  }
+  base := specifiers(mut c)!
+  if taken(mut c, wanted: CSemicolon) {
+    return ()
+  }
+  mut more := true
+  while more {
+    declared := declarator(mut c, base: base.type_)!
+    name := declared.name or { return problem(c, message: "expected a name") }
+    spelled := declared.label or name_text(c, name)
+    held := type_at(c, type_: declared.type_)
+    if base.typedef {
+      bind(mut c, name, symbol: TypeName { type_: declared.type_ })
+    } else if held.kind == FunctionType {
+      operand := function_operand(c, name: spelled, type_: declared.type_)
+      bind(mut c, name, symbol: Variable { operand })
+      takes_record := kind_of(c, type_: held.inner) == RecordType
+        || held.parameters.any(given -> kind_of(c, type_: given) == RecordType)
+      if takes_record {
+        mut c.by_struct.insert(spelled)
+      }
+      if kind(c) == COpenBrace && outside {
+        mut c.defined.insert(spelled)
+        if base.static_ {
+          set_linkage(global: operand.value, linkage: InternalLinkage)
+        }
+        return function_body(mut c, operand, parameters: declared.parameters)
+      }
+    } else if outside || base.static_ || base.external {
+      global_declaration(mut c, name, spelled, type_: declared.type_, base, outside)!
+    } else if taken(mut c, wanted: CAssign) {
+      if held.kind == ArrayType {
+        operand := variable_made(mut c, type_: declared.type_)!
+        bind(mut c, name, symbol: Variable { operand })
+      } else {
+        operand := Operand {
+          type_: declared.type_,
+          value: slot(c, type_: declared.type_),
+          place: true,
+        }
+        bind(mut c, name, symbol: Variable { operand })
+        given := if kind(c) == COpenBrace {
+          variable_made(mut c, type_: declared.type_)!
+        } else {
+          assignment(mut c)!
+        }
+        _ := assigned(mut c, place: operand, value: given)!
+      }
+    } else {
+      operand := Operand {
+        type_: declared.type_,
+        value: slot(c, type_: declared.type_),
+        place: true,
+      }
+      bind(mut c, name, symbol: Variable { operand })
+    }
+    more = taken(mut c, wanted: CComma)
+  }
+  expect(mut c, wanted: CSemicolon, shown: ";")
+}
+
+/// A global's name after its declarator. One that is only declared is an external global, replaced by its definition when that comes.
+fn global_declaration(
+  mut c: Compiler,
+  name: usize,
+  spelled: String,
+  type_: usize,
+  base: Specifiers,
+  outside: Bool,
+) -> () ! String {
+  before := if outside {
+    match c.symbols.get(name) {
+      Some(Variable { operand }) => Some(operand),
+      _ => None,
+    }
+  } else {
+    None
+  }
+  starts := kind(c) == CAssign
+  mut placed := match before {
+    Some(operand) => operand,
+    None => {
+      known_one := if base.external {
+        c.externals.get(spelled)
+      } else {
+        None
+      }
+      made := known_one or external_global(
+        module: c.module,
+        name:   if base.static_ {
+          "c.declared"
+        } else {
+          spelled
+        },
+        type_:  c.common.byte,
+      )
+      if base.external {
+        mut c.externals.insert(key: spelled, value: made)
+      }
+      Operand { type_, value: made, place: true }
+    },
+  }
+  if type_at(c, type_: placed.type_).size == 0 {
+    placed = Operand { ...placed, type_ }
+  }
+  bind(mut c, name, symbol: Variable { operand: placed })
+  if starts {
+    c.at += 1
+    made := global_made(mut c, name: spelled, type_, internal: base.static_)!
+    global_replaced(before: placed.value, after: made.value, name: spelled)
+    bind(mut c, name, symbol: Variable { operand: made })
+    mut c.tentative.remove(name)
+    mut c.externals.insert(key: spelled, value: made.value)
+  } else if !outside && base.static_ {
+    initial := zeros(llvm_type(c, type_))
+    made := global_defined(mut c, name: spelled, type_, initial, internal: true)
+    global_replaced(before: placed.value, after: made.value, name: spelled)
+    bind(mut c, name, symbol: Variable { operand: made })
+  } else if !base.external && !c.defined.contains(spelled) {
+    mut c.tentative.insert(key: name, value: base.static_)
+  }
+  if starts && outside {
+    mut c.defined.insert(spelled)
+  } else {
+    ()
+  }
+}
+
+/// A function's body: its parameters in slots, its statements, and a last return.
+fn function_body(mut c: Compiler, operand: Operand, parameters: []usize?) -> () ! String {
+  held := type_at(c, type_: operand.type_)
+  entry := append_block(context: c.context, function: operand.value)
+  position_at_end(builder: c.slots, block: entry)
+  body := append_block(context: c.context, function: operand.value)
+  begin(c, block: body)
+  gives_record := kind_of(c, type_: held.inner) == RecordType
+  outer := c.target
+  c.target = Target {
+    function: operand.value,
+    result: held.inner,
+    result_place: parameter(function: operand.value, index: 0),
+    labels: Dict {},
+    breaks: [],
+    continues: [],
+    switches: [],
+  }
+  c.in_function = true
+  open_scope(mut c)
+  mut at := if gives_record {
+    1
+  } else {
+    0
+  }
+  for (position, type_) in held.parameters.enumerate() {
+    given := parameter(function: operand.value, index: at)
+    at += 1
+    name := parameters.get(position) or None or continue
+    place := if kind_of(c, type_) == RecordType {
+      given
+    } else {
+      made := slot(c, type_)
+      store(
+        builder:   c.builder,
+        value:     given,
+        address:   made,
+        alignment: Int(type_at(c, type_).alignment),
+      )
+      made
+    }
+    bind(mut c, name, symbol: Variable { operand: Operand { type_, value: place, place: true } })
+  }
+  statement(mut c)!
+  close_scope(mut c)
+  return_zero(c)
+  jump(builder: c.slots, target: body)
+  c.in_function = false
+  c.target = outer
+  begin(c, block: c.scratch)
+  position_at_end(builder: c.slots, block: c.scratch)
+}
+
+/// The return at a body's end: 0, or nothing.
+fn return_zero(c: Compiler) {
+  result := kind_of(c, type_: c.target.result)
+  if result == VoidType || result == RecordType {
+    return_nothing(builder: c.builder)
+  } else {
+    return_value(builder: c.builder, value: zeros(llvm_type(c, type_: c.target.result)))
+  }
+}
+
+/// Ends the current block with a jump and begins one nothing reaches.
+fn leave_to(c: Compiler, target: LlvmBlock) {
+  jump(builder: c.builder, target)
+  begin(c, block: block(c))
+}
+
+/// The block of the label `name`.
+fn label(mut c: Compiler, name: usize) -> LlvmBlock {
+  match c.target.labels.get(name) {
+    Some(found) => found,
+    None => {
+      made := block(c)
+      mut c.target.labels.insert(key: name, value: made)
+      made
+    },
+  }
+}
+
+/// A condition in parentheses.
+fn condition(mut c: Compiler) -> Operand ! String {
+  expect(mut c, wanted: COpenParenthesis, shown: "(")!
+  found := expression(mut c)!
+  expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+  found
+}
+
+/// The statement a loop repeats, its `break` and `continue` going to `after` and `next`.
+fn loop_body(mut c: Compiler, after, next: LlvmBlock) -> () ! String {
+  mut c.target.breaks.push(after)
+  mut c.target.continues.push(next)
+  statement(mut c)!
+  _ := mut c.target.breaks.pop()
+  _ := mut c.target.continues.pop()
+  ()
+}
+
+fn statement(mut c: Compiler) -> () ! String {
+  _ := pass_attributes_before_statement(mut c)
+  word := kind(c)
+  if word == CNameToken && kind_ahead(c, offset: 1) == CColon {
+    name := advance(mut c)
+    c.at += 1
+    labelled := label(mut c, name)
+    flow_into(c, block: labelled)
+    return statement(mut c)
+  }
+  match word {
+    COpenBrace => {
+      c.at += 1
+      open_scope(mut c)
+      while kind(c) != CCloseBrace {
+        if kind(c) == CEnd {
+          return problem(c, message: "expected `}`")
+        }
+        labelled := kind(c) == CNameToken && kind_ahead(c, offset: 1) == CColon
+        if !labelled && starts_type(c, offset: 0) || kind(c) == CStaticAssert {
+          declaration(mut c, outside: false)!
+        } else {
+          statement(mut c)!
+        }
+      }
+      c.at += 1
+      close_scope(mut c)
+    },
+    CSemicolon => {
+      c.at += 1
+      ()
+    },
+    CIf => {
+      c.at += 1
+      given := condition(mut c)!
+      then := block(c)
+      otherwise := block(c)
+      branch_on(mut c, condition: given, then, otherwise)
+      begin(c, block: then)
+      statement(mut c)!
+      if taken(mut c, wanted: CElse) {
+        after := block(c)
+        jump(builder: c.builder, target: after)
+        begin(c, block: otherwise)
+        statement(mut c)!
+        flow_into(c, block: after)
+      } else {
+        flow_into(c, block: otherwise)
+      }
+    },
+    CWhile => {
+      c.at += 1
+      again := block(c)
+      body := block(c)
+      after := block(c)
+      flow_into(c, block: again)
+      given := condition(mut c)!
+      branch_on(mut c, condition: given, then: body, otherwise: after)
+      begin(c, block: body)
+      loop_body(mut c, after, next: again)!
+      jump(builder: c.builder, target: again)
+      begin(c, block: after)
+    },
+    CDo => {
+      c.at += 1
+      body := block(c)
+      again := block(c)
+      after := block(c)
+      flow_into(c, block: body)
+      loop_body(mut c, after, next: again)!
+      expect(mut c, wanted: CWhile, shown: "while")!
+      flow_into(c, block: again)
+      given := condition(mut c)!
+      branch_on(mut c, condition: given, then: body, otherwise: after)
+      expect(mut c, wanted: CSemicolon, shown: ";")!
+      begin(c, block: after)
+    },
+    CFor => for_statement(mut c)!,
+    CSwitch => {
+      c.at += 1
+      place := condition(mut c)!
+      given := read(mut c, operand: place)
+      value := converted(c, operand: given, type_: promoted(given.type_))
+      otherwise := block(c)
+      after := block(c)
+      switch := switch_on(builder: c.builder, value: value.value, otherwise)
+      mut c.target.switches.push(
+        OpenSwitch { switch, type_: value.type_, otherwise, placed: false },
+      )
+      mut c.target.breaks.push(after)
+      begin(c, block: block(c))
+      statement(mut c)!
+      _ := mut c.target.breaks.pop()
+      closed := mut c.target.switches.pop() or { return "switch" }
+      jump(builder: c.builder, target: after)
+      if !closed.placed {
+        begin(c, block: otherwise)
+        jump(builder: c.builder, target: after)
+      }
+      begin(c, block: after)
+    },
+    CCase => {
+      c.at += 1
+      value := constant(mut c)!
+      last := if taken(mut c, wanted: CEllipsis) {
+        constant(mut c)!
+      } else {
+        value
+      }
+      expect(mut c, wanted: CColon, shown: ":")!
+      open := c.target.switches.last() or {
+        return problem(c, message: "`case` outside a `switch`")
+      }
+      here := block(c)
+      flow_into(c, block: here)
+      mut each := value
+      while each <= last {
+        case_added(
+          switch: open.switch,
+          value:  known(c, value: each, type_: open.type_).value,
+          block:  here,
+        )
+        each += 1
+      }
+      statement(mut c)!
+    },
+    CDefault => {
+      c.at += 1
+      expect(mut c, wanted: CColon, shown: ":")!
+      open := mut c.target.switches.pop() or {
+        return problem(c, message: "`default` outside a `switch`")
+      }
+      mut c.target.switches.push(OpenSwitch { ...open, placed: true })
+      flow_into(c, block: open.otherwise)
+      statement(mut c)!
+    },
+    CBreak | CContinue => {
+      c.at += 1
+      target := if word == CBreak {
+        c.target.breaks.last()
+      } else {
+        c.target.continues.last()
+      }
+      leave_to(c, target: target or { return problem(c, message: "a jump out of no loop") })
+      expect(mut c, wanted: CSemicolon, shown: ";")!
+    },
+    CGoto => {
+      c.at += 1
+      name := expect_name(mut c)!
+      labelled := label(mut c, name)
+      leave_to(c, target: labelled)
+      expect(mut c, wanted: CSemicolon, shown: ";")!
+    },
+    CReturn => {
+      c.at += 1
+      result := c.target.result
+      if kind(c) == CSemicolon {
+        return_zero(c)
+      } else {
+        place := expression(mut c)!
+        given := read(mut c, operand: place)
+        match kind_of(c, type_: result) {
+          VoidType => return_nothing(builder: c.builder),
+          RecordType => {
+            copied(
+              c,
+              to:   c.target.result_place,
+              from: given.value,
+              size: type_at(c, type_: result).size,
+            )
+            return_nothing(builder: c.builder)
+          },
+          _ => return_value(
+            builder: c.builder,
+            value:   converted(c, operand: given, type_: result).value,
+          ),
+        }
+      }
+      begin(c, block: block(c))
+      expect(mut c, wanted: CSemicolon, shown: ";")!
+    },
+    _ => {
+      _ := expression(mut c)!
+      expect(mut c, wanted: CSemicolon, shown: ";")!
+    },
+  }
+}
+
+/// The value of the last expression of statements in braces, GNU C's `({ … })`.
+fn statements_value(mut c: Compiler) -> Operand ! String {
+  c.at += 1
+  open_scope(mut c)
+  mut last := Operand { type_: VOID, value: zeros(c.common.int) }
+  while !taken(mut c, wanted: CCloseBrace) {
+    last = Operand { type_: VOID, value: zeros(c.common.int) }
+    labelled := kind(c) == CNameToken && kind_ahead(c, offset: 1) == CColon
+    if !labelled && starts_type(c, offset: 0) {
+      declaration(mut c, outside: false)!
+    } else if labelled || starts_statement(kind(c)) {
+      statement(mut c)!
+    } else {
+      place := expression(mut c)!
+      last = read(mut c, operand: place)
+      expect(mut c, wanted: CSemicolon, shown: ";")!
+    }
+  }
+  close_scope(mut c)
+  last
+}
+
+/// Whether a token starts a statement that is no expression.
+fn starts_statement(_kind: CTokenKind) -> Bool {
+  match _kind {
+    COpenBrace | CSemicolon | CIf | CWhile | CDo | CFor | CSwitch | CCase | CDefault | CBreak | CContinue | CGoto | CReturn | CAttribute | CEnd => true,
+    _ => false,
+  }
+}
+
+/// Passes an attribute a statement starts with.
+fn pass_attributes_before_statement(mut c: Compiler) {
+  if kind(c) == CAttribute {
+    c.at += 1
+    pass_group(mut c)
+  }
+}
+
+fn for_statement(mut c: Compiler) -> () ! String {
+  c.at += 1
+  expect(mut c, wanted: COpenParenthesis, shown: "(")!
+  open_scope(mut c)
+  if starts_type(c, offset: 0) {
+    declaration(mut c, outside: false)!
+  } else if !taken(mut c, wanted: CSemicolon) {
+    _ := expression(mut c)!
+    expect(mut c, wanted: CSemicolon, shown: ";")!
+  }
+  again := block(c)
+  step := block(c)
+  body := block(c)
+  after := block(c)
+  flow_into(c, block: again)
+  if kind(c) == CSemicolon {
+    jump(builder: c.builder, target: body)
+  } else {
+    given := expression(mut c)!
+    branch_on(mut c, condition: given, then: body, otherwise: after)
+  }
+  expect(mut c, wanted: CSemicolon, shown: ";")!
+  begin(c, block: step)
+  if kind(c) != CCloseParenthesis {
+    _ := expression(mut c)!
+  }
+  jump(builder: c.builder, target: again)
+  expect(mut c, wanted: CCloseParenthesis, shown: ")")!
+  begin(c, block: body)
+  loop_body(mut c, after, next: step)!
+  jump(builder: c.builder, target: step)
+  begin(c, block: after)
+  close_scope(mut c)
+}
+
+/// The LLVM module, in `context`, of the preprocessed C file `source`.
+pub fn c_module(source: String, context: LlvmContext) -> LlvmModule ! String {
+  tokens := c_tokens(source)!
+  module := module_in(context, name: "c")
+  common := common_types(context)
+  scratch_function := function_named(
+    module,
+    name:  "c.scratch",
+    type_: signature(result: common.void, parameters: [common.pointer], variadic: false),
+  )
+  scratch := append_block(context, function: scratch_function)
+  builder := builder_in(context)
+  slots := builder_in(context)
+  position_at_end(builder, block: scratch)
+  position_at_end(builder: slots, block: scratch)
+  mut c := Compiler {
+    source,
+    tokens,
+    at: 0,
+    types: first_types(),
+    pointers: Dict {},
+    symbols: Dict {},
+    tags: Dict {},
+    undo: [],
+    scopes: [],
+    context,
+    module,
+    builder,
+    slots,
+    common,
+    target: Target {
+      function: scratch_function,
+      result: VOID,
+      result_place: parameter(function: scratch_function, index: 0),
+      labels: Dict {},
+      breaks: [],
+      continues: [],
+      switches: [],
+    },
+    in_function: false,
+    defined: Set {},
+    by_struct: Set {},
+    externals: Dict {},
+    tentative: Dict {},
+    scratch,
+    made: 0,
+  }
+  for (number, name) in c.tokens.names.enumerate() {
+    if name == "__builtin_va_list" {
+      list := pointer_to(mut c, type_: CHAR)
+      mut c.symbols.insert(key: number, value: TypeName { type_: list })
+    }
+  }
+  while kind(c) != CEnd {
+    if !taken(mut c, wanted: CSemicolon) {
+      declaration(mut c, outside: true)!
+    }
+  }
+  for (name, internal) in c.tentative.items() {
+    match c.symbols.get(name) {
+      Some(Variable { operand }) => {
+        type_ := sized(mut c, type_: operand.type_, length: 1)
+        spelled := name_text(c, name)
+        initial := zeros(llvm_type(c, type_))
+        made := global_defined(mut c, name: spelled, type_, initial, internal)
+        global_replaced(before: operand.value, after: made.value, name: spelled)
+      },
+      _ => {},
+    }
+  }
+  for name in c.by_struct.to_list() {
+    if !c.defined.contains(name) && is_called(c, name) {
+      return f"`{name}` takes or gives a struct by value, and this file does not define it"
+    }
+  }
+  function_deleted(scratch_function)
+  dispose_builder(builder)
+  dispose_builder(builder: slots)
+  module
+}
+
+/// Whether code of the module uses the function `name`.
+fn is_called(c: Compiler, name: String) -> Bool {
+  match function_in(module: c.module, name) {
+    Some(found) => is_used(found),
+    None => false,
+  }
+}

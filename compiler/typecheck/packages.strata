@@ -1,0 +1,683 @@
+//! A package checked: its dependencies read, its modules opened, what each definition stands for, then each interface and each body written once.
+
+use syntax.walk
+use interning.table.{NodeId as TypeId}
+use parallel.spread.spread
+use stored.index.build_index
+use syntax.program.{Package, PackageModule, Problem, WrittenPackage, numbers_for}
+use syntax.tree.{
+  Bound as BoundTarget,
+  Call,
+  Contract,
+  Definition,
+  Expression,
+  Global,
+  Id,
+  Module,
+  ModulePath,
+  Modules,
+  Static,
+  TypeDefinition,
+  numbered_path,
+  path_of,
+}
+use typecheck.arrangement.{ModuleLinks, arrangement_problems, folder_cycles, import_order}
+use typecheck.bodies.{test_definition, with_bodies}
+use typecheck.builtin_keys.{CoreKeys, CoreNames, find_builtin_keys}
+use typecheck.constants.constant_problems
+use typecheck.interfaces.{
+  LateInterface,
+  Interface,
+  condition_bounds,
+  has_conditions,
+  interfaces,
+  signatures,
+  late_interface,
+}
+use typecheck.meanings.{
+  Bound,
+  ContractMethod,
+  FreeFunction,
+  FunctionMeaning,
+  FunctionMeant,
+  FunctionShape,
+  ImplMeaning,
+  ImplMethod,
+  Meaning,
+  Meanings,
+  MemberMeant,
+  TypeMeaning,
+  TypeMeant,
+  contract_meaning,
+  index_meanings,
+  keep_meaning,
+  keep_name,
+  meaning_of,
+  name_of,
+  no_meanings,
+  type_meaning,
+}
+use typecheck.names.entries_of
+use typecheck.opening.{Opened, opened_modules}
+use typecheck.reading.{keep_derive, read_module, read_names}
+use typecheck.relations.Solver
+use typecheck.questions.held_by_definitions
+use typecheck.state.{State, keep_filled, report, state_for}
+use typecheck.type_forms.{NamedForm, Types, all_shared, form_of, no_types}
+use typecheck.variances.{break_cycles, find_variances}
+use typecheck.whole_package.{CheckedModule, kept_lends, lock_waits, package_problems}
+use typecheck.written_types.apply_type_function
+
+/// A module on its way through the check: its names, what checking it carries, and its interfaces.
+type ModuleWork = { opened: Opened, state: State, interfaces: []Interface?, late: []LateInterface }
+
+/// What every module of a package is checked against.
+type Known = {
+  types:    Types,
+  meanings: Meanings,
+  opened:   []Opened,
+  /// The place of each refinement's predicate by its position, for each module.
+  places:   []Dict[usize, usize],
+  problems: []Problem,
+}
+
+/// A package's stored form, or every problem found in it.
+pub fn check_package(
+  written: WrittenPackage,
+  dependencies: []Package,
+  refuse_builders: Bool = true,
+  numbering: Modules? = None,
+) -> Package ! []Problem {
+  if written.modules.len() == 0 {
+    return Package { name: written.name, modules: [] }
+  }
+  known := what_is_known(written, dependencies, numbering)
+  mut problems := known.problems
+  mut modules: []ModuleWork = spread(context: known, items: known.opened, work: with_interfaces)
+  types := with_predicates(types: known.types, modules)
+  share_predicates(mut modules, types)
+  early := type_functions_ready(mut modules, written, dependencies)
+  if read_late_interfaces(mut modules) {
+    filled := with_predicates(types, modules)
+    share_predicates(mut modules, types: filled)
+  }
+  mut asking := modules[0].state
+  holdings := held_by_definitions(state: mut asking)
+  for at in 0..modules.len() {
+    mut working := modules[at]
+    working.state.holdings = holdings
+    modules[at] = working
+  }
+  checked: []CheckedModule = spread(context: early, items: modules, work: with_definitions)
+  for module in checked {
+    problems += module.opened.problems + module.state.problems
+  }
+  first := modules.get(0) or { return Package { name: written.name, modules: [] } }
+  solver := Solver { ...first.state.solver, types }
+  problems += kept_lends(known: solver, dependencies, package_name: written.name, modules: checked)
+  problems += lock_waits(known: solver, dependencies, package_name: written.name, modules: checked)
+  mut comparing := solver
+  problems += package_problems(solver: mut comparing, modules: checked, refuse_builders)
+  links := [module_links(meanings: known.meanings, module) for module in checked]
+  problems += folder_cycles(written, known: known.meanings.modules, modules: links)
+  mut stored: []PackageModule = []
+  for source in written.modules {
+    for module in checked {
+      if module.placed.path == source.path {
+        mut stored.push(module.placed)
+      }
+    }
+  }
+  if problems.len() > 0 {
+    return problems
+  }
+  refused := constant_problems(written, modules: stored, dependencies)
+  if refused.len() > 0 {
+    return refused
+  }
+  Package { name: written.name, modules: stored }
+}
+
+/// A module's bodies checked, those of `early` already done.
+fn with_definitions(
+  early: Dict[Id, Definition],
+  position: usize,
+  module: ModuleWork,
+) -> CheckedModule {
+  mut state := module.state
+  mut definitions: []Definition = list_with_room(room: module.opened.ids.len())
+  for (at, written) in module.opened.definitions.enumerate() {
+    id := module.opened.ids[at]
+    definition := match module.interfaces[at] {
+      Some(found) => match early.get(id) {
+        Some(done) => done,
+        None => with_bodies(mut state, interface: found),
+      },
+      None => test_definition(mut state, written, id),
+    }
+    mut definitions.push(definition)
+  }
+  unused_imports(mut state, opened: module.opened)
+  placed := PackageModule {
+    path: module.opened.path,
+    module_id: module.opened.module_id,
+    module: stored_module(module: ModuleWork { ...module, state }, definitions),
+    types: state.placed_types,
+  }
+  CheckedModule { placed, opened: module.opened, state }
+}
+
+/// Reports each import that brings in nothing used, and each name an import lists that is not used (SPEC.md 5.4).
+fn unused_imports(mut state: State, opened: Opened) {
+  names := state.module_scope
+  for (place, written) in opened.imports_written.enumerate() {
+    if !names.law_.contains(place) {
+      report(
+        mut state,
+        position: written.position,
+        message:  f"the import of `{join(parts: written.path, separator: ".")}` is used nowhere",
+      )
+      continue
+    }
+    for item in written.names or [] {
+      given := item.alias or item.name
+      brought := names.imported.contains(given)
+        || match names.aliases.get(given) {
+          Some(alias) => alias.source == Some(place),
+          None => false,
+        }
+      if brought && !names.used_names.contains(given) {
+        report(
+          mut state,
+          position: item.position,
+          message:  f"the import of `{given}` is used nowhere",
+        )
+      }
+    }
+  }
+}
+
+/// What a checked module names of other modules.
+fn module_links(meanings: Meanings, module: CheckedModule) -> ModuleLinks {
+  mut referenced: []ModulePath = []
+  mut seen: Set[u32] = Set {}
+  for key in module.state.referenced {
+    if !seen.contains(key) {
+      mut seen.insert(key)
+      path := path_of(modules: meanings.table, module_id: key)
+      if path.path.len() > 0 {
+        mut referenced.push(path)
+      }
+    }
+  }
+  ModuleLinks {
+    path: module.placed.path,
+    imports: module.opened.imports_written,
+    reached: module.state.module_scope.reached,
+    referenced,
+  }
+}
+
+/// What the stored definitions of the dependencies stand for.
+pub fn dependencies_known(dependencies: []Package, table: Modules) -> (Types, Meanings) {
+  mut types := no_types()
+  mut meanings := no_meanings(table, core: stored_core_keys(dependencies))
+  for dependency in dependencies {
+    for placed in dependency.modules {
+      read_names(mut meanings, placed)
+    }
+  }
+  for dependency in dependencies {
+    for placed in dependency.modules {
+      read_module(mut types, mut meanings, placed)
+    }
+  }
+  (types, meanings)
+}
+
+/// Reads the dependencies, opens the modules, and works out what every definition stands for.
+fn what_is_known(written: WrittenPackage, dependencies: []Package, numbering: Modules?) -> Known {
+  (types_read, meanings_read) := dependencies_known(
+    dependencies,
+    table: numbers_for(written, dependencies, given: numbering),
+  )
+  mut types := types_read
+  mut meanings := meanings_read
+  known := meanings.modules
+    + [module.path for module in written.modules where !meanings.modules.contains(module.path)]
+  mut problems := arrangement_problems(written, before: meanings.modules)
+  ordered := WrittenPackage { ...written, modules: import_order(known, package: written) }
+  opened := opened_modules(mut meanings, written: ordered, known)
+  if written.name == "core" {
+    meanings.core = core_keys(meanings)
+  } else {
+    problems += missing_from_core(meanings, reason: "a package is elaborated against core")
+  }
+  mut gathering := state_for(
+    types,
+    meanings,
+    module_scope: opened[0].module_scope,
+    module_id:    opened[0].module_id,
+  )
+  mut places: []Dict[usize, usize] = []
+  mut keys: []Id = []
+  for module in opened {
+    enter_module(mut gathering, opened: module, places: Dict {})
+    signatures(mut gathering, opened: module)
+    mut places.push(gathering.predicate_places)
+    for (id, name) in gathering.names.items() {
+      keep_name(mut meanings, key: id, name)
+    }
+    keys += module.ids
+  }
+  types = gathering.solver.types
+  for (key, meaning) in gathering.found {
+    keep_meaning(mut meanings, key, meaning)
+  }
+  meanings.impls += gathering.found_impls
+  meanings.contracts += gathering.found_contracts
+  for (target, contract_key) in gathering.found_derives {
+    keep_derive(types, mut meanings, target, contract_key)
+  }
+  if written.name == "core" {
+    meanings.core = core_keys(meanings)
+    problems += missing_from_core(meanings, reason: "which the compiler needs")
+  }
+  for (key, chain) in break_cycles(mut types, mut meanings, keys) {
+    mut problems.push(cycle_problem(meanings, opened, key, chain))
+  }
+  index_meanings(mut types, mut meanings)
+  find_variances(types, mut meanings, keys)
+  types = all_shared(types)
+  mut complete := Known { types, meanings, opened, places, problems }
+  fill_conditions(known: mut complete)
+  complete
+}
+
+/// The names core lacks.
+fn missing_from_core(meanings: Meanings, reason: String) -> []Problem {
+  separator := if reason.starts_with("which") {
+    ","
+  } else {
+    ":"
+  }
+  [Problem {
+    module: numbered_path(package: "core", path: []),
+    position: 0,
+    message: f"core has no `{missing}`{separator} {reason}",
+  } for missing in meanings.core.missing]
+}
+
+/// Sets a state at the start of a module.
+fn enter_module(mut _state: State, opened: Opened, places: Dict[usize, usize]) {
+  _state.module_scope = opened.module_scope
+  _state.module_id = opened.module_id
+  _state.names = opened.names
+  _state.member_owner = opened.member_owner
+  _state.predicate_places = places
+}
+
+/// The refusal of a type that names itself, naming the chain.
+fn cycle_problem(meanings: Meanings, opened: []Opened, key: Id, chain: []Id) -> Problem {
+  names := [name_of(meanings, key: each) or "?" for each in chain + [key]]
+  (module, position) := position_of(opened, id: key)
+  Problem {
+    module,
+    position,
+    message: f"the type `{names.first() or "?"}` names itself: {join(parts: names, separator: " = ")}",
+  }
+}
+
+/// The module and the position of a definition of the package.
+fn position_of(opened: []Opened, id: Id) -> (ModulePath, usize) {
+  for module in opened {
+    if module.module_id == id.module_id {
+      for (written, found) in module.definitions.zip(module.ids) {
+        if found == id {
+          return (module.path, written.position)
+        }
+      }
+      return (module.path, 0)
+    }
+  }
+  (opened[0].path, 0)
+}
+
+/// Core's keys among the meanings, with the methods of core's contracts.
+fn core_keys(meanings: Meanings) -> CoreKeys {
+  mut methods: Dict[Id, [](String, Id)] = Dict {}
+  for key in meanings.contracts {
+    info := contract_meaning(meanings, key) or continue
+    mut methods.insert(key, value: [(method.name, method.key) for method in info.methods])
+  }
+  find_builtin_keys(CoreNames { modules: meanings.module_names, methods })
+}
+
+/// Core's keys among the dependencies, read before what their definitions stand for.
+fn stored_core_keys(dependencies: []Package) -> CoreKeys {
+  mut names := CoreNames { modules: Dict {}, methods: Dict {} }
+  for dependency in dependencies {
+    if dependency.name != "core" {
+      continue
+    }
+    for placed in dependency.modules {
+      mut names.modules.insert(
+        key:   placed.path,
+        value: entries_of(path: placed.path, module: placed.module),
+      )
+      for definition in placed.module.definitions {
+        match definition.form {
+          Contract { methods, .. } => mut names.methods.insert(
+            key:   definition.id,
+            value: [(placed.module.names.get(method.id) or "", method.id) for method in methods],
+          ),
+          _ => (),
+        }
+      }
+    }
+  }
+  find_builtin_keys(names)
+}
+
+/// The conditions on value parameters checked, ahead of the interfaces that use what they bound.
+fn fill_conditions(mut known: Known) {
+  for (at, opened) in known.opened.enumerate() {
+    if !opened.definitions.any(written -> has_conditions(written)) {
+      continue
+    }
+    mut state := state_for(
+      types:        known.types,
+      meanings:     known.meanings,
+      module_scope: opened.module_scope,
+      module_id:    opened.module_id,
+    )
+    enter_module(mut state, opened, places: known.places[at])
+    for (written, id) in opened.definitions.zip(opened.ids) {
+      if has_conditions(written) {
+        bounds := condition_bounds(mut state, written, id)
+        keep_bounds(meanings: mut known.meanings, id, bounds)
+      }
+    }
+    for (place, checked) in state.solver.types.filled.items() {
+      known.types.shared_predicates[place] = Some(checked)
+    }
+  }
+}
+
+/// Puts the conditions of a definition's value parameters among its bounds, and among those of an impl's methods.
+fn keep_bounds(mut meanings: Meanings, id: Id, bounds: [][]Bound) {
+  match meaning_of(meanings, key: id) {
+    TypeMeant(info) => keep_meaning(
+      mut meanings,
+      key:     id,
+      meaning: TypeMeant(
+        TypeMeaning { ...info, bounds: with_conditions(own: info.bounds, conditions: bounds) },
+      ),
+    ),
+    FunctionMeant(info) => keep_meaning(
+      mut meanings,
+      key:     id,
+      meaning: FunctionMeant(
+        FunctionMeaning { ...info, bounds: with_conditions(own: info.bounds, conditions: bounds) },
+      ),
+    ),
+    _ => (),
+  }
+  for place in 0..meanings.impls.len() {
+    implementation := meanings.impls[place]
+    if implementation.key == id {
+      meanings.impls[place] = ImplMeaning {
+        ...implementation,
+        bounds: with_conditions(own: implementation.bounds, conditions: bounds),
+      }
+      for method in implementation.methods {
+        keep_bounds(mut meanings, id: method.key, bounds)
+      }
+    }
+  }
+}
+
+/// Each type parameter's bounds with the conditions found for it after them.
+fn with_conditions(own, conditions: [][]Bound) -> [][]Bound {
+  [bounds + (conditions.get(at) or []) for (at, bounds) in own.enumerate()]
+}
+
+/// A module's interfaces checked and stored.
+fn with_interfaces(known: Known, position: usize, opened: Opened) -> ModuleWork {
+  mut state := state_for(
+    types:        known.types,
+    meanings:     known.meanings,
+    module_scope: opened.module_scope,
+    module_id:    opened.module_id,
+  )
+  enter_module(mut state, opened, places: known.places[position])
+  (made, late) := interfaces(mut state, opened)
+  keep_filled(mut state)
+  ModuleWork { opened, state, interfaces: made, late }
+}
+
+/// The types with the predicates each module checked in their places.
+fn with_predicates(types: Types, modules: []ModuleWork) -> Types {
+  mut filled := types
+  for module in modules {
+    for (place, checked) in module.state.filled_predicates {
+      filled.shared_predicates[place] = Some(checked)
+    }
+  }
+  filled
+}
+
+/// Makes type functions ready to apply (SPEC.md 6.7), when there are any: their values evaluated with the bodies of what they call, checked here ahead of the others and given back by definition. Each module then works out the applications its interfaces hold.
+fn type_functions_ready(
+  mut modules: []ModuleWork,
+  written: WrittenPackage,
+  dependencies: []Package,
+) -> Dict[Id, Definition] {
+  mut early: Dict[Id, Definition] = Dict {}
+  meanings := modules[0].state.solver.meanings
+  if !meanings.meant.any(module -> module.any(meaning -> makes_types(meaning))) {
+    return early
+  }
+  mut waiting: []Id = []
+  for module in modules {
+    for id in module.opened.ids {
+      if makes_types(meaning_of(meanings, key: id)) {
+        mut waiting.push(id)
+      }
+    }
+  }
+  if waiting.len() > 0 {
+    mut place: usize = 0
+    while place < waiting.len() {
+      key := waiting[place]
+      place += 1
+      (module, at) := place_of(modules, key) or continue
+      interface := modules[module].interfaces[at] or continue
+      mut working := modules[module]
+      definition := with_bodies(state: mut working.state, interface)
+      modules[module] = working
+      mut early.insert(key, value: definition)
+      for named in called_from(meanings, node: walk.DefinitionNode(definition)) {
+        if !waiting.contains(named) {
+          mut waiting.push(named)
+        }
+      }
+    }
+  }
+  own := Package {
+    name: written.name,
+    modules: [PackageModule {
+      path: module.opened.path,
+      module_id: module.opened.module_id,
+      module: stored_module(module, definitions: interface_definitions(module, early)),
+    } for module in modules],
+  }
+  index := build_index(dependencies + [own])
+  values := making_values(modules)
+  for at in 0..modules.len() {
+    mut working := modules[at]
+    working.state.solver.meanings.index = Some(index)
+    for (key, value) in values {
+      info := type_meaning(working.state.solver.meanings, key) or continue
+      keep_meaning(
+        mut working.state.solver.meanings,
+        key,
+        meaning: TypeMeant(TypeMeaning { ...info, shape: FunctionShape { value: value } }),
+      )
+    }
+    applications := working.state.applications
+    working.state.applications = []
+    for (position, type_) in applications {
+      applied_here(state: mut working.state, position, type_)
+    }
+    modules[at] = working
+  }
+  early
+}
+
+/// Whether a name is a type function's.
+fn makes_types(_meaning: Meaning) -> Bool {
+  match _meaning {
+    TypeMeant(meant) => meant.shape is FunctionShape { .. },
+    _ => false,
+  }
+}
+
+/// Works out one application met in an interface.
+fn applied_here(mut state: State, position: usize, type_: TypeId) {
+  match form_of(state.solver.types, type_) {
+    NamedForm { key, arguments } => apply_type_function(
+      mut state,
+      position,
+      function: key,
+      arguments,
+    ),
+    _ => (),
+  }
+}
+
+/// Gives every module the predicates of the types they share.
+fn share_predicates(mut modules: []ModuleWork, types: Types) {
+  for at in 0..modules.len() {
+    mut working := modules[at]
+    working.state.solver.types.shared_predicates = types.shared_predicates
+    modules[at] = working
+  }
+}
+
+/// Reads the interfaces that waited for type functions, and says whether there were any.
+fn read_late_interfaces(mut modules: []ModuleWork) -> Bool {
+  mut read := false
+  for at in 0..modules.len() {
+    if modules[at].late.len() == 0 {
+      continue
+    }
+    read = true
+    mut working := modules[at]
+    opened := working.opened
+    for late in working.late {
+      working.interfaces[late.place] = late_interface(state: mut working.state, opened, late)
+    }
+    keep_filled(mut working.state)
+    modules[at] = working
+  }
+  read
+}
+
+/// The module and the place in it of a definition of the package.
+fn place_of(modules: []ModuleWork, key: Id) -> (usize, usize)? {
+  for (at, module) in modules.enumerate() {
+    if module.opened.module_id == key.module_id {
+      for (place, id) in module.opened.ids.enumerate() {
+        if id == key {
+          return (at, place)
+        }
+      }
+    }
+  }
+  None
+}
+
+/// The definitions a node names: a method's is its impl's or its contract's, a member's its sum's. A contract's method called through a type parameter names each impl of the contract.
+fn called_from(meanings: Meanings, node: walk.Node) -> []Id {
+  mut found: []Id = []
+  match node {
+    walk.ExpressionNode(expression) => match expression.form {
+      Global { key } => mut found.push(defined_in(meanings, key)),
+      Call { target: Static { definition, .. }, .. } => mut found.push(
+        defined_in(meanings, key: definition),
+      ),
+      Call { target: BoundTarget { method, .. }, .. } => {
+        contract_key := defined_in(meanings, key: method)
+        for implementation in meanings.impls {
+          if implementation.contract_ == Some(contract_key) {
+            mut found.push(implementation.key)
+          }
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in walk.children(node) {
+    found += called_from(meanings, node: child)
+  }
+  found
+}
+
+/// The definition a key is declared in.
+fn defined_in(_meanings: Meanings, key: Id) -> Id {
+  match meaning_of(_meanings, key) {
+    FunctionMeant(info) => match info.home {
+      ImplMethod { implementation } => implementation,
+      ContractMethod { contract_ } => contract_,
+      FreeFunction => key,
+    },
+    MemberMeant(info) => info.sum,
+    _ => key,
+  }
+}
+
+/// A module's definitions before its bodies are checked, those of `early` whole.
+fn interface_definitions(module: ModuleWork, early: Dict[Id, Definition]) -> []Definition {
+  mut definitions: []Definition = []
+  for interface in module.interfaces {
+    match interface {
+      Some(found) => mut definitions.push(early.get(found.definition.id) or found.definition),
+      None => (),
+    }
+  }
+  definitions
+}
+
+/// A module as it is stored, with these definitions.
+fn stored_module(module: ModuleWork, definitions: []Definition) -> Module {
+  Module {
+    doc: module.opened.doc,
+    imports: module.opened.imports,
+    definitions,
+    names: module.state.names,
+    local_names: module.state.local_names,
+    docs: module.state.docs,
+    comments: module.state.comments,
+  }
+}
+
+/// The value of each type function of the package.
+fn making_values(modules: []ModuleWork) -> [](Id, Expression) {
+  mut values: [](Id, Expression) = []
+  for module in modules {
+    for interface in module.interfaces {
+      definition := (interface or continue).definition
+      match definition.form {
+        TypeDefinition { value, .. } => if makes_types(
+          meaning_of(module.state.solver.meanings, key: definition.id),
+        ) {
+          mut values.push((definition.id, value))
+        },
+        _ => (),
+      }
+    }
+  }
+  values
+}

@@ -1,0 +1,520 @@
+//! Exhaustiveness (SPEC.md 6.5), in one place: whether the arms of a `match` cover every value of its subject's type, a value they miss, and whether an arm can be reached.
+
+use interning.table.{NodeId as TypeId}
+use stored.types.structural_id
+use syntax.tree.Id
+use typecheck.meanings.{
+  AtomPayload,
+  RecordPayload,
+  TuplePayload,
+  WrapperPayload,
+  member_meaning,
+  name_of,
+}
+use typecheck.questions.{fields_in, is_of, members_of, named_head, top, tuple_types, with_arguments}
+use typecheck.state.State
+use typecheck.type_forms.{FieldForm, NamedForm, RecordForm, TupleForm, type_for}
+
+/// What a pattern matches, as far as coverage is concerned.
+pub type PatternShape =
+  // every value
+  | ShapeAny
+  // the values built by one constructor, their parts matched in turn
+  | ShapeNode { pub constructor: Constructor, pub parts: []PatternShape }
+  // the records whose named fields match; the fields not named match anything
+  | ShapeFields { pub fields: []ShapeField }
+  // the values any of the options matches
+  | ShapeEither { pub options: []PatternShape }
+
+pub type Constructor =
+  // a type or atom declared in a sum, or any other type that is a member of a sum, by its key
+  | MemberConstructor { pub key: Id }
+  | TupleConstructor
+  | RecordConstructor
+  // one value of a type with too many to list, by its text
+  | LiteralConstructor { pub text: String }
+  // the lists of exactly `length` elements, or with `more` of at least that many
+  | ListConstructor { pub length: usize, pub more: Bool }
+
+pub type ShapeField = { pub name: String, pub shape: PatternShape }
+
+/// A value of `subject` that no arm matches: None when the arms cover the
+/// type.
+pub fn uncovered(mut state: State, arms: []PatternShape, subject: TypeId) -> String? {
+  mut rows: [][]PatternShape = list_with_room(room: arms.len())
+  for arm in arms {
+    mut rows.push([arm])
+  }
+  if missed(mut state, rows, vector: [ShapeAny], types: [subject], texts: false) is None {
+    return None
+  }
+  match missed(mut state, rows, vector: [ShapeAny], types: [subject]) {
+    Some(found) => Some(found.get(0) or "_"),
+    None => None,
+  }
+}
+
+/// A list of values, one for each of `types`, that `vector` matches and no
+/// row does: None when the rows cover everything `vector` matches. Each row
+/// and `vector` have one shape for each type. Without `texts` only whether it
+/// is None holds: a column that is a wildcard in `vector` and every row is left
+/// out, its value written `_`.
+pub fn missed(
+  mut state: State,
+  rows: [][]PatternShape,
+  vector: []PatternShape,
+  types: []TypeId,
+  texts: Bool = true,
+) -> ([]String)? {
+  subject := types.get(0) or {
+    return if rows.len() == 0 {
+      Some([])
+    } else {
+      None
+    }
+  }
+  if rows.len() == 0 {
+    mut any_value: []String = list_with_room(room: types.len())
+    for _ in types {
+      mut any_value.push("_")
+    }
+    return any_value
+  }
+  flat := expanded(rows)
+  rest_types: []TypeId = types.drop(1)
+  rest_vector: []PatternShape = vector.drop(1)
+  if !texts
+    && vector.get(0) or ShapeAny is ShapeAny
+    && flat.all(row -> row.get(0) or ShapeAny is ShapeAny) {
+    return match missed(
+      mut state,
+      rows:   [row.drop(1) for row in flat],
+      vector: rest_vector,
+      types:  rest_types,
+      texts,
+    ) {
+      Some(found) => ["_"] + found,
+      None => None,
+    }
+  }
+  match vector.get(0) or ShapeAny {
+    ShapeEither { options } => {
+      for option in options {
+        match missed(mut state, rows: flat, vector: [option] + rest_vector, types, texts) {
+          Some(found) => return found,
+          None => (),
+        }
+      }
+      None
+    },
+    ShapeFields { fields } => {
+      arity_here := (fields_in(mut state, type_: subject) or []).len()
+      parts := parts_under(
+        mut state,
+        subject,
+        constructor: RecordConstructor,
+        arity:       arity_here,
+        shape:       ShapeFields { fields },
+      ) or []
+      missed_under(
+        mut state,
+        rows: flat,
+        subject,
+        constructor: RecordConstructor,
+        parts,
+        rest_vector,
+        rest_types,
+        texts,
+      )
+    },
+    ShapeNode { constructor, parts } => missed_under(
+      mut state,
+      rows: flat,
+      subject,
+      constructor,
+      parts,
+      rest_vector,
+      rest_types,
+      texts,
+    ),
+    ShapeAny => {
+      mut heads: []Constructor = []
+      for row in flat {
+        match row.get(0) {
+          Some(ShapeNode { constructor, .. }) => if !heads.contains(constructor) {
+            mut heads.push(constructor)
+          },
+          Some(ShapeFields { .. }) => if !heads.contains(RecordConstructor) {
+            mut heads.push(RecordConstructor)
+          },
+          _ => (),
+        }
+      }
+      complete: ([]Constructor)? = match signature(mut state, subject, heads) {
+        Some(constructors) => if heads.len() == 0 && constructors.len() != 1 {
+          None
+        } else {
+          constructors
+        },
+        None => None,
+      }
+      match complete {
+        Some(constructors) => {
+          if constructors.all(constructor -> covered_head(heads, constructor))
+            || constructors.len() == 1 {
+            for constructor in constructors {
+              arity := part_types(mut state, subject, constructor).len()
+              match missed_under(
+                mut state,
+                rows: flat,
+                subject,
+                constructor,
+                parts: wildcards(arity),
+                rest_vector,
+                rest_types,
+                texts,
+              ) {
+                Some(found) => return found,
+                None => (),
+              }
+            }
+            return None
+          }
+          mut defaults: [][]PatternShape = []
+          for row in flat {
+            match row.get(0) {
+              Some(ShapeAny) => mut defaults.push(row.drop(1)),
+              _ => (),
+            }
+          }
+          match missed(mut state, rows: defaults, vector: rest_vector, types: rest_types, texts) {
+            Some(found) => {
+              mut example := "_"
+              for constructor in constructors {
+                if example == "_" && !covered_head(heads, constructor) {
+                  mut parts: []String = []
+                  for _ in part_types(mut state, subject, constructor) {
+                    mut parts.push("_")
+                  }
+                  example = constructor_text(mut state, constructor, parts)
+                }
+              }
+              [example] + found
+            },
+            None => None,
+          }
+        },
+        None => {
+          mut defaults: [][]PatternShape = []
+          for row in flat {
+            match row.get(0) {
+              Some(ShapeAny) => mut defaults.push(row.drop(1)),
+              _ => (),
+            }
+          }
+          match missed(mut state, rows: defaults, vector: rest_vector, types: rest_types, texts) {
+            Some(found) => ["_"] + found,
+            None => None,
+          }
+        },
+      }
+    },
+  }
+}
+
+/// A row with an `Either` at its head, as one row for each option.
+pub fn expanded(_rows: [][]PatternShape) -> [][]PatternShape {
+  mut flat: [][]PatternShape = []
+  for row in _rows {
+    match row.get(0) {
+      Some(ShapeEither { options }) => {
+        mut each: [][]PatternShape = list_with_room(room: options.len())
+        for option in options {
+          mut each.push([option] + row.drop(1))
+        }
+        for item in expanded(each) {
+          mut flat.push(item)
+        }
+      },
+      _ => mut flat.push(row),
+    }
+  }
+  flat
+}
+
+/// The parts of a head pattern under a constructor, when the pattern matches
+/// values it builds: None when it matches none of them.
+pub fn parts_under(
+  mut state: State,
+  subject: TypeId,
+  constructor: Constructor,
+  arity: usize,
+  shape: PatternShape,
+) -> ([]PatternShape)? {
+  match shape {
+    ShapeAny => wildcards(arity),
+    ShapeEither { .. } => None,
+    ShapeFields { fields } => match constructor {
+      RecordConstructor => {
+        mut parts: []PatternShape = []
+        for field in fields_in(mut state, type_: subject) or [] {
+          mut part := ShapeAny
+          for given in fields {
+            if given.name == field.name {
+              part = given.shape
+            }
+          }
+          mut parts.push(part)
+        }
+        parts
+      },
+      _ => None,
+    },
+    ShapeNode { constructor: own, parts } => match constructor {
+      ListConstructor { length, more } => match own {
+        ListConstructor { length: own_length, more: own_more } => if own_more {
+          if own_length <= length {
+            parts + wildcards(length - own_length)
+          } else {
+            None
+          }
+        } else if !more && own_length == length {
+          parts
+        } else {
+          None
+        },
+        _ => None,
+      },
+      _ => if own == constructor && parts.len() == arity {
+        parts
+      } else {
+        None
+      },
+    },
+  }
+}
+
+pub fn wildcards(_count: usize) -> []PatternShape {
+  [ShapeAny for _at in 0.._count]
+}
+
+pub fn missed_under(
+  mut state: State,
+  rows: [][]PatternShape,
+  subject: TypeId,
+  constructor: Constructor,
+  parts, rest_vector: []PatternShape,
+  rest_types: []TypeId,
+  texts: Bool,
+) -> ([]String)? {
+  type_ := part_types(mut state, subject, constructor)
+  arity := type_.len()
+  given := if parts.len() == arity {
+    parts
+  } else {
+    wildcards(arity)
+  }
+  rows_here := specialized(mut state, subject, constructor, arity, rows)
+  match missed(
+    mut state,
+    rows:   rows_here,
+    vector: given + rest_vector,
+    types:  type_ + rest_types,
+    texts,
+  ) {
+    Some(found) => Some(
+      [constructor_text(mut state, constructor, parts: found.take(arity))] + found.drop(arity),
+    ),
+    None => None,
+  }
+}
+
+/// The types of the parts a constructor holds, for a value of type `subject`.
+pub fn part_types(mut state: State, subject: TypeId, constructor: Constructor) -> []TypeId {
+  match constructor {
+    MemberConstructor { key } => {
+      own := member_with_key(mut state, subject, key) or { return [] }
+      (_, arguments) := named_head(mut state, type_: own) or { return [] }
+      member := member_meaning(state.solver.meanings, key) or { return [] }
+      held := match member.payload {
+        AtomPayload => return [],
+        WrapperPayload { inner } => inner,
+        TuplePayload { elements } => type_for(mut state.solver.types, form: TupleForm { elements }),
+        RecordPayload { fields } => {
+          held_fields := [FieldForm {
+            id: structural_id(field.name),
+            name: field.name,
+            type_: field.type_,
+          } for field in fields]
+          type_for(mut state.solver.types, form: RecordForm { fields: held_fields, open: false })
+        },
+      }
+      [with_arguments(mut state, type_: held, arguments)]
+    },
+    TupleConstructor => tuple_types(mut state, type_: subject) or [],
+    RecordConstructor => [field.type_ for field in fields_in(mut state, type_: subject) or []],
+    LiteralConstructor { .. } => [],
+    ListConstructor { length, .. } => {
+      element := match named_head(mut state, type_: subject) {
+        Some((_, [item, ..])) => item,
+        _ => subject,
+      }
+      [element for _at in 0..length]
+    },
+  }
+}
+
+/// The member of `subject` with this key: `subject` itself when it is that
+/// type, else the one among its sum's members.
+pub fn member_with_key(mut state: State, subject: TypeId, key: Id) -> TypeId? {
+  if is_of(mut state, type_: subject, key) {
+    return subject
+  }
+  for member in members_of(mut state, type_: subject)? {
+    if is_of(mut state, type_: member, key) {
+      return member
+    }
+  }
+  None
+}
+
+pub fn specialized(
+  mut state: State,
+  subject: TypeId,
+  constructor: Constructor,
+  arity: usize,
+  rows: [][]PatternShape,
+) -> [][]PatternShape {
+  mut kept: [][]PatternShape = []
+  for row in rows {
+    match row.get(0) {
+      Some(shape) => match parts_under(mut state, subject, constructor, arity, shape) {
+        Some(parts) => mut kept.push(parts + row.drop(1)),
+        None => (),
+      },
+      None => (),
+    }
+  }
+  kept
+}
+
+pub fn constructor_text(mut state: State, constructor: Constructor, parts: []String) -> String {
+  match constructor {
+    MemberConstructor { key } => {
+      name := name_of(state.solver.meanings, key) or "?"
+      if parts.len() == 0 {
+        name
+      } else {
+        f"{name}({join(parts, separator: ", ")})"
+      }
+    },
+    TupleConstructor => f"({join(parts, separator: ", ")})",
+    RecordConstructor => "{ " + join(parts, separator: ", ") + " }",
+    LiteralConstructor { text } => text,
+    ListConstructor { more, .. } => if more {
+      f"[{join(parts: parts + [".."], separator: ", ")}]"
+    } else {
+      f"[{join(parts, separator: ", ")}]"
+    },
+  }
+}
+
+/// The constructors that together build every value of `subject`, when they
+/// can be listed: a sum's members, a member's own, a tuple's, a record's, and
+/// for a list those the rows tell apart. None for a type with too many values
+/// to list.
+pub fn signature(mut state: State, subject: TypeId, heads: []Constructor) -> ([]Constructor)? {
+  match members_of(mut state, type_: subject) {
+    Some(members) => {
+      mut constructors: []Constructor = []
+      for member in members {
+        (key, _) := named_head(mut state, type_: member)?
+        mut constructors.push(MemberConstructor { key })
+      }
+      return constructors
+    },
+    None => (),
+  }
+  match top(mut state, type_: subject) {
+    TupleForm { .. } => Some([TupleConstructor]),
+    RecordForm { .. } => Some([RecordConstructor]),
+    NamedForm { key, .. } => {
+      if member_meaning(state.solver.meanings, key) is Some(_) {
+        return Some([MemberConstructor { key }])
+      }
+      if key == state.core.list {
+        mut longest: usize? = None
+        for constructor in heads {
+          match constructor {
+            ListConstructor { length, .. } => if length > (longest or 0) || longest is None {
+              longest = Some(length)
+            },
+            _ => (),
+          }
+        }
+        most := longest?
+        mut constructors: []Constructor = [ListConstructor {
+          length,
+          more: false,
+        } for length in 0..most + 1]
+        mut constructors.push(ListConstructor { length: most + 1, more: true })
+        return constructors
+      }
+      if tuple_types(mut state, type_: subject) is Some(_) {
+        Some([TupleConstructor])
+      } else if fields_in(mut state, type_: subject) is Some(_) {
+        Some([RecordConstructor])
+      } else {
+        None
+      }
+    },
+    _ => None,
+  }
+}
+
+pub fn covered_head(heads: []Constructor, constructor: Constructor) -> Bool {
+  match constructor {
+    ListConstructor { .. } => true,
+    _ => heads.contains(constructor),
+  }
+}
+
+/// Whether some value of `subject` reaches `arm` past the arms before it.
+pub fn reachable(
+  mut state: State,
+  before: []PatternShape,
+  arm: PatternShape,
+  subject: TypeId,
+) -> Bool {
+  if opens_new_head(before, arm) {
+    return true
+  }
+  mut rows: [][]PatternShape = list_with_room(room: before.len())
+  for earlier in before {
+    mut rows.push([earlier])
+  }
+  missed(mut state, rows, vector: [arm], types: [subject], texts: false) is Some(_)
+}
+
+/// Whether `arm` is a constructor's pattern (not a list's or a record's) that no arm of `before` can match the head of: none is a wildcard, an `Either`, or the same constructor's. Then `specialized` leaves no row and `missed` finds a value, so the arm is reachable.
+pub fn opens_new_head(before: []PatternShape, arm: PatternShape) -> Bool {
+  match arm {
+    ShapeNode { constructor, .. } => match constructor {
+      ListConstructor { .. } => false,
+      RecordConstructor => false,
+      _ => {
+        for earlier in before {
+          match earlier {
+            ShapeNode { constructor: own, .. } => if own == constructor {
+              return false
+            },
+            ShapeFields { .. } => (),
+            _ => return false,
+          }
+        }
+        true
+      },
+    },
+    _ => false,
+  }
+}

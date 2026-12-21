@@ -1,0 +1,806 @@
+//! Records and the members and fields known while compiling (SPEC.md 6.6).
+
+use syntax.walk
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Block,
+  Construct,
+  Expression,
+  FieldAccess,
+  FieldValue,
+  Global,
+  Id,
+  If,
+  Local,
+  MemberConstruct,
+  RecordComprehension,
+  RecordLiteral,
+  TypeApplication,
+  path_of,
+}
+use syntax.written.{
+  ArgumentMark,
+  WrittenArgument,
+  WrittenBinding,
+  WrittenExpression,
+  WrittenFieldGenerated,
+  WrittenFieldGiven,
+  WrittenFieldSpread,
+  WrittenFieldValue,
+  WrittenName,
+}
+use typecheck.branches.arm_generator
+use typecheck.calls.call_function
+use typecheck.expressions.{check, infer, local_value}
+use typecheck.given_up.owned_copied
+use typecheck.meanings.{
+  Bound,
+  ContractBound,
+  DeriveBound,
+  FieldMeaning,
+  FunctionShape,
+  RecordBound,
+  member_meaning,
+  module_of,
+  name_of,
+  type_meaning,
+}
+use typecheck.methods.{method_arguments, methods_of}
+use typecheck.names.{module_text, structural_key}
+use typecheck.questions.{bound_contracts, bound_named, fields_in, is_never}
+use typecheck.relations.{fresh_types, head, head_form, settled, tried_unify}
+use typecheck.state.{
+  Generic,
+  State,
+  Typed,
+  Variable,
+  failed,
+  find_local,
+  leave_scope,
+  make,
+  not_built,
+  refuse,
+  remember_structural,
+  report,
+  show,
+  unit,
+}
+use typecheck.type_forms.{FieldForm, GenericForm, NamedForm, RecordForm, form_of, type_for}
+use typecheck.values.{name_made_field, type_entry_expected, written_arity}
+use typecheck.written_types.{annotation_type, generics_of}
+
+/// A record literal: under its type's or member's name a `Construct` of a
+/// `RecordLiteral`, with no name a structural record. Fields are written in
+/// declared order (a structural record's in name order).
+pub fn record(
+  mut state: State,
+  position: usize,
+  record_name: WrittenExpression?,
+  fields: []WrittenFieldValue,
+  expected: TypeId?,
+) -> Typed {
+  if fields.any(field -> field is WrittenFieldGenerated { .. }) {
+    return record_comprehension(mut state, position, record_name, fields, expected)
+  }
+  mut named_key: Id? = None
+  mut own := unit(mut state)
+  mut declared_fields: []FieldMeaning = []
+  match record_name {
+    Some(written_name) => {
+      entry := type_entry_expected(mut state, written: written_name, expected) or {
+        return refuse(
+          mut state,
+          position: written_name.position,
+          message:  "no such record type or member is in scope",
+        )
+      }
+      generics := generics_of(state, key: entry.key)
+      mut instantiation: []TypeId = []
+      match expected {
+        Some(wanted) => match head_form(mut state.solver, type_: wanted) {
+          NamedForm { key, arguments } => {
+            is_sum := match member_meaning(state.solver.meanings, key: entry.key) {
+              Some(member) => member.sum == key,
+              None => false,
+            }
+            if (key == entry.key || is_sum)
+              && written_arity(mut state, key: entry.key, count: arguments.len()) {
+              instantiation = arguments
+            }
+          },
+          _ => (),
+        },
+        None => (),
+      }
+      if !written_arity(mut state, key: entry.key, count: instantiation.len()) {
+        instantiation = fresh_types(mut state.solver, count: generics)
+      }
+      own = type_for(
+        mut state.solver.types,
+        form: NamedForm { key: entry.key, arguments: instantiation },
+      )
+      match fields_in(mut state, type_: own) {
+        Some(found) => {
+          declared_fields = found
+        },
+        None => {
+          message := f"`{show(mut state, type_: own)}` is not a record"
+          return refuse(mut state, position: written_name.position, message)
+        },
+      }
+      named_key = Some(entry.key)
+    },
+    None => match expected {
+      Some(wanted) => match head_form(mut state.solver, type_: wanted) {
+        RecordForm { fields: known, open } => if !open {
+          own = head(mut state.solver, type_: wanted)
+          for field in known {
+            mut declared_fields.push(
+              FieldMeaning {
+                key: structural_key(field.name),
+                name: field.name,
+                public: true,
+                type_: field.type_,
+                has_default: false,
+              },
+            )
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    },
+  }
+  mut base: Expression? = None
+  if named_key is None && declared_fields.len() == 0 {
+    match fields.get(0) {
+      Some(WrittenFieldSpread { value, .. }) => {
+        updated := infer(mut state, written: value, expected: None)
+        own = head(mut state.solver, type_: updated.type_)
+        declared_fields = fields_in(mut state, type_: own) or []
+        match form_of(state.solver.types, type_: own) {
+          NamedForm { key, .. } => {
+            named_key = Some(key)
+          },
+          _ => (),
+        }
+        if declared_fields.len() == 0 && !is_never(mut state, type_: own) {
+          message_2 := f"`...` updates a record, and this is a `{show(mut state, type_: own)}`"
+          report(mut state, position, message: message_2)
+        }
+        base = Some(updated.expression)
+      },
+      _ => (),
+    }
+  }
+  spread_done := base is Some(_)
+  structural := named_key is None && declared_fields.len() == 0 && !spread_done
+  mut values: []FieldValue = []
+  mut given: []String = []
+  mut structural_fields: []FieldForm = []
+  mut last_place := -1
+  mut spread_seen := 0
+  for field_value in fields {
+    match field_value {
+      WrittenFieldSpread { position: spread_position, value } => if spread_done
+        && given.len() == 0
+        && values.len() == 0
+        && spread_seen == 0 {
+        spread_seen = 1
+      } else {
+        if structural {
+          not_built(
+            mut state,
+            position: spread_position,
+            what:     "a spread in a structural record with no type to take",
+          )
+        }
+        if base is Some(_) || values.len() > 0 {
+          report(
+            mut state,
+            position: spread_position,
+            message:  "`...` comes first in a record, and once",
+          )
+        }
+        base = Some(check(mut state, written: value, expected: own))
+      },
+      WrittenFieldGenerated { .. } => (),
+      WrittenFieldGiven { position: field_position, name, value } => {
+        if given.contains(name) {
+          report(mut state, position: field_position, message: f"the field `{name}` is given twice")
+        }
+        mut given.push(name)
+        written_value := value or WrittenExpression {
+          position: field_position,
+          annotation: None,
+          form: WrittenName { name },
+        }
+        owned_copied(mut state, value: written_value)
+        if structural {
+          typed := infer(mut state, written: written_value, expected: None)
+          for earlier in structural_fields {
+            if earlier.name.compare(name) > 0 {
+              report(
+                mut state,
+                position: field_position,
+                message:  f"a structural record's fields are written in name order: `{name}` comes before `{earlier.name}`",
+              )
+            }
+          }
+          id := remember_structural(mut state, position: field_position, name)
+          mut structural_fields.push(FieldForm { id, name, type_: typed.type_ })
+          mut values.push(FieldValue { field: id, value: typed.expression })
+        } else {
+          mut place := 0
+          mut found := false
+          for field in declared_fields {
+            if field.name == name {
+              found = true
+              if place < last_place {
+                report(
+                  mut state,
+                  position: field_position,
+                  message:  f"fields are written in the order the type declares them: `{name}` comes earlier",
+                )
+              }
+              last_place = place
+              if !field.public && field.key.module_id != state.module_id {
+                home := module_text(module_of(state.solver.meanings, key: field.key))
+                report(
+                  mut state,
+                  position: field_position,
+                  message:  f"the field `{name}` is private to module `{home}`",
+                )
+              }
+              name_made_field(mut state, position: field_position, field)
+              mut values.push(
+                FieldValue {
+                  field: field.key,
+                  value: check(mut state, written: written_value, expected: field.type_),
+                },
+              )
+            }
+            place += 1
+          }
+          if !found {
+            message_3 := f"`{show(mut state, type_: own)}` has no field `{name}`"
+            report(mut state, position: field_position, message: message_3)
+            _ := infer(mut state, written: written_value, expected: None)
+          }
+        }
+      },
+    }
+  }
+  if structural {
+    own = type_for(
+      mut state.solver.types,
+      form: RecordForm { fields: structural_fields, open: false },
+    )
+  } else if base is None {
+    for field in declared_fields {
+      if !given.contains(field.name) && !field.has_default {
+        report(mut state, position, message: f"the record gives no `{field.name}`")
+      }
+    }
+    if named_key is Some(_) {
+      for field in declared_fields {
+        if !field.public && field.key.module_id != state.module_id && !given.contains(field.name) {
+          message_4 := f"`{show(mut state, type_: own)}` has the private field `{field.name}`: only its module builds it"
+          report(mut state, position, message: message_4)
+        }
+      }
+    }
+  }
+  literal_node := make(
+    mut state,
+    position,
+    type_: own,
+    form:  RecordLiteral { base, fields: values },
+  )
+  stored_as := match named_key {
+    Some(key) => constructed_type(mut state, member: key, own),
+    None => own,
+  }
+  match named_key {
+    Some(key) => Typed {
+      expression: make(
+        mut state,
+        position,
+        type_: stored_as,
+        form:  Construct { named: key, value: literal_node },
+      ),
+      type_: own,
+    },
+    None => Typed { expression: literal_node, type_: own },
+  }
+}
+
+/// The type a construction of `member` is stored with: the sum a type function made it in, applied to its arguments, so lowering makes that sum where the member is built (SPEC.md 6.7); else `own`.
+pub fn constructed_type(mut state: State, member: Id, own: TypeId) -> TypeId {
+  match member_meaning(state.solver.meanings, key: member) {
+    Some(info) => info.made_in or own,
+    None => own,
+  }
+}
+
+/// The contract the `derived impl` being checked derives, `None` outside one (SPEC.md 6.6).
+pub fn derived_contract(mut state: State) -> Id? {
+  mut found: Id? = None
+  for generic in state.generics {
+    for bound in generic.bounds {
+      match bound {
+        DeriveBound { contract_ } => {
+          found = Some(contract_)
+        },
+        _ => (),
+      }
+    }
+  }
+  found
+}
+
+/// The type parameter standing for a type known only while compiling each pass of a generic body (SPEC.md 6.6): a field's type read with `f.get`, a member `m` of an arm comprehension, a wrapper's payload. Its binder is the variable's (or node's) that lowering binds to the type in each pass; it is bound by the contract being derived, and a value of it is one of `member_of`'s when given.
+pub fn known_type_parameter(
+  mut state: State,
+  binder: usize,
+  name: String,
+  member_of: TypeId?,
+) -> TypeId {
+  bounds: []Bound = match derived_contract(mut state) {
+    Some(contract_) => [ContractBound { contract_, arguments: [] }],
+    None => match field_contract(mut state) {
+      Some(named) => [bound_named(mut state, key: named)],
+      None => [],
+    },
+  }
+  mut index: usize = 0
+  mut changed: []Generic = []
+  mut found: usize? = None
+  for generic in state.generics {
+    if generic.binder == binder && generic.value_type is None {
+      found = Some(index)
+      mut changed.push(Generic {
+        ...generic,
+        bounds: if generic.bounds.len() == 0 {
+          bounds
+        } else {
+          generic.bounds
+        },
+        member_of: generic.member_of or member_of,
+        known: true,
+      })
+    } else {
+      mut changed.push(generic)
+    }
+    index += 1
+  }
+  match found {
+    Some(at) => {
+      state.generics = changed
+      state.stored_here = Dict {}
+      type_for(mut state.solver.types, form: GenericForm { index: at })
+    },
+    None => {
+      mut state.generics.push(
+        Generic { name, binder, bounds, value_type: None, member_of, known: true },
+      )
+      form_here := GenericForm { index: state.generics.len() - 1 }
+      type_for(mut state.solver.types, form: form_here)
+    },
+  }
+}
+
+/// The type parameter a local holding a `Type` stands for when it is used as a value (SPEC.md 6.6): the member `m` of an arm comprehension, expected as a value of `m`'s own parameter. `None` when the local is not a `Type` or no such parameter is expected.
+pub fn member_expected(mut state: State, binding: Variable, expected: TypeId?) -> TypeId? {
+  is_type := match head_form(mut state.solver, type_: binding.type_) {
+    NamedForm { key, .. } => key == state.core.type_of_types,
+    _ => false,
+  }
+  if !is_type {
+    return None
+  }
+  wanted := expected?
+  match head_form(mut state.solver, type_: wanted) {
+    GenericForm { index } => match state.generics.get(index) {
+      Some(generic) => if generic.binder == binding.binder && generic.value_type is None {
+        type_for(mut state.solver.types, form: GenericForm { index })
+      } else {
+        None
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// A member known while compiling used as its constructor (SPEC.md 6.6): `m` for an atom, `m(payload)` for a wrapper, of the type parameter `m` stands for. The payload's type is a parameter of its own, bound by the derived contract, whose binder is the member's node: lowering binds it to the wrapper's payload type in each pass.
+pub fn member_construct(
+  mut state: State,
+  position: usize,
+  binding: Variable,
+  member_type: TypeId,
+  arguments: []WrittenArgument,
+) -> Typed {
+  member := local_value(mut state, position, binding)
+  member_node := state.next_node - 1
+  payload := if arguments.len() == 0 {
+    None
+  } else if arguments.len() == 1 {
+    payload_type := known_type_parameter(
+      mut state,
+      binder:    member_node,
+      name:      "the member's payload",
+      member_of: None,
+    )
+    mut built: Expression? = None
+    for argument in arguments {
+      built = Some(check(mut state, written: argument.value, expected: payload_type))
+    }
+    built
+  } else {
+    return refuse(
+      mut state,
+      position,
+      message: "a member known while compiling takes one value, `m(value)`; a record member is built `m { f: value for f in fields }`",
+    )
+  }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_: member_type,
+      form:  MemberConstruct { member: member.expression, payload },
+    ),
+    type_: member_type,
+  }
+}
+
+/// `T { f: value for f in fields }` (SPEC.md 6.6): a record of `T`, a type parameter bound by `Record` or a record member known while compiling, built from a list of `Field`s known while compiling, `value` checked once as a value of the field's type, bound by the contract being derived.
+pub fn record_comprehension(
+  mut state: State,
+  position: usize,
+  record_name: WrittenExpression?,
+  fields: []WrittenFieldValue,
+  expected: TypeId?,
+) -> Typed {
+  written_name := record_name or {
+    return refuse(
+      mut state,
+      position,
+      message: "a record built from a list of fields names its type: `T { f: value for f in T.fields }`",
+    )
+  }
+  if fields.len() != 1 {
+    return refuse(
+      mut state,
+      position,
+      message: "a record built from a list of fields has that one field comprehension and nothing else",
+    )
+  }
+  own := match written_name.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => member_expected(mut state, binding, expected) or {
+        return refuse(
+          mut state,
+          position: written_name.position,
+          message:  f"`{name}` is a value here: a record is built from a list of fields under a type parameter or a member known while compiling",
+        )
+      },
+      None => {
+        mut found: TypeId? = None
+        mut index: usize = 0
+        for generic in state.generics {
+          if generic.name == name && generic.value_type is None {
+            found = Some(type_for(mut state.solver.types, form: GenericForm { index }))
+          }
+          index += 1
+        }
+        found or annotation_type(mut state, written: written_name)
+      },
+    },
+    _ => annotation_type(mut state, written: written_name),
+  }
+  mark := state.locals.len()
+  mut built: Typed? = None
+  for field_value in fields {
+    match field_value {
+      WrittenFieldGenerated { position: field_position, name, value, generator } => {
+        bound_name := match generator.pattern.form {
+          WrittenBinding { name: bound, .. } => bound,
+          _ => "",
+        }
+        if bound_name != name {
+          report(
+            mut state,
+            position: field_position,
+            message:  f"a field comprehension names its field by the variable it binds: `{bound_name}: value for {bound_name} in …`",
+          )
+        }
+        stored_generator := arm_generator(mut state, generator)
+        field_type := match find_local(state, name: bound_name) {
+          Some(binding) => {
+            own_field := known_type_parameter(
+              mut state,
+              binder:    binding.binder,
+              name:      "the field's type",
+              member_of: None,
+            )
+            made_field_type(mut state, record: own, field_type: own_field) or own_field
+          },
+          None => fresh_types(mut state.solver, count: 1)[0],
+        }
+        checked := check(mut state, written: value, expected: field_type)
+        built = Some(
+          Typed {
+            expression: make(
+              mut state,
+              position,
+              type_: own,
+              form:  RecordComprehension { generator: stored_generator, value: checked },
+            ),
+            type_: own,
+          },
+        )
+      },
+      _ => report(
+        mut state,
+        position,
+        message: "a record built from a list of fields has that one field comprehension and nothing else",
+      ),
+    }
+  }
+  leave_scope(mut state, count: mark)
+  built or failed(mut state, position)
+}
+
+/// `f.get(record)` in a `derived impl` (SPEC.md 6.6): `f` a variable holding a field of the impl's type parameter, its result of the type `f` names, bound by the derived contract. That type is a type parameter of the body whose binder is `f`'s, so lowering, which knows `f` in each unrolled pass, takes the field's type for it.
+pub fn field_get(
+  mut state: State,
+  position: usize,
+  receiver: Typed,
+  only: Id?,
+  call_mark: ArgumentMark,
+  arguments: []WrittenArgument,
+) -> Typed {
+  field_binder := match receiver.expression.form {
+    Local { binder } => binder,
+    _ => return refuse(
+      mut state,
+      position,
+      message: "`get` reads a field held in a variable, `for f in t.fields { f.get(self) }` (SPEC.md 6.6)",
+    ),
+  }
+  field_type := known_type_parameter(
+    mut state,
+    binder:    field_binder,
+    name:      "the field's type",
+    member_of: None,
+  )
+  choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
+  for choice in choices {
+    instantiation := method_arguments(mut state, choice, receiver: receiver.type_)
+    called := call_function(
+      mut state,
+      position,
+      info: choice.info,
+      instantiation,
+      target:   choice.target,
+      receiver: receiver,
+      call_mark,
+      arguments,
+    )
+    record := match instantiation.get(0) {
+      Some(read) => settled(mut state.solver, type_: read),
+      None => field_type,
+    }
+    match made_field_type(mut state, record, field_type) {
+      Some(made) => {
+        _ := tried_unify(mut state.solver, left: called.type_, right: made)
+      },
+      None => {
+        if makes_record_field(mut state, record) {
+          bound_by_record(mut state, binder: field_binder)
+          _ := tried_unify(mut state.solver, left: called.type_, right: field_type)
+          return called
+        }
+        _ := tried_unify(mut state.solver, left: called.type_, right: field_type)
+      },
+    }
+    return called
+  }
+  refuse(mut state, position, message: "core's `Field.get` is not known")
+}
+
+/// Whether the fields a type function applied in `record` makes are each of a record a type function makes, `type_: Row[T, k]` (SPEC.md 6.7): the field's type is then a record.
+pub fn makes_record_field(mut state: State, record: TypeId) -> Bool {
+  key := match head_form(mut state.solver, type_: record) {
+    NamedForm { key, .. } => key,
+    _ => return false,
+  }
+  value := match type_meaning(state.solver.meanings, key) {
+    Some(info) => match info.shape {
+      FunctionShape { value: Some(value) } => value,
+      _ => return false,
+    },
+    None => return false,
+  }
+  written := written_field_type(mut state, node: walk.ExpressionNode(value)) or { return false }
+  match written.form {
+    TypeApplication { generic, .. } => match generic.form {
+      Global { key: made } => match type_meaning(state.solver.meanings, key: made) {
+        Some(info) => match info.shape {
+          FunctionShape { value: Some(made_value) } => builds_record(mut state, value: made_value),
+          _ => false,
+        },
+        None => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a type function's value is of core's `Record`: it makes a record type.
+pub fn builds_record(mut state: State, value: Expression) -> Bool {
+  match value.type_ {
+    Some(made) => match made.form {
+      Global { key } => key_is_core_record(mut state, key),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// Whether a key is core's `Record`.
+pub fn key_is_core_record(mut state: State, key: Id) -> Bool {
+  name_of(state.solver.meanings, key) == Some("Record")
+    && path_of(modules: state.solver.meanings.table, module_id: key.module_id).package == "core"
+}
+
+/// Bounds the type parameter whose binder is `binder` by the kind `Record`, as `T: Record` does.
+pub fn bound_by_record(mut state: State, binder: usize) {
+  mut changed: []Generic = []
+  for generic in state.generics {
+    if generic.binder == binder {
+      mut changed.push(
+        Generic {
+          ...generic,
+          bounds: generic.bounds
+            + [
+              RecordBound {
+                type_: type_for(mut state.solver.types, form: RecordForm { fields: [], open: true }),
+              },
+            ],
+        },
+      )
+    } else {
+      mut changed.push(generic)
+    }
+  }
+  state.generics = changed
+}
+
+/// The type of the field a type function makes from a field of its argument whose own type is `field_type` (SPEC.md 6.6): the made field written `type_: G[f.type_]` has `G[field_type]`; written `type_: f.type_`, `field_type`. None when `record` is not a type function's application, or its field's type is written another way.
+pub fn made_field_type(mut state: State, record, field_type: TypeId) -> TypeId? {
+  (key, arguments) := match head_form(mut state.solver, type_: record) {
+    NamedForm { key, arguments } => (key, arguments),
+    _ => return None,
+  }
+  value := match type_meaning(state.solver.meanings, key)?.shape {
+    FunctionShape { value: Some(value) } => value,
+    _ => return None,
+  }
+  found := written_field_type(mut state, node: walk.ExpressionNode(value))?
+  written := match found.form {
+    If { then, otherwise, .. } => if over_list(mut state, arguments) {
+      branch_result(branch: then)
+    } else {
+      branch_result(branch: otherwise)
+    },
+    _ => found,
+  }
+  field_type_in(mut state, written, field_type)
+}
+
+/// A made field's written type with the field read (`f.type_`) taken as `field_type`: `ROA[[]f.type_]` is `ROA[List[field_type]]`. None for a type written another way.
+pub fn field_type_in(mut state: State, written: Expression, field_type: TypeId) -> TypeId? {
+  match written.form {
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key: generic_key } => {
+        mut read: []TypeId = []
+        for argument in arguments {
+          mut read.push(field_type_in(mut state, written: argument, field_type)?)
+        }
+        type_for(mut state.solver.types, form: NamedForm { key: generic_key, arguments: read })
+      },
+      _ => None,
+    },
+    FieldAccess { .. } => field_type,
+    _ => None,
+  }
+}
+
+/// Whether a type function's first argument is a list: the branch `if A.name == "List"` of its field types takes (`ROA[[]T]`, SPEC.md 12.13).
+pub fn over_list(mut state: State, arguments: []TypeId) -> Bool {
+  match arguments.get(0) {
+    Some(first) => match head_form(mut state.solver, type_: first) {
+      NamedForm { key, .. } => key == state.core.list,
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// The value a branch gives: a block's result, or the branch itself.
+pub fn branch_result(branch: Expression) -> Expression {
+  match branch.form {
+    Block { result, .. } => result,
+    _ => branch,
+  }
+}
+
+/// The value of the first field named `type_` of a record literal under `node`: in a type function, the type of the fields it makes.
+pub fn written_field_type(mut state: State, node: walk.Node) -> Expression? {
+  match node {
+    walk.ExpressionNode(expression) => match expression.form {
+      RecordLiteral { fields, .. } => {
+        for field_value in fields {
+          if name_of(state.solver.meanings, key: field_value.field) == Some("type_") {
+            return field_value.value
+          }
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in walk.children(node) {
+    match written_field_type(mut state, node: child) {
+      Some(found) => return found,
+      None => {},
+    }
+  }
+  None
+}
+
+/// The type parameters in scope with the parameter `index` bound by the one contract that has a method `name` (`only` when given), when `index` is a field's or member's type known while compiling that no contract bounds (SPEC.md 6.6): a call of it is checked in each unrolled pass, as in a `derived impl`. `None` for any other parameter, or when no contract or several have such a method.
+pub fn contract_bound_by_method(
+  mut state: State,
+  index: usize,
+  name: String,
+  only: Id?,
+) -> ([]Generic)? {
+  generic := state.generics.get(index) or { return None }
+  if !generic.known || bound_contracts(mut state, index).len() > 0 {
+    return None
+  }
+  mut contracts: []Id = []
+  for contract_method in state.solver.meanings.contract_methods.get(name) or [] {
+    if (only is None || only == Some(contract_method.contract_))
+      && !contracts.contains(contract_method.contract_) {
+      mut contracts.push(contract_method.contract_)
+    }
+  }
+  if contracts.len() != 1 {
+    return None
+  }
+  mut bounded := state.generics
+  bounded[index] = Generic {
+    ...generic,
+    bounds: generic.bounds + [ContractBound { contract_: contracts[0], arguments: [] }],
+  }
+  bounded
+}
+
+/// The contract every field of a type parameter bound by `Record[C]` implements, for the first such parameter in scope: the bound a field's type has in plain generic code (SPEC.md 6.6).
+pub fn field_contract(mut state: State) -> Id? {
+  for generic in state.generics {
+    for bound in generic.bounds {
+      match bound {
+        RecordBound { fields: Some(contract_), .. } => return contract_,
+        _ => {},
+      }
+    }
+  }
+  None
+}

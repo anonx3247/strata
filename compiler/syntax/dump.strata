@@ -148,7 +148,7 @@ fn key_text(names: Dict[Id, String], key: Id) -> String {
   names.get(key) or f"?{key.id}"
 }
 
-fn expression_text(names: Dict[Id, String], expression: Expression) -> String {
+pub fn expression_text(names: Dict[Id, String], expression: Expression) -> String {
   match expression.form {
     tree.Integer { value } => f"Integer {number_text(value)}",
     tree.Decimal { .. } => "Decimal",
