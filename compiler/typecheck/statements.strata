@@ -236,7 +236,7 @@ pub fn next_statement(mut state: State, written: WrittenStatement) -> Statement 
   made
 }
 
-/// For `item := mut xs[k]` at `at`: refuses `item` bound out of a place that is not a variable's element, and a later statement of the block that names `xs` while `item` is still used after it, or that names `xs` where `item` is last used, unless it sets `item` back (`xs[k] = item`). The element is out of `xs` until then.
+/// For `item := mut xs[k]` at `at`, `item` a name a program writes (not the nameless binders lending and assignment blocks make, or `binder_` the printer gives them): refuses `item` bound out of a place that is not a variable's element, and a later statement of the block that names `xs` while `item` is still used after it, or that names `xs` where `item` is last used, unless it sets `item` back (`xs[k] = item`). The element is out of `xs` until then.
 fn check_lent_out(
   mut state: State,
   statements: []WrittenStatement,
@@ -247,7 +247,9 @@ fn check_lent_out(
   (item, place) := match bind.form {
     WrittenBind { pattern, value } => match (pattern.form, value.form) {
       (WrittenBinding { name, .. }, WrittenMarked { mark: MarkedMutable, value: marked }) => {
-        if !(marked.form is WrittenBracket { .. }) {
+        if !(marked.form is WrittenBracket { .. })
+          || name.starts_with("0")
+          || name.starts_with("binder_") {
           return
         }
         (name, marked)
@@ -273,7 +275,7 @@ fn check_lent_out(
   mut last: usize? = None
   for later in at + 1..statements.len() {
     if statement_names_variable(statement: statements.item(later), name: item) {
-      last = later
+      last = Some(later)
     }
   }
   in_result := match result {
@@ -298,11 +300,12 @@ fn check_lent_out(
       }
     } else {
       statement := statements.item(later)
-      sets_back := later == end && match statement.form {
-        WrittenAssign { place: target, value, .. } => same_written(left: target, right: place)
-          && value.form == (WrittenName { name: item }),
-        _ => false,
-      }
+      sets_back := later == end
+        && match statement.form {
+          WrittenAssign { place: target, value, .. } => same_written(left: target, right: place)
+            && value.form == WrittenName { name: item },
+          _ => false,
+        }
       if !sets_back && statement_names_variable(statement, name: list) {
         lent_refused(mut state, position: statement.position, list, item)
       }
