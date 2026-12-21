@@ -7148,19 +7148,10 @@ fn run_loop(
   mut fields: Dict[Int, []Expression] = Dict {}
   mut wholly: []Int = []
   written_fields(walk, node: StatementNode(statement), mut fields, whole: mut wholly)
-  mut counters: [](Int, Int, Int) = []
-  mut writes: Dict[Int, usize] = Dict {}
-  mut increments: Dict[Int, usize] = Dict {}
-  match statement {
-    For { .. } => count_writes(
-      walk,
-      node:  ExpressionNode(body),
-      inner: false,
-      mut writes,
-      mut increments,
-    ),
-    _ => (),
-  }
+  mut counters: [](Int, Int, Int, Bool) = []
+  mut writes := Writes { all: Dict {}, steps: Dict {}, puts: Dict {} }
+  count_writes(walk, node: ExpressionNode(body), inner: false, mut writes)
+  every_pass := steps_every_pass(walk, body)
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -7174,10 +7165,20 @@ fn run_loop(
           node,
           role: f"in pass {binder}",
         )
-        if (writes.get(binder) or 0) == 1
-          && (increments.get(binder) or 0) == 1
-          && sort_at(walk, term: current) == IntegerSort {
-          mut counters.push((binder, current, any_pass))
+        written := writes.all.get(binder) or 0
+        if written == 1 && (writes.steps.get(binder) or 0) == 1 {
+          match (
+            stepped_measure(mut walk, term: current),
+            stepped_measure(mut walk, term: any_pass),
+          ) {
+            (Some(before), Some(now)) => mut counters.push(
+              (binder, before, now, every_pass.contains(binder)),
+            ),
+            _ => (),
+          }
+        }
+        if written > 0 && (writes.puts.get(binder) or 0) == written {
+          take_kept_length(mut walk, mut frame, before: current, now: any_pass, node)
         }
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
@@ -7212,8 +7213,8 @@ fn run_loop(
           counted: counters.len() > 0,
         ) {
           Some(passes) => {
-            for (_, at_entry, now) in counters {
-              take_count_facts(mut walk, mut frame, before: at_entry, now, passes, node)
+            for (_, at_entry, now, exact) in counters {
+              take_count_facts(mut walk, mut frame, before: at_entry, now, passes, exact, node)
             }
           },
           None => (),
@@ -7351,20 +7352,25 @@ fn run_loop(
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
         }
-        for (counter, at_entry, _) in counters {
+        for (counter, at_entry, _, exact) in counters {
           if counter == binder {
-            match pass_count(mut walk, iterated) {
-              Some(passes) => take_count_facts(
+            match (pass_count(mut walk, iterated), stepped_measure(mut walk, term: after)) {
+              (Some(passes), Some(now)) => take_count_facts(
                 mut walk,
                 mut frame,
                 before: at_entry,
-                now:    after,
+                now,
                 passes,
+                exact: exact && !breaks(ExpressionNode(body)),
                 node,
               ),
-              None => (),
+              _ => (),
             }
           }
+        }
+        written := writes.all.get(binder) or 0
+        if written > 0 && (writes.puts.get(binder) or 0) == written {
+          take_kept_length(mut walk, mut frame, before: current, now: after, node)
         }
         take_named_type_facts(mut walk, mut frame, roots, binder, value: after)
       },
@@ -7687,8 +7693,14 @@ fn pass_count(mut walk: Walk, iterated: Int) -> Int? {
   }
 }
 
-/// What a counter (`count_writes`) is after `passes` passes of its loop: from its value `before` the loop, it has grown by at most one a pass. An instance the encoder makes (SPEC.md 8.3).
-fn take_count_facts(mut walk: Walk, mut frame: Frame, before, now, passes: Int, node: usize?) {
+/// What a counter (`count_writes`) is after `passes` passes of its loop: from its measure `before` the loop, it has grown by at most one a pass, and by exactly one when it steps on `exact`ly every pass. An instance the encoder makes (SPEC.md 8.3).
+fn take_count_facts(
+  mut walk: Walk,
+  mut frame: Frame,
+  before, now, passes: Int,
+  exact: Bool,
+  node: usize?,
+) {
   origin := origin_at(frame, node)
   code := frame.code
   grown := apply(
@@ -7696,6 +7708,15 @@ fn take_count_facts(mut walk: Walk, mut frame: Frame, before, now, passes: Int, 
     operator:  smt_terms.Add,
     arguments: [before, passes],
   ) except return
+  if exact {
+    same := apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Equal,
+      arguments: [now, grown],
+    ) except return
+    take_fact(mut walk, mut frame, origin, stamp: code, term: same)
+    return
+  }
   low := apply(
     terms:     mut walk.logic.terms,
     operator:  smt_terms.LessEqual,
@@ -7710,17 +7731,51 @@ fn take_count_facts(mut walk: Walk, mut frame: Frame, before, now, passes: Int, 
   take_fact(mut walk, mut frame, origin, stamp: code, term: high)
 }
 
-/// Counts, for each local, the writes at and below `node` (assignments to it or a part of it, and arguments of it to a `mut` parameter) in `writes`, and its statements `local += 1` outside any loop or closure below the loop's body in `increments`. A local with one of each is a counter: it grows by at most one a pass.
-fn count_writes(walk: Walk, node: Node, inner: Bool, mut writes, increments: Dict[Int, usize]) {
+/// The measure a counter steps: an integer's value, a list's length.
+fn stepped_measure(mut walk: Walk, term: Int) -> Int? {
+  match sort_at(walk, term) {
+    IntegerSort => term,
+    SequenceSort { .. } => apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceLength,
+      arguments: [term],
+    ) except None,
+    _ => None,
+  }
+}
+
+/// A list a loop changes only by `put` keeps its length: `now` is as long as `before`. An instance the encoder makes (SPEC.md 8.3).
+fn take_kept_length(mut walk: Walk, mut frame: Frame, before, now: Int, node: usize?) {
+  match sort_at(walk, term: before) {
+    SequenceSort { .. } => (),
+    _ => return,
+  }
+  origin := origin_at(frame, node)
+  code := frame.code
+  first := stepped_measure(mut walk, term: before) or return
+  second := stepped_measure(mut walk, term: now) or return
+  same := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
+    arguments: [first, second],
+  ) except return
+  take_fact(mut walk, mut frame, origin, stamp: code, term: same)
+}
+
+/// The writes a loop's body makes, by local: all of them (assignments to it or a part of it, and arguments of it to a `mut` parameter), its steps (`local += 1`, or `mut local.push(..)`) outside any loop or closure below the body, and its `mut local.put(..)`. A local with one write, a step, is a counter: its measure grows by at most one a pass.
+type Writes = { all: Dict[Int, usize], steps: Dict[Int, usize], puts: Dict[Int, usize] }
+
+/// Counts the writes at and below `node` into `writes` (`Writes`); `inner` when below a loop or closure of the body.
+fn count_writes(walk: Walk, node: Node, inner: Bool, mut writes: Writes) {
   mut nested := inner
   match node {
     StatementNode(Assign { place, value }) => match root_local(place) {
       Some(binder) => {
-        written := (writes.get(binder) or 0).saturating_add(1)
-        mut writes.insert(key: binder, value: written)
+        written := (writes.all.get(binder) or 0).saturating_add(1)
+        mut writes.all.insert(key: binder, value: written)
         if !inner && is_increment(walk, place, value, binder) {
-          counted := (increments.get(binder) or 0).saturating_add(1)
-          mut increments.insert(key: binder, value: counted)
+          counted := (writes.steps.get(binder) or 0).saturating_add(1)
+          mut writes.steps.insert(key: binder, value: counted)
         }
       },
       None => (),
@@ -7737,12 +7792,24 @@ fn count_writes(walk: Walk, node: Node, inner: Bool, mut writes, increments: Dic
           if takes_mutably(walk, target, parameter: argument.parameter) {
             match root_local(argument.value) {
               Some(binder) => {
-                written := (writes.get(binder) or 0).saturating_add(1)
-                mut writes.insert(key: binder, value: written)
+                written := (writes.all.get(binder) or 0).saturating_add(1)
+                mut writes.all.insert(key: binder, value: written)
               },
               None => (),
             }
           }
+        }
+        match list_change_of(walk, call: expression) {
+          Some((binder, pushes)) => {
+            if pushes && !inner {
+              counted := (writes.steps.get(binder) or 0).saturating_add(1)
+              mut writes.steps.insert(key: binder, value: counted)
+            } else if !pushes {
+              put := (writes.puts.get(binder) or 0).saturating_add(1)
+              mut writes.puts.insert(key: binder, value: put)
+            }
+          },
+          None => (),
         }
       },
       Lambda { .. } => {
@@ -7753,8 +7820,53 @@ fn count_writes(walk: Walk, node: Node, inner: Bool, mut writes, increments: Dic
     _ => (),
   }
   for child in children(node) {
-    count_writes(walk, node: child, inner: nested, mut writes, mut increments)
+    count_writes(walk, node: child, inner: nested, mut writes)
   }
+}
+
+/// The local list a call `mut local.push(..)` (with true) or `mut local.put(..)` (with false) changes.
+fn list_change_of(walk: Walk, call: Expression) -> (Int, Bool)? {
+  match call.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      pushes := Some(definition) == walk.logic.keys.list_push
+      if !pushes && Some(definition) != walk.logic.keys.list_put {
+        return None
+      }
+      list := arguments.first()?.value
+      match list.form {
+        Local { binder } => (binder.to_int(), pushes),
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/// The locals whose step (`count_writes`) is a statement of the body's own block, made on every pass that ends: the body has no `continue`.
+fn steps_every_pass(walk: Walk, body: Expression) -> []Int {
+  if continues(ExpressionNode(body)) {
+    return []
+  }
+  mut found: []Int = []
+  match body.form {
+    Block { statements, .. } => {
+      for statement in statements {
+        match statement {
+          Assign { place, .. } => match place.form {
+            Local { binder } => mut found.push(binder.to_int()),
+            _ => (),
+          },
+          Evaluate { value } => match list_change_of(walk, call: value) {
+            Some((binder, true)) => mut found.push(binder),
+            _ => (),
+          },
+          _ => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  found
 }
 
 /// Whether `place = value` is `binder = binder + 1`, by core's integer `add`.
