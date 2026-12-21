@@ -382,6 +382,18 @@ impl TreeDecode for Int {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     negative := take_number(mut reader)! == 1
     count := take_number(mut reader)!
+    if count == 0 {
+      return Ok(0)
+    }
+    if count == 1 {
+      read := take_number(mut reader)!
+      limb := Int(read)
+      return if negative {
+        Ok(-limb)
+      } else {
+        Ok(limb)
+      }
+    }
     mut magnitude := 0
     mut scale := 1
     for _ in 0..count {

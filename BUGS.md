@@ -4,6 +4,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a conversion of an `except` that returns reads garbage.** `length := usize(number(fail) except { return None })`, with `number` giving `Ok(8417)` as a `u64 ! String`, makes `length` 481036468504; bound first (`read := number(fail) except { return None }` then `usize(read)`) it is 8417. Seen in `package.tree_store.stored_package`, where it made every store entry fail to read back.
+  Where: compiler lowering of `except` with a `return` handler inside a call's argument. Source: verify-startup branch. Confidence: sure (reproduced with a compiler of main at 169e66a99, 2026-12-21).
 - [ ] **a `u64` read from a byte comes back with garbage in its high bits after `!`, when the function returns early.** With `fn take_number(mut reader: Reader) -> u64 ! Bool { byte := reader.bytes.get(reader.at) or { return Err(true) }; if byte < 128 { reader.at += 1; return u64(byte) }; Err(false) }`, the caller's `count := usize(take_number(mut reader)!)` gave 481036665112 for a byte 3. Writing `number := take_number(mut reader)!` then `usize(number)` gives 3, and so does the same function with no early `return` inside the `if`. Worked around in `backend.mir`'s `taken_words`.
 
 - [ ] **a vector taken out of a tuple by a pattern is read as one word.** `(n, v) := pair` with `pair: (Int, Vector[s64, 4])` binds `v` from a load of the element's slot, as a word or a wide integer, not in the vector's own type; `pair.1` reads it whole (`load_element`).

@@ -293,6 +293,8 @@ type Routine = {
   pub by_hand: Bool,
   /// Whether the result is lent, not held by the caller: a word the routine read out of an argument, which holds it for as long as the caller holds the argument unchanged (an item of a list). The routine gives it no holder, and the caller takes one only where it keeps it.
   pub lends: Bool = false,
+  /// Parameters whose word is a value holding no block, never a place's address nor a view's: a word that stays the same for the whole routine, so a result lent from it is lasting (`lent_slots`). A parameter left out is taken as any word.
+  pub plain_parameters: Set[ValueIndex] = Set {},
   /// The parameters the routine keeps: a caller gives it a holder of each, and the routine gives that holder to a place or drops it. The others are borrowed. The counting pass infers them.
   pub kept: Set[ValueIndex] = Set {},
   /// The blocks of an arena's body (SPEC.md 10.3), which count nothing: the counting pass leaves no count operation in them, and their balance is not checked.

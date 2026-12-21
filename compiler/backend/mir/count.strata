@@ -154,6 +154,7 @@ use backend.mir.{
   callee_at,
   constant_at,
   DupOpcode,
+  TakeOutOpcode,
   end_first_of,
   JumpEnding,
   BranchEnding,
@@ -572,7 +573,13 @@ pub fn finished_routine(parts: Dict[String, []CountedWord], routine: Routine) ->
 /// `finished_routine` on the flat form.
 pub fn finished_code(parts: Dict[String, []CountedWord], code: Code) -> Code {
   simplified_code(
-    code: fields_taken(code: spread_code(parts, code: without_passed_along(code), spreads: true)),
+    code: fields_taken(
+      code: spread_code(
+        parts,
+        code:    without_idle_pairs(code: without_passed_along(code)),
+        spreads: true,
+      ),
+    ),
   )
 }
 
@@ -1698,7 +1705,7 @@ fn kind_edges(code: Code, never: []Bool) -> []usize {
 }
 
 /// The counted slots only lent a word the caller holds for the whole routine (`lasting`): no address of theirs is taken, no `SwapSlot` writes them, and every value written to them is lasting. They hold no count. A routine that lets a value go by hand (a `Release`) has none.
-/// A value is lasting when it is a counted parameter the routine does not keep, a read of a lent slot, a value seen as another type from a lasting one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word, as a parameter of no counted kind is (`plain_with_parameters`). Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
+/// A value is lasting when it is a counted parameter the routine does not keep, a parameter the routine's header gives as a plain word (`plain_parameters`), a read of a lent slot or of an uncounted slot no address is taken of, no `SwapSlot` writes and only lasting values and plain words (`never`) are written to, a value seen as another type from a lasting one or moved from one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word, as a parameter of no counted kind is (`plain_with_parameters`). Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
 /// The greatest such set of slots: every slot first taken as lent, and a slot written with a value not lasting dropped, until none is; each value written to a slot left is then lasting, the slot's first word (0) too.
 fn lent_slots(
   kept: Set[ValueIndex],
@@ -1708,28 +1715,26 @@ fn lent_slots(
   never: []Bool,
   code: Code,
 ) -> IndexSet[SlotIndex] {
-  mut refused: []Bool = list_with_room(room: code.header.slots)
-  for slot in 0..code.header.slots {
-    mut refused.push(!slots.contains(SlotIndex(slot)))
-  }
+  mut addressed := filled_list(count: code.header.slots, item: false)
   for block_at in 0..block_count(code) {
     for at in instructions_of(code, block: block_at) {
-      match opcode_at(code, at) {
-        SlotAddressOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          mut refused.put(index: slot.value, item: true)
-        },
-        SwapSlotOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          mut refused.put(index: slot.value, item: true)
-        },
-        _ => {},
+      opcode := opcode_at(code, at)
+      if opcode == SlotAddressOpcode || opcode == SwapSlotOpcode {
+        mut addressed.put(index: first_of(code, at), item: true)
       }
     }
+  }
+  mut refused: []Bool = list_with_room(room: code.header.slots)
+  for slot in 0..code.header.slots {
+    mut refused.push(!slots.contains(SlotIndex(slot)) || addressed.item(slot))
   }
   mut lent: []Bool = list_with_room(room: code.header.slots)
   for slot in 0..code.header.slots {
     mut lent.push(!refused.item(slot))
+  }
+  mut plain_lent: []Bool = list_with_room(room: code.header.slots)
+  for slot in 0..code.header.slots {
+    mut plain_lent.push(!slots.contains(SlotIndex(slot)) && !addressed.item(slot))
   }
   if !lent.contains(true) {
     return index_set()
@@ -1744,8 +1749,9 @@ fn lent_slots(
   mut borrowed := filled_list(count: value_count(code), item: false)
   for value in 0..code.header.parameters.len() {
     if value < borrowed.len()
-      && !kept.contains(ValueIndex(value))
-      && values.contains(ValueIndex(value)) {
+      && (!kept.contains(ValueIndex(value)) && values.contains(ValueIndex(value))
+        || code.header.plain_parameters.contains(ValueIndex(value))
+          && !values.contains(ValueIndex(value))) {
       mut borrowed.put(index: value, item: true)
     }
   }
@@ -1760,9 +1766,9 @@ fn lent_slots(
         grows: Bool = match opcode_at(code, at) {
           ReadSlotOpcode => {
             slot := SlotIndex(first_of(code, at))
-            lent.item(slot.value)
+            lent.item(slot.value) || plain_lent.item(slot.value)
           },
-          SameOpcode => {
+          SameOpcode | MoveOpcode => {
             value := ValueIndex(first_of(code, at))
             flagged(lasting, value)
           },
@@ -1785,6 +1791,10 @@ fn lent_slots(
             value := ValueIndex(second_of(code, at))
             if lent.item(slot.value) && !flagged(lasting, value) {
               mut lent.put(index: slot.value, item: false)
+              changed = true
+            }
+            if plain_lent.item(slot.value) && !flagged(lasting, value) && !flagged(never, value) {
+              mut plain_lent.put(index: slot.value, item: false)
               changed = true
             }
             false
@@ -3714,6 +3724,143 @@ fn without_passed_along(code: Code) -> Code {
   }
   result.header.cleanups = cleanups_without(cleanups: code.header.cleanups, holders)
   result
+}
+
+/// `code` without its idle pairs (`idle_pair_drop`): each `Dup` or `TakeOut` whose holder is let go by a `Drop` of the same word later in its block, with nothing between but drops of other words and instructions that only work on words, and the word only moved between them, before any of those drops. Without the pair the word's count is one less between its two instructions and the same elsewhere: the word was held where the pair's holder read it, nothing between lets a holder go before the first drop between, and nothing between reads the word after that drop, so no instruction reads the word once it may be let go of.
+fn without_idle_pairs(code: Code) -> Code {
+  mut addressed: Set[usize] = Set {}
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if opcode_at(code, at) == SlotAddressOpcode {
+        mut addressed.insert(first_of(code, at))
+      }
+    }
+  }
+  mut removed: Set[usize] = Set {}
+  mut touched: []usize = []
+  for block in 0..block_count(code) {
+    before := removed.len()
+    idle_pairs_in(code, block, addressed, mut removed)
+    if removed.len() > before {
+      mut touched.push(block)
+    }
+  }
+  if removed.len() == 0 {
+    return code
+  }
+  mut result := code
+  for block in touched {
+    written := result.opcodes.len()
+    for at in instructions_of(code, block) {
+      if !removed.contains(at) {
+        repeated_instruction(code: mut result, at)
+      }
+    }
+    moved_block(code: mut result, block, start: written)
+  }
+  result
+}
+
+/// Adds to `removed` the instructions of the idle pairs of `block` (`without_idle_pairs`). A value's word is followed through `Move`, `Same` and the block's own slot writes and reads, of a slot whose address the routine never takes (one written through its address holds a word no slot write names): `word_of` gives, for each value the block defines, the first value of its word.
+fn idle_pairs_in(code: Code, block: usize, addressed: Set[usize], mut removed: Set[usize]) {
+  mut word_of: Dict[usize, usize] = Dict {}
+  mut slot_word: Dict[usize, usize] = Dict {}
+  mut holders: []usize = []
+  for at in instructions_of(code, block) {
+    opcode := opcode_at(code, at)
+    value := defines_at(code, at).value
+    if opcode == MoveOpcode || opcode == SameOpcode {
+      moved := first_word(word_of, value: first_of(code, at))
+      mut word_of.insert(key: value, value: moved)
+    } else if opcode == ReadSlotOpcode && !addressed.contains(first_of(code, at)) {
+      match slot_word.get(first_of(code, at)) {
+        Some(word) => mut word_of.insert(key: value, value: word),
+        None => {},
+      }
+    } else if opcode == SwapSlotOpcode && !addressed.contains(first_of(code, at)) {
+      match slot_word.get(first_of(code, at)) {
+        Some(word) => mut word_of.insert(key: value, value: word),
+        None => {},
+      }
+      written := first_word(word_of, value: second_of(code, at))
+      mut slot_word.insert(key: first_of(code, at), value: written)
+    } else if opcode == WriteSlotOpcode && !addressed.contains(first_of(code, at)) {
+      written := first_word(word_of, value: second_of(code, at))
+      mut slot_word.insert(key: first_of(code, at), value: written)
+    } else if opcode == DupOpcode || opcode == TakeOutOpcode {
+      mut holders.push(at)
+    }
+  }
+  for holder in holders {
+    word := first_word(word_of, value: first_of(code, at: holder))
+    match idle_pair_drop(code, block, holder, word, word_of, removed) {
+      Some(drop) => {
+        mut removed.insert(holder)
+        mut removed.insert(drop)
+      },
+      None => {},
+    }
+  }
+}
+
+/// The first value of the word `value` holds, as `word_of` follows it: the value itself when nothing earlier gives its word.
+noalloc fn first_word(word_of: Dict[usize, usize], value: usize) -> usize {
+  word_of.get(value) or value
+}
+
+/// The `Drop` that makes an idle pair with the holder at `holder` of `word` (`without_idle_pairs`): the first `Drop` of the word after it in `block` not already `removed`, when every instruction between is a `Drop` of another word or works only on words (`only_on_words`), and none reads the word but, after a `Dup` and before any `Drop` between, by moving it (`moves_only`). Before that `Drop` nothing between lets a holder go, so the word is held as it was where the pair's holder read it, by a holder other than the pair's.
+fn idle_pair_drop(
+  code: Code,
+  block, holder, word: usize,
+  word_of: Dict[usize, usize],
+  removed: Set[usize],
+) -> usize? {
+  mut dropped := false
+  for at in holder + 1..code.block_end.item(block) {
+    opcode := opcode_at(code, at)
+    if removed.contains(at) {
+      continue
+    }
+    if opcode == DropOpcode && first_word(word_of, value: first_of(code, at)) == word {
+      return at
+    }
+    if opcode == DropOpcode {
+      dropped = true
+      continue
+    }
+    if !only_on_words(opcode) {
+      return None
+    }
+    for position in 0..read_count(code, at) {
+      if first_word(word_of, value: read_at(code, at, position).value) == word
+        && (dropped || !moves_only(opcode) || opcode_at(code, at: holder) == TakeOutOpcode) {
+        return None
+      }
+    }
+  }
+  None
+}
+
+/// Whether an instruction only moves a word between values and slots.
+noalloc fn moves_only(opcode: Opcode) -> Bool {
+  opcode == WriteSlotOpcode
+    || opcode == SwapSlotOpcode
+    || opcode == MoveOpcode
+    || opcode == SameOpcode
+}
+
+/// Whether an instruction only makes, moves or compares words: it changes no count, writes no block and calls nothing.
+noalloc fn only_on_words(opcode: Opcode) -> Bool {
+  opcode == IntegerConstantOpcode
+    || opcode == CompareOpcode
+    || opcode == WordArithmeticOpcode
+    || opcode == BitWordOpcode
+    || opcode == ExtractWordOpcode
+    || opcode == ReadSlotOpcode
+    || opcode == WriteSlotOpcode
+    || opcode == SwapSlotOpcode
+    || opcode == MoveOpcode
+    || opcode == SameOpcode
 }
 
 /// Whether the `Dup` at `at` of `block` is followed in its block by a `WriteSlot` of the value it copies.
