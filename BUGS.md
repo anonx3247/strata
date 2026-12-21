@@ -83,6 +83,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Printer
 
+- [ ] **the printer can't reprint a record pattern on a made member.** `strata fmt` on examples/run/made_member_after_record_arm refuses `Number { value } => value` ("the pattern leaves fields out", "no `value` is in scope"): `Number` is a member `Shown[s64]` makes.
+  Where: the printer's world (`print/world.strata`), which does not resolve made members in patterns. Source: flat-speed (#1899). Confidence: sure (2026-12-21).
 - [ ] **the printer drops the type arguments of a generic call whose arguments don't name them.** `match of_columns[Chain, Never](columns) { Ok(tree) => …, Err(_) => … }` (in a module that declares `Chain`) is refused by `strata fmt`: "the printer's text of this package does not check … write the type here: it could not be inferred". `of_columns`'s `T` and `Kept` appear only in its result. The workaround is an annotated binding: `read: Result[Flat[Chain, Never], ColumnsRefused] = of_columns(columns)`.
   Where: the printer, which reprints a call from the elaborated tree without its explicit type arguments. Source: flat-speed (#1899). Confidence: sure (2026-12-21).
 - [ ] **`strata fmt` moves a `//` comment that stands between two definitions.** With a package whose `main.strata` is
