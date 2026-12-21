@@ -94,6 +94,31 @@ pub fn value_fits[V](_value: V) -> Bool {
   ?primitive
 }
 
+/// How many texts the member of a made sum's value keeps in a column of its own (`ColumnSlots` in the backend). The backend gives its code.
+pub fn texts_in[S](_value: S) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// How many integers the member of a made sum's value keeps in a column of its own. The backend gives its code.
+pub fn integers_in[S](_value: S) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// Whether the places of texts and integers in the words at `_address` of a value of the made sum's member at `_place` are below `_texts` and `_integers`; `_kept` gives the sum. The backend gives its code.
+pub fn places_fit[S](_kept: []S, _place, _address, _texts, _integers: s64) -> Bool {
+  ?primitive
+}
+
+/// Text `_at` of those `texts_in` counts, lent: `retain` makes it the caller's. The backend gives its code.
+pub fn text_in[S](_value: S, _at: s64) -> String {
+  ?primitive
+}
+
+/// Integer `_at` of those `integers_in` counts, lent: `retain` makes it the caller's. The backend gives its code.
+pub fn integer_in[S](_value: S, _at: s64) -> Int {
+  ?primitive
+}
+
 /// How many members the made sum `S` has. The backend gives its code, a constant.
 pub fn member_count[S](_kept: []S) -> s64 where it >= 0 {
   ?primitive
@@ -115,13 +140,13 @@ pub fn payload_of_word[S](_place, _word: s64) -> S {
   ?primitive
 }
 
-/// Writes the words after the tag of a made sum's value, as many as the widest member takes (at most `WORDS_AHEAD`), into the list block at `_block`, from item `_start` on. The backend gives its code.
-fn payload_store[S](_value: S, _block, _start: s64) -> s64 {
+/// Writes the words after the tag of a made sum's value, as many as the widest member takes (at most `WORDS_AHEAD`), into the list block at `_block`, from item `_start` on: in place of the member's texts and integers (`texts_in`, `integers_in`), their places in their columns, counted from `_texts_from` and `_integers_from`. The backend gives its code.
+fn payload_store[S](_value: S, _block, _start, _texts_from, _integers_from: s64) -> s64 {
   ?primitive
 }
 
-/// The value of a made sum whose member is the one at `_place` and whose words start at the address `_address`. The backend gives its code: a load for each word the widest member takes, of which those the reader uses are kept, so as many words from there on are readable (`WORDS_AHEAD`); those past the member's own hold anything.
-pub fn payload_at[S](_place, _address: s64) -> S {
+/// The value of a made sum whose member is the one at `_place` and whose words start at the address `_address`, its texts and integers read from `_texts` and `_integers` at the places its words hold, lent. The backend gives its code: a load for each word the widest member takes, of which those the reader uses are kept, so as many words from there on are readable (`WORDS_AHEAD`); those past the member's own hold anything.
+pub fn payload_at[S](_place, _address: s64, _texts: []String, _integers: []Int) -> S {
   ?primitive
 }
 
@@ -133,13 +158,19 @@ pub fn kept_address[S](_kept: []S, _index: s64) -> s64 {
 /// The most words a member of a made sum held in place takes.
 pub let WORDS_AHEAD: s64 = 11
 
-/// Adds the first `width` words of `_value`'s member at the end of `_words`, with room after them for the words of any member (`payload_at` reads that many), and gives the place of the first.
-pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
+/// Adds the first `width` words of `_value`'s member at the end of `_words` (its texts and integers as their places from `texts_from` and `integers_from`), with room after them for the words of any member (`payload_at` reads that many), and gives the place of the first.
+pub fn add_payload[S](
+  mut _words: []s64,
+  _value: S,
+  width: s64,
+  texts_from: s64,
+  integers_from: s64,
+) -> s64 {
   start := count_of(_words)
   if !has_room(_words, total: start.wrapping_add(WORDS_AHEAD)) {
     mut _words.make_room_ahead(added: WORDS_AHEAD)
   }
-  _ := payload_store(_value, word_of(_words), start)
+  _ := payload_store(_value, word_of(_words), start, texts_from, integers_from)
   _ := runtime_store(address: word_of(_words), offset: 0, value: start.wrapping_add(width))
   start
 }
