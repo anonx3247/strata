@@ -9171,6 +9171,7 @@ fn lower_wrapper_row(
   made_sum := concrete(mut l, type_: given.type_)
   payload := payload_type(index: l.index, type_: made_sum, key) or unknown_type()
   whole := lower_expression(mut l, mut f, expression: given)
+  pass_node(mut l)
   layout := wrapper_of(mut l, member: key, payload)
   loaded := unwrap(mut f, whole, held: layout)
   read := typed_read(mut l, mut f, value: loaded, type_: payload)
