@@ -94,6 +94,36 @@ pub fn value_fits[V](_value: V) -> Bool {
   ?primitive
 }
 
+/// How many texts the member of a made sum's value keeps in a column of its own (`ColumnSlots` in the backend). The backend gives its code.
+pub fn texts_in[S](_value: S) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// How many integers the member of a made sum's value keeps in a column of its own. The backend gives its code.
+pub fn integers_in[S](_value: S) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// How many fields of column `_column` (0 texts, 1 integers) the member at `_place` of the made sum of `_kept` has in its words (`texts_in`, `integers_in`). The backend gives its code.
+pub fn column_count[S](_kept: []S, _place, _column: s64) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// The word, among those after the tag, that holds field `_at` of column `_column` of the member at `_place`, of those `column_count` counts. The backend gives its code.
+pub fn column_word[S](_kept: []S, _place, _column, _at: s64) -> s64 where 0 <= it < 16 {
+  ?primitive
+}
+
+/// Text `_at` of those `texts_in` counts. The backend gives its code.
+pub fn text_in[S](_value: S, _at: s64) -> String {
+  ?primitive
+}
+
+/// Integer `_at` of those `integers_in` counts. The backend gives its code.
+pub fn integer_in[S](_value: S, _at: s64) -> Int {
+  ?primitive
+}
+
 /// How many members the made sum `S` has. The backend gives its code, a constant.
 pub fn member_count[S](_kept: []S) -> s64 where it >= 0 {
   ?primitive
