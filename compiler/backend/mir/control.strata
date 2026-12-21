@@ -228,12 +228,22 @@ fn code_reached(code: Code) -> []Bool {
 
 /// Whether block `block` holds a `Drop`.
 fn code_holds_drop(code: Code, block: usize) -> Bool {
-  instructions_of(code, block).any(at -> opcode_at(code, at) == DropOpcode)
+  for at in instructions_of(code, block) {
+    if opcode_at(code, at) == DropOpcode {
+      return true
+    }
+  }
+  false
 }
 
 /// Whether every instruction of block `block` is a `Drop`.
 fn code_only_drops(code: Code, block: usize) -> Bool {
-  instructions_of(code, block).all(at -> opcode_at(code, at) == DropOpcode)
+  for at in instructions_of(code, block) {
+    if opcode_at(code, at) != DropOpcode {
+      return false
+    }
+  }
+  true
 }
 
 /// `joined_in_place` on the flat form: a block joining the next takes the next's instructions after its own (its range extended when they follow it, else both copied to the end of the code) and the next's end.

@@ -3156,6 +3156,7 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
   mut written_next: BlockNumbers[SlotIndex] = block_numbers(count: slots)
   mut overwritten: []usize = []
   mut held := empty_rows(count: 1, slots)
+  addressed := addressed_slots(code)
   for block in 0..count {
     start := r.code.opcodes.len()
     copy_row(into: mut held, from: starts, row: block)
@@ -3177,7 +3178,7 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
     moved_block(code: mut r.code, block, start)
     if code.header.uncounted.contains(block) {
       mut idle: Set[usize] = Set {}
-      idle_pairs_in(code: r.code, block, addressed: addressed_slots(code), removed: mut idle)
+      idle_pairs_in(code: r.code, block, addressed, lending: keeping, removed: mut idle)
       without_counts(code: mut r.code, start, idle)
       moved_block(code: mut r.code, block, start)
     }
@@ -3773,7 +3774,7 @@ fn without_idle_pairs(code: Code) -> Code {
   mut touched: []usize = []
   for block in 0..block_count(code) {
     before := removed.len()
-    idle_pairs_in(code, block, addressed, mut removed)
+    idle_pairs_in(code, block, addressed, lending: None, mut removed)
     if removed.len() > before {
       mut touched.push(block)
     }
@@ -3808,13 +3809,23 @@ fn addressed_slots(code: Code) -> Set[usize] {
 }
 
 /// Adds to `removed` the instructions of the idle pairs of `block` (`without_idle_pairs`). A value's word is followed through `Move`, `Same` and the block's own slot writes and reads, of a slot whose address the routine never takes (one written through its address holds a word no slot write names): `word_of` gives, for each value the block defines, the first value of its word.
-fn idle_pairs_in(code: Code, block: usize, addressed: Set[usize], mut removed: Set[usize]) {
+fn idle_pairs_in(
+  code: Code,
+  block: usize,
+  addressed: Set[usize],
+  lending: Dict[String, Set[ValueIndex]]?,
+  mut removed: Set[usize],
+) {
   mut word_of: Dict[usize, usize] = Dict {}
+  mut words_here: Set[usize] = Set {}
   mut slot_word: Dict[usize, usize] = Dict {}
   mut holders: []usize = []
   for at in instructions_of(code, block) {
     opcode := opcode_at(code, at)
     value := defines_at(code, at).value
+    if opcode != SlotAddressOpcode && opcode != PartAddressOpcode {
+      mut words_here.insert(value)
+    }
     if opcode == MoveOpcode || opcode == SameOpcode {
       moved := first_word(word_of, value: first_of(code, at))
       mut word_of.insert(key: value, value: moved)
@@ -3839,7 +3850,7 @@ fn idle_pairs_in(code: Code, block: usize, addressed: Set[usize], mut removed: S
   }
   for holder in holders {
     word := first_word(word_of, value: first_of(code, at: holder))
-    match idle_pair_drop(code, block, holder, word, word_of, removed) {
+    match idle_pair_drop(code, block, holder, word, word_of, removed, lending, words_here) {
       Some(drop) => {
         mut removed.insert(holder)
         mut removed.insert(drop)
@@ -3860,6 +3871,8 @@ fn idle_pair_drop(
   block, holder, word: usize,
   word_of: Dict[usize, usize],
   removed: Set[usize],
+  lending: Dict[String, Set[ValueIndex]]?,
+  words_here: Set[usize],
 ) -> usize? {
   mut dropped := false
   for at in holder + 1..code.block_end.item(block) {
@@ -3874,6 +3887,14 @@ fn idle_pair_drop(
       dropped = true
       continue
     }
+    if opcode == CallNamedOpcode {
+      match lending {
+        Some(keeping) => if lends_only(code, at, word, word_of, keeping, words_here) {
+          continue
+        },
+        None => {},
+      }
+    }
     if !only_on_words(opcode) {
       return None
     }
@@ -3885,6 +3906,28 @@ fn idle_pair_drop(
     }
   }
   None
+}
+
+/// In an arena's body, whether the call at `at` only lends `word`: no parameter it is given at is kept by the callee (`keeping`), and each other argument is a word made in the block by an instruction other than an address's (`words_here`), so the callee is given no place to change. Such a call leaves the word's block as it found it, as in counted code a holder balanced around the call would.
+fn lends_only(
+  code: Code,
+  at, word: usize,
+  word_of: Dict[usize, usize],
+  keeping: Dict[String, Set[ValueIndex]],
+  words_here: Set[usize],
+) -> Bool {
+  kept: Set[ValueIndex] = keeping.get(name_at(code, number: first_of(code, at))) or { Set {} }
+  for position in 0..read_count(code, at) {
+    argument := read_at(code, at, position).value
+    if first_word(word_of, value: argument) == word {
+      if kept.contains(ValueIndex(position)) {
+        return false
+      }
+    } else if !words_here.contains(argument) {
+      return false
+    }
+  }
+  true
 }
 
 /// Whether an instruction only moves a word between values and slots.
