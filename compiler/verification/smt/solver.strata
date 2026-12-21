@@ -67,11 +67,41 @@ pub fn find_solver(_arguments: []String, cap disk: Files, cap process: Process) 
   Err("no z3 was found: give its path after `--z3` or in `STRATA_Z3`")
 }
 
-/// The whole text sent for a query: options, the script of its assertions, and the questions asked after `check-sat`.
+/// The whole text sent for a query: options, the script of its assertions named by their place (`numbered`), and the questions asked after `check-sat`.
 pub fn query_text(terms: Terms, assertions: []Assertion) -> String {
   "(set-option :produce-unsat-cores true)\n(set-option :produce-models true)\n"
-    + script(terms, assertions)
+    + script(terms, assertions: numbered(assertions))
     + "(check-sat)\n(get-info :reason-unknown)\n(get-unsat-core)\n(get-model)\n(get-info :rlimit)\n"
+}
+
+/// `assertions`, each named by its place: `a0`, `a1`, and so on, so queries that differ only in their assertions' names have the same text.
+fn numbered(assertions: []Assertion) -> []Assertion
+  ensures it.len() == assertions.len() {
+  mut named: []Assertion = []
+  for at in 0..assertions.len()
+    invariant named.len() == at {
+    mut named.push(Assertion { name: place_name(at), term: assertions[at].term })
+  }
+  named
+}
+
+/// The name `numbered` gives the assertion at `at`.
+fn place_name(at: usize) -> String {
+  f"a{at}"
+}
+
+/// `answer`, an answer to the text of `numbered(assertions)`, with its core named by the assertions' own names.
+fn named_back(answer: SolverAnswer, assertions: []Assertion) -> SolverAnswer {
+  match answer {
+    Unsatisfiable { core, units } => {
+      mut own: Dict[String, String] = Dict {}
+      for at in 0..assertions.len() {
+        mut own.insert(key: place_name(at), value: assertions[at].name)
+      }
+      Unsatisfiable { core: [own.get(label) or label for label in core], units }
+    },
+    other => other,
+  }
 }
 
 /// Whether a byte ends a word.
@@ -337,6 +367,22 @@ pub fn ask(
   cap disk: Files,
   cap process: Process,
 ) -> SolverAnswer {
+  named_back(
+    answer: numbered_answer(solver, terms, assertions, budget, answers, cap disk, cap process),
+    assertions,
+  )
+}
+
+/// The answer `ask` gives, its core named as in `numbered(assertions)`.
+fn numbered_answer(
+  solver: String,
+  terms: Terms,
+  assertions: []Assertion,
+  budget: u64 where it > 0,
+  answers: String?,
+  cap disk: Files,
+  cap process: Process,
+) -> SolverAnswer {
   text := query_text(terms, assertions)
   first := asked_once(
     solver,
@@ -405,7 +451,7 @@ fn retried(
   }
 }
 
-/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, in the kept process `kept` (started when none runs). A query whose answer the kept process doesn't give, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before.
+/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, in the kept process `kept` (started when none runs). A query whose answer the kept process doesn't give, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before. A query whose text is that of one before it, as when two differ only in their assertions' names, takes that one's decided answer without asking.
 pub fn ask_together(
   solver: String,
   terms: Terms,
@@ -420,43 +466,93 @@ pub fn ask_together(
   ensures it.len() == queries.len() {
   arguments := first_arguments(budget)
   mut decided: []SolverAnswer = []
+  mut given_before: Dict[String, SolverAnswer] = Dict {}
   for at in 0..queries.len()
     invariant decided.len() == at {
     assertions := queries[at]
     text := query_text(terms, assertions)
-    mut output := kept_output(answers, arguments, text, cap disk)
-    if output is None {
-      match asked_kept(
-        mut kept,
-        solver,
-        arguments: kept_arguments(budget),
-        query:     text,
-        seconds:   crash_guard_seconds(),
-        cap system,
-      ) {
-        Some(given) => if is_kept_answer(answer: read_answer(given)) {
-          keep_output(answers, arguments, text, output: given, cap disk)
-          output = Some(given)
-        },
-        None => (),
-      }
+    answer := match given_before.get(text) {
+      Some(before) => before,
+      None => {
+        found := answered_in(
+          solver,
+          terms,
+          assertions,
+          text,
+          arguments,
+          budget,
+          answers,
+          mut kept,
+          cap disk,
+          cap process,
+          cap system,
+        )
+        if decides(found) {
+          mut given_before.insert(key: text, value: found)
+        }
+        found
+      },
     }
-    mut decided.push(match output {
-      Some(given) => finished_answer(
-        solver,
-        terms,
-        assertions,
-        text,
-        output: given,
-        budget,
-        answers,
-        cap disk,
-        cap process,
-      ),
-      None => ask(solver, terms, assertions, budget, answers, cap disk, cap process),
-    })
+    mut decided.push(named_back(answer, assertions))
   }
   decided
+}
+
+/// Whether the solver ran to an answer: `sat`, `unsat` or a give-up within the budget, which the same text always gets again.
+fn decides(_answer: SolverAnswer) -> Bool {
+  match _answer {
+    Unsatisfiable { .. } => true,
+    Satisfiable { .. } => true,
+    Undecided { .. } => true,
+    _ => false,
+  }
+}
+
+/// The answer to the query `text` of `assertions`, its core named as in `numbered(assertions)`: kept in the folder `answers`, else given by the kept process `kept`, else by a process of its own (`numbered_answer`).
+fn answered_in(
+  solver: String,
+  terms: Terms,
+  assertions: []Assertion,
+  text: String,
+  arguments: []String,
+  budget: u64 where it > 0,
+  answers: String?,
+  mut kept: SolverProcess,
+  cap disk: Files,
+  cap process: Process,
+  cap system: SolverSystem,
+) -> SolverAnswer {
+  mut output := kept_output(answers, arguments, text, cap disk)
+  if output is None {
+    match asked_kept(
+      mut kept,
+      solver,
+      arguments: kept_arguments(budget),
+      query:     text,
+      seconds:   crash_guard_seconds(),
+      cap system,
+    ) {
+      Some(given) => if is_kept_answer(answer: read_answer(given)) {
+        keep_output(answers, arguments, text, output: given, cap disk)
+        output = Some(given)
+      },
+      None => (),
+    }
+  }
+  match output {
+    Some(given) => finished_answer(
+      solver,
+      terms,
+      assertions,
+      text,
+      output: given,
+      budget,
+      answers,
+      cap disk,
+      cap process,
+    ),
+    None => numbered_answer(solver, terms, assertions, budget, answers, cap disk, cap process),
+  }
 }
 
 /// The answer a first run's output gives: a model keeping the assertions' unknowns only, a give-up asked once more with relevancy off (`retried`).

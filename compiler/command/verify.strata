@@ -2525,7 +2525,11 @@ fn kept_translator(
         },
         stored_checks,
         kept_checks: [],
-        run: RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) },
+        run: RunMemory {
+          proofs: mutex(Dict {}),
+          checks: mutex(empty_set()),
+          failures: mutex(Dict {}),
+        },
       }
     },
   }
