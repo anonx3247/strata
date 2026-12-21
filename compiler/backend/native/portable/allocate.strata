@@ -314,17 +314,17 @@ type Liveness = { intervals: []Interval, uses: FixedUses }
 /// The live interval of each virtual register the routine names, and its fixed uses, over positions numbering the instructions through the blocks in order (each block's end one more): from its first appearance to its last; a register read in a block before that block writes it (one that lives across blocks) is widened over the whole span of each backward edge (from a block's end to the start of a block at or before it) its interval meets, until none meets one it does not cover.
 fn liveness(routine: AssemblyRoutine) -> Liveness {
   size := usize(routine.registers)
-  mut firsts: []usize = [18446744073709551615 for _ in 0..size]
-  mut lasts: []usize = [0 for _ in 0..size]
-  mut seen: []Bool = [false for _ in 0..size]
-  mut across: []Bool = [false for _ in 0..size]
-  mut written_in: []usize = [0 for _ in 0..size]
+  mut firsts: []usize = filled_list(count: size, item: 18446744073709551615)
+  mut lasts: []usize = filled_list(count: size, item: 0)
+  mut seen := filled_list(count: size, item: false)
+  mut across := filled_list(count: size, item: false)
+  mut written_in: []usize = filled_list(count: size, item: 0)
   mut sighted: []u32 = []
   mut positions: []usize = []
   mut reads: []u8 = []
   mut writes: []u8 = []
-  mut copied_from: []u32 = [0 for _ in 0..size]
-  mut copied_to: []u32 = [0 for _ in 0..size]
+  mut copied_from: []u32 = filled_list(count: size, item: 0)
+  mut copied_to: []u32 = filled_list(count: size, item: 0)
   mut starts: []usize = []
   mut position: usize = 0
   for block in routine.blocks {
@@ -520,7 +520,7 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
     block_index += 1
   }
   mut moved: []u32 = []
-  mut moved_flags: []Bool = [false for _ in 0..size]
+  mut moved_flags := filled_list(count: size, item: false)
   spans := joined_spans(edges: backward)
   if spans.len() > 0 {
     for number in sighted {
@@ -545,7 +545,15 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
   moved_in_order := moved.sorted_by(
     (left, right) -> (firsts.get(usize(left)) or 0) < (firsts.get(usize(right)) or 0),
   )
-  mut intervals: []Interval = []
+  mut calls_before: []u32 = list_with_room(room: position + 1)
+  mut call_at: usize = 0
+  for place in 0..position + 1 {
+    while call_at < calls.len() && (calls.get(call_at) or 0) < place {
+      call_at += 1
+    }
+    mut calls_before.push(u32(call_at) except 0)
+  }
+  mut intervals: []Interval = list_with_room(room: sighted.len())
   mut next_moved: usize = 0
   for number in sighted {
     index := usize(number)
@@ -554,16 +562,16 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
       while next_moved < moved_in_order.len()
         && moved_first(moved: moved_in_order, at: next_moved, firsts) <= first {
         mut intervals.push(
-          interval_of(number: moved_in_order.get(next_moved) or 0, firsts, lasts, calls),
+          interval_of(number: moved_in_order.get(next_moved) or 0, firsts, lasts, calls_before),
         )
         next_moved += 1
       }
-      mut intervals.push(interval_of(number, firsts, lasts, calls))
+      mut intervals.push(interval_of(number, firsts, lasts, calls_before))
     }
   }
   while next_moved < moved_in_order.len() {
     mut intervals.push(
-      interval_of(number: moved_in_order.get(next_moved) or 0, firsts, lasts, calls),
+      interval_of(number: moved_in_order.get(next_moved) or 0, firsts, lasts, calls_before),
     )
     next_moved += 1
   }
@@ -581,15 +589,16 @@ fn moved_first(moved: []u32, at: usize, firsts: []usize) -> usize {
   firsts.get(usize(number)) or 0
 }
 
-/// The interval of `number` from its first and last positions, crossing a call when one of `calls` lies strictly inside.
-fn interval_of(number: u32, firsts, lasts, calls: []usize) -> Interval {
+/// The interval of `number` from its first and last positions, crossing a call when one lies strictly inside: `calls_before` holds, at each position, how many calls come before it.
+fn interval_of(number: u32, firsts, lasts: []usize, calls_before: []u32) -> Interval {
   first := firsts.get(usize(number)) or 0
   last := lasts.get(usize(number)) or 0
   Interval {
     register: number,
     first,
     last,
-    crosses_call: call_between(calls, after: first, before: last),
+    crosses_call: last > first + 1
+      && (calls_before.get(last) or 0) > (calls_before.get(first + 1) or 0),
   }
 }
 
@@ -680,22 +689,4 @@ fn widen(mut firsts, lasts: []usize, mut seen: []Bool, mut sighted: []u32, numbe
     mut sighted.push(number)
   }
   seen[index] = true
-}
-
-/// Whether a position of `calls` (in increasing order) lies strictly between `after` and `before`: the first call past `after`, by binary search, is before `before`.
-fn call_between(calls: []usize, after, before: usize) -> Bool {
-  mut low: usize = 0
-  mut high := calls.len()
-  while low < high {
-    middle := low + (high - low) / 2
-    if (calls.get(middle) or 0) <= after {
-      low = middle + 1
-    } else {
-      high = middle
-    }
-  }
-  match calls.get(low) {
-    Some(call) => call < before,
-    None => false,
-  }
 }

@@ -3,6 +3,21 @@
 use backend.mir.{
   Cleanup,
   Routine,
+  Code,
+  encode,
+  block_count,
+  instructions_of,
+  opcode_at,
+  defines_at,
+  gives_at,
+  first_of,
+  operation_at,
+  terminator_at,
+  counted_number,
+  SlotAddressOpcode,
+  ReadSlotOpcode,
+  WriteSlotOpcode,
+  SwapSlotOpcode,
   ValueType,
   ArithmeticOperator,
   ValueIndex,
@@ -81,8 +96,6 @@ use backend.mir.{
   ReturnNothing,
   Unreachable,
   slot_type,
-  slot_kind,
-  is_counted,
 }
 use backend.native.portable.assembly.{
   AssemblyRoutine,
@@ -154,26 +167,27 @@ pub fn selected(
   Err(_) => true,
 } {
   mut table := symbols
-  match selected_in(routine, symbols: mut table, constants) {
+  match selected_in(code: encode(routine), symbols: mut table, constants) {
     Ok(made) => Selected { routine: made, symbols: table },
     Err(reason) => reason,
   }
 }
 
-/// The abstract assembly of `routine`, the symbols it names added to `symbols` in place; or why the native backend does not select it yet (it is then built by LLVM).
+/// The abstract assembly of the routine `code` holds, the symbols it names added to `symbols` in place; or why the native backend does not select it yet (it is then built by LLVM).
 pub fn selected_in(
-  routine: Routine,
+  code: Code,
   mut symbols: SymbolTable,
   constants: PartConstants,
 ) -> (AssemblyRoutine ! String) where match it {
   Ok(made) => fits(routine: made),
   Err(_) => true,
 } {
-  reason := unsupported_reason(routine)
+  routine := code.header
+  reason := unsupported_reason(code)
   if reason != "" {
     return reason
   }
-  value_types := types_of_values(routine)
+  value_types := types_of_values(code)
   mut value_bases: []u32 = []
   mut next: u32 = 0
   for value_type in value_types {
@@ -190,10 +204,10 @@ pub fn selected_in(
   }
   mut cells: []Cell = []
   mut cell_of_slot: Dict[usize, u32] = Dict {}
-  for slot in escaped_slots(routine).to_list().sorted() {
+  for slot in escaped_slots(code).to_list().sorted() {
     mut cell_of_slot.insert(key: slot, value: u32(cells.len()) except 0)
     width := slot_widths.get(slot) or 1
-    mut cells.push(Cell { size: 8 * width, zeroed: is_counted(slot_kind(routine, slot: slot)) })
+    mut cells.push(Cell { size: 8 * width, zeroed: counted_number(code.slot_kinds.get(slot) or 0) })
   }
   mut state := SelectionState {
     instructions: [],
@@ -223,7 +237,7 @@ pub fn selected_in(
     }
   }
   for slot in 0..routine.slots {
-    if !cell_of_slot.contains(slot) && is_counted(slot_kind(routine, slot: slot)) {
+    if !cell_of_slot.contains(slot) && counted_number(code.slot_kinds.get(slot) or 0) {
       words := slot_span(state, slot: slot)
       for at in 0..words.count {
         mut state.instructions.push(Constant { into: Virtual(words.first + at), value: 0 })
@@ -231,30 +245,31 @@ pub fn selected_in(
     }
   }
   mut blocks.push(Block { instructions: state.instructions, end: GoTo(1) })
-  kept := slots_kept(routine)
-  mut here := Marks { stamps: [0 for _ in 0..routine.value_kinds.len()], now: 0 }
-  mut touched := Marks { stamps: [0 for _ in 0..routine.slots], now: 0 }
+  kept := slots_kept(code)
+  mut here := Marks { stamps: filled_list(count: code.value_kinds.len(), item: 0), now: 0 }
+  mut touched := Marks { stamps: filled_list(count: routine.slots, item: 0), now: 0 }
   mut pads: []Block = []
-  first_pad := u32(routine.blocks.len() + 1) except 0
-  for block in routine.blocks {
+  first_pad := u32(block_count(code) + 1) except 0
+  for block in 0..block_count(code) {
     state.instructions = []
     state.known_words = []
     state.known_registers = []
     here.now += 1
     touched.now += 1
-    for instruction in block.instructions {
+    for at in instructions_of(code, block) {
+      defines := defines_at(code, at)
       start := state.instructions.len()
       problem := selected_instruction(
         mut state,
-        defines:   instruction.defines,
-        gives:     instruction.gives,
-        operation: instruction.operation,
+        defines,
+        gives:     gives_at(code, at),
+        operation: operation_at(code, at),
       )
       if problem != "" {
         symbols = state.symbols
         return problem
       }
-      match routine.cleanups.get(instruction.defines) {
+      match routine.cleanups.get(defines) {
         Some(cleanup) => {
           pad := first_pad + (u32(pads.len()) except 0)
           if with_pad(instructions: mut state.instructions, from: start, pad) {
@@ -273,15 +288,15 @@ pub fn selected_in(
         },
         None => {},
       }
-      mark(marks: mut here, at: instruction.defines.value)
-      match instruction.operation {
-        ReadSlot(slot) => mark(marks: mut touched, at: slot.value),
-        WriteSlot { slot, .. } => mark(marks: mut touched, at: slot.value),
-        SwapSlot { slot, .. } => mark(marks: mut touched, at: slot.value),
+      mark(marks: mut here, at: defines.value)
+      match opcode_at(code, at) {
+        ReadSlotOpcode => mark(marks: mut touched, at: first_of(code, at)),
+        WriteSlotOpcode => mark(marks: mut touched, at: first_of(code, at)),
+        SwapSlotOpcode => mark(marks: mut touched, at: first_of(code, at)),
         _ => {},
       }
     }
-    end := match block.end {
+    end := match terminator_at(code, block) {
       Jump(target) => GoTo(u32(target.value + 1) except 0),
       Branch { condition, then, otherwise } => BranchIf {
         condition: value_register(state, value: condition),
@@ -407,8 +422,9 @@ type SelectionState = {
   known_registers: []u32,
 }
 
-/// Why the native backend does not select `routine` yet, or "".
-fn unsupported_reason(routine: Routine) -> String {
+/// Why the native backend does not select the routine `code` holds yet, or "".
+fn unsupported_reason(code: Code) -> String {
+  routine := code.header
   if !routine.parameters.all(taken -> passes(taken)) {
     return "a parameter of a type not passed"
   }
@@ -420,46 +436,40 @@ fn unsupported_reason(routine: Routine) -> String {
       return "a vector slot"
     }
   }
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if words_of(instruction.gives) == 0 && instruction.gives != Nothing {
-        return "a vector value"
-      }
+  for at in 0..code.opcodes.len() {
+    gives := gives_at(code, at)
+    if words_of(gives) == 0 && gives != Nothing {
+      return "a vector value"
     }
   }
   ""
 }
 
-/// The type of each value of `routine`, by its index: the parameters', then what each instruction gives.
-fn types_of_values(routine: Routine) -> []ValueType {
-  mut types: []ValueType = [Nothing for _ in 0..routine.value_kinds.len()]
+/// The type of each value of the routine `code` holds, by its index: the parameters', then what each instruction gives.
+fn types_of_values(code: Code) -> []ValueType {
+  mut types: []ValueType = filled_list(count: code.value_kinds.len(), item: Nothing)
   mut at: usize = 0
-  for parameter in routine.parameters {
+  for parameter in code.header.parameters {
     if at < types.len() {
       types[at] = parameter
     }
     at += 1
   }
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      index := instruction.defines.value
-      if index < types.len() {
-        types[index] = instruction.gives
-      }
+  for instruction in 0..code.opcodes.len() {
+    index := defines_at(code, at: instruction).value
+    if index < types.len() {
+      types[index] = gives_at(code, at: instruction)
     }
   }
   types
 }
 
-/// The slots whose address `routine` takes.
-fn escaped_slots(routine: Routine) -> Set[usize] {
+/// The slots whose address the routine `code` holds takes.
+fn escaped_slots(code: Code) -> Set[usize] {
   mut escaped: Set[usize] = Set {}
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        SlotAddress(slot) => mut escaped.insert(slot.value),
-        _ => {},
-      }
+  for at in 0..code.opcodes.len() {
+    if opcode_at(code, at) is SlotAddressOpcode {
+      mut escaped.insert(first_of(code, at))
     }
   }
   escaped
@@ -1220,18 +1230,18 @@ fn with_pad(mut instructions: []Instruction, from: usize, pad: u32) -> Bool {
 }
 
 /// The slots LLVM's builds keep in memory: those whose address is taken, and those read in a block before any write to them in that block. Another slot is let go of by a landing pad only when its block touched it before the call (SPEC.md 9.2).
-fn slots_kept(routine: Routine) -> Set[usize] {
-  mut kept := escaped_slots(routine)
-  for block in routine.blocks {
+fn slots_kept(code: Code) -> Set[usize] {
+  mut kept := escaped_slots(code)
+  for block in 0..block_count(code) {
     mut written: Set[usize] = Set {}
-    for instruction in block.instructions {
-      match instruction.operation {
-        ReadSlot(slot) => if !written.contains(slot.value) {
-          mut kept.insert(slot.value)
+    for at in instructions_of(code, block) {
+      match opcode_at(code, at) {
+        ReadSlotOpcode => if !written.contains(first_of(code, at)) {
+          mut kept.insert(first_of(code, at))
         },
-        WriteSlot { slot, .. } => mut written.insert(slot.value),
-        SwapSlot { slot, .. } => if !written.contains(slot.value) {
-          mut kept.insert(slot.value)
+        WriteSlotOpcode => mut written.insert(first_of(code, at)),
+        SwapSlotOpcode => if !written.contains(first_of(code, at)) {
+          mut kept.insert(first_of(code, at))
         },
         _ => {},
       }

@@ -4,14 +4,21 @@ use backend.llvm.builder.ModulePlan
 use backend.mir.{
   Whole,
   AndBits,
-  decode,
+  Code,
   block_count,
   instruction_count_of,
-  Routine,
-  IntegerConstant,
-  ReadSlot,
-  WriteSlot,
-  ReturnValue,
+  instructions_of,
+  opcode_at,
+  defines_at,
+  first_of,
+  second_of,
+  constant_at,
+  ending_at,
+  end_first_of,
+  IntegerConstantOpcode,
+  ReadSlotOpcode,
+  WriteSlotOpcode,
+  ReturnValueEnding,
   Word,
 }
 use backend.native.portable.assembly.{
@@ -131,9 +138,8 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut results: Dict[String, Int] = Dict {}
   for function in part.functions {
     if block_count(code: function) == 1 && instruction_count_of(code: function, block: 0) <= 4 {
-      routine := decode(code: function)
-      match constant_result(routine) {
-        Some(value) => mut results.insert(key: routine.name, value),
+      match constant_result(code: function) {
+        Some(value) => mut results.insert(key: function.header.name, value),
         None => {},
       }
     }
@@ -143,7 +149,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut left_for_llvm: []String = []
   mut reasons: []String = []
   for function in part.functions.take(part.defined_count) {
-    match selected_in(routine: decode(code: function), mut symbols, constants: part_constants) {
+    match selected_in(code: function, mut symbols, constants: part_constants) {
       Ok(made) => mut routines.push(made),
       Err(reason) => {
         mut left_for_llvm.push(function.header.name)
@@ -351,30 +357,34 @@ fn unwind_stop_routine(mut symbols: SymbolTable) -> AssemblyRoutine {
   }
 }
 
-/// The word `routine` returns when it takes nothing and its one block only builds constant words, moves them through slots and returns one.
-fn constant_result(routine: Routine) -> Int? {
-  if routine.parameters.len() > 0 || routine.result != Word || routine.blocks.len() != 1 {
+/// The word the routine `code` holds returns when it takes nothing and its one block only builds constant words, moves them through slots and returns one.
+fn constant_result(code: Code) -> Int? {
+  routine := code.header
+  if routine.parameters.len() > 0 || routine.result != Word || block_count(code) != 1 {
     return None
   }
-  block := routine.blocks.get(0) or { return None }
   mut values: Dict[usize, Int] = Dict {}
   mut slots: Dict[usize, Int] = Dict {}
-  for instruction in block.instructions {
-    match instruction.operation {
-      IntegerConstant(value) => mut values.insert(key: instruction.defines.value, value),
-      WriteSlot { slot, value } => match values.get(value.value) {
-        Some(word) => mut slots.insert(key: slot.value, value: word),
+  for at in instructions_of(code, block: 0) {
+    match opcode_at(code, at) {
+      IntegerConstantOpcode => mut values.insert(
+        key:   defines_at(code, at).value,
+        value: constant_at(code, number: first_of(code, at)),
+      ),
+      WriteSlotOpcode => match values.get(second_of(code, at)) {
+        Some(word) => mut slots.insert(key: first_of(code, at), value: word),
         None => return None,
       },
-      ReadSlot(slot) => match slots.get(slot.value) {
-        Some(word) => mut values.insert(key: instruction.defines.value, value: word),
+      ReadSlotOpcode => match slots.get(first_of(code, at)) {
+        Some(word) => mut values.insert(key: defines_at(code, at).value, value: word),
         None => return None,
       },
       _ => return None,
     }
   }
-  match block.end {
-    ReturnValue(value) => values.get(value.value),
-    _ => None,
+  if ending_at(code, block: 0) is ReturnValueEnding {
+    values.get(end_first_of(code, block: 0))
+  } else {
+    None
   }
 }
