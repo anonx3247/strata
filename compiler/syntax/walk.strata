@@ -1138,37 +1138,47 @@ pub fn push_inner_children(_node: Node, mut into: []Node) {
         for argument in arguments {
           mut into.push(ExpressionNode(argument.value))
         }
-        return
       },
       RecordLiteral { base, fields } => {
         push_optional(item: base, mut into)
         for field in fields {
           mut into.push(ExpressionNode(field.value))
         }
-        return
       },
-      _ => (),
+      RecordComprehension { generator, value } => {
+        mut into.push(PatternNode(generator.pattern))
+        mut into.push(ExpressionNode(generator.iterable))
+        mut into.push(ExpressionNode(value))
+      },
+      _ => push_expression_children(expression, mut into),
     },
-    _ => (),
+    PatternNode(pattern) => match pattern.form {
+      RecordPattern { fields, .. } => {
+        for field in fields {
+          mut into.push(PatternNode(field.pattern))
+        }
+      },
+      _ => push_pattern_children(pattern, mut into),
+    },
+    StatementNode(statement) => match statement {
+      Calc { .. } => push_unheld_children(_node, mut into),
+      _ => push_statement_children(statement, mut into),
+    },
+    ArmNode(arm) => if arm.generator is Some(_) {
+      push_unheld_children(_node, mut into)
+    } else {
+      push_children(_node, mut into)
+    },
+    DefinitionNode(_) => push_unheld_children(_node, mut into),
+    _ => push_children(_node, mut into),
   }
-  start := into.len()
-  push_children(_node, mut into)
-  mut holders: usize = 0
-  for at in start..into.len() {
-    if is_holder(into.item(at)) {
-      holders += 1
-    }
-  }
-  if holders == 0 {
-    return
-  }
-  mut direct: []Node = list_with_room(room: into.len() - start)
-  while into.len() > start {
-    last := mut into.pop() or break
-    mut direct.push(last)
-  }
-  for at in 0..direct.len() {
-    child := direct.item(direct.len() - 1 - at)
+}
+
+/// `push_inner_children` of any node: its children pushed, then each holder among them given as its own children.
+fn push_unheld_children(_node: Node, mut into: []Node) {
+  mut direct: []Node = []
+  push_children(_node, into: mut direct)
+  for child in direct {
     if is_holder(child) {
       push_children(child, mut into)
     } else {

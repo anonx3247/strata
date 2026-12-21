@@ -1,10 +1,10 @@
 //! The members of private sums that nothing uses (R4, SPEC.md 6.1).
 
-use syntax.number.nodes_at
+use syntax.flat.FlatDefinition
 use syntax.program.Package
 use syntax.tree
 use syntax.tree.{Construct, Definition, Global, Id, NamedPattern, TypeDefinition}
-use syntax.walk.{ExpressionNode, PatternNode}
+use syntax.walk.{DefinitionNode, ExpressionNode, Node, PatternNode, push_inner_children}
 
 /// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
 /// in the package uses, one line each, `module: `Blue`, a member of `Colour`,
@@ -27,7 +27,7 @@ pub fn unused_members(stored: Package) -> []String {
       if unused.len() == 0 {
         return []
       }
-      for node in nodes_at(flats: module.flats, place, definition) {
+      for node in uses_in(flats: module.flats, place, definition) {
         match node {
           ExpressionNode(expression) => match expression.form {
             Global { key } => mut unused.remove(key),
@@ -82,5 +82,22 @@ fn private_members(definition: Definition) -> []Id {
       _ => [],
     },
     _ => [],
+  }
+}
+
+/// The nodes of a definition that can use a member: its flat form's nodes when it has one, else its expressions, patterns, statements and the like, holders left out (`push_inner_children`).
+fn uses_in(flats: []FlatDefinition, place: usize, definition: Definition) -> []Node {
+  match flats.get(place) {
+    Some(flat) => flat.nodes,
+    None => {
+      mut found := [DefinitionNode(definition)]
+      mut at: usize = 0
+      while at < found.len() {
+        node := found.item(at)
+        at += 1
+        push_inner_children(node, into: mut found)
+      }
+      found
+    },
   }
 }
