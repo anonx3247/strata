@@ -9,13 +9,22 @@ noalloc fn all_bits() -> u64 {
 }
 
 /// Rows for `count` blocks of `slots` slots, each empty.
-pub fn empty_rows(count, slots: usize) -> SlotRows {
+pub fn empty_rows(count, slots: usize) -> SlotRows
+  ensures it.width == (slots + 63) / 64 && it.words.len() == count * it.width {
   width := (slots + 63) / 64
   SlotRows { width, words: filled_list(count: count * width, item: 0) }
 }
 
+/// Where word `word` of row `row` sits in `words` words of `count` rows of `width` words each.
+pub noalloc fn word_at(words, count, width, row, word: usize) -> usize
+  requires words == count * width && row < count && word < width
+  ensures it < words {
+  row * width + word
+}
+
 /// Puts `slot` in row `row`.
-pub fn add_slot(mut _rows: SlotRows, row, slot: usize) {
+pub fn add_slot(mut _rows: SlotRows, row, slot: usize)
+  ensures _rows.width == old _rows.width && _rows.words.len() == old _rows.words.len() {
   at := row * _rows.width + slot / 64
   if at < _rows.words.len() {
     one: u64 = 1
@@ -25,7 +34,8 @@ pub fn add_slot(mut _rows: SlotRows, row, slot: usize) {
 }
 
 /// Takes `slot` out of row `row`.
-pub fn remove_slot(mut _rows: SlotRows, row, slot: usize) {
+pub fn remove_slot(mut _rows: SlotRows, row, slot: usize)
+  ensures _rows.width == old _rows.width && _rows.words.len() == old _rows.words.len() {
   at := row * _rows.width + slot / 64
   if at < _rows.words.len() {
     one: u64 = 1
@@ -113,8 +123,40 @@ fn predecessors_of(successors: [][]usize) -> Grouped {
   grouped(count: successors.len(), pairs)
 }
 
+/// Joins into row `block` of `live` the slots live in the blocks `targets` it goes to that it doesn't write; whether the row grew.
+fn join_live(mut live: SlotRows, writes: SlotRows, targets: []usize, count, block: usize) -> Bool
+  requires live.words.len() == count * live.width
+    && writes.words.len() == live.words.len()
+    && block < count
+  ensures live.width == old live.width && live.words.len() == old live.words.len() {
+  width := live.width
+  words := live.words.len()
+  mut grew := false
+  for word in 0..width
+    invariant live.width == width && live.words.len() == words {
+    at := word_at(words, count, width, row: block, word)
+    mut joined := live.words.item(at)
+    kept := writes.words.item(at) ^ all_bits()
+    for target in targets
+      invariant live.width == width && live.words.len() == words {
+      if target < count {
+        joined = joined | live.words.item(word_at(words, count, width, row: target, word)) & kept
+      }
+    }
+    if joined != live.words.item(at) {
+      mut live.words.put(index: at, item: joined)
+      grew = true
+    }
+  }
+  grew
+}
+
 /// The slots live where each block starts: the least rows with `live[b] = reads[b] | (live[s] & !writes[b])` for each block `s` that `b` goes to. `reads` holds the slots a block reads before it writes them, `writes` those it writes.
-pub fn live_rows(successors: [][]usize, reads, writes: SlotRows) -> SlotRows {
+pub fn live_rows(successors: [][]usize, reads, writes: SlotRows) -> SlotRows
+  requires reads.width == writes.width
+    && reads.words.len() == successors.len() * reads.width
+    && writes.words.len() == reads.words.len()
+  ensures it.width == reads.width && it.words.len() == reads.words.len() {
   count := successors.len()
   width := reads.width
   mut live := reads
@@ -124,30 +166,19 @@ pub fn live_rows(successors: [][]usize, reads, writes: SlotRows) -> SlotRows {
   for index in 0..count {
     mut pending.push(index)
   }
-  while pending.len() > 0 {
-    block := mut pending.pop() or break
-    waiting[block] = false
-    mut grew := false
-    for word in 0..width {
-      at := block * width + word
-      mut joined := live.words.item(at)
-      kept := writes.words.item(at) ^ all_bits()
-      for target in successors.item(block) {
-        if target < count {
-          joined = joined | live.words.item(target * width + word) & kept
-        }
-      }
-      if joined != live.words.item(at) {
-        mut live.words.put(index: at, item: joined)
-        grew = true
-      }
-    }
-    if grew {
-      for at in predecessors.starts.item(block)..predecessors.starts.item(block + 1) {
-        source := predecessors.items.item(at)
-        if !waiting.item(source) {
-          waiting[source] = true
-          mut pending.push(source)
+  while pending.len() > 0
+    invariant live.width == width && live.words.len() == reads.words.len() {
+    block := mut pending.pop() or count
+    if block < count {
+      waiting[block] = false
+      grew := join_live(mut live, writes, targets: successors.item(block), count, block)
+      if grew {
+        for at in predecessors.starts.item(block)..predecessors.starts.item(block + 1) {
+          source := predecessors.items.item(at)
+          if !waiting.item(source) {
+            waiting[source] = true
+            mut pending.push(source)
+          }
         }
       }
     }

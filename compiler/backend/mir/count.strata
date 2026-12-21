@@ -12,6 +12,7 @@ use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.slot_flow.{
   copy_row,
+  word_at,
   SlotRows,
   empty_rows,
   add_slot,
@@ -2237,11 +2238,17 @@ fn followed(facts: Facts, slot: SlotIndex) -> Bool {
 }
 
 /// The blocks each block of a routine goes to.
-fn block_successors(code: Code) -> [][]usize {
-  [[successor_at(code, block, position) for position in 0..successor_count(
-    code,
-    block,
-  )] for block in 0..block_count(code)]
+fn block_successors(code: Code) -> [][]usize
+  ensures it.len() == block_count(code) {
+  count := block_count(code)
+  mut targets: [][]usize = []
+  for block in 0..count
+    invariant targets.len() == block {
+    mut targets.push(
+      [successor_at(code, block, position) for position in 0..successor_count(code, block)],
+    )
+  }
+  targets
 }
 
 /// The followed slots that may hold a value where each block starts, and those live where each block ends.
@@ -2259,8 +2266,18 @@ fn slot_flow(facts: Facts, code: Code) -> SlotFlow {
   mut writes := empty_rows(count, slots)
   mut set_rows := empty_rows(count, slots)
   mut cleared := empty_rows(count, slots)
-  for row in 0..count {
-    for at in instructions_of(code, block: row) {
+  width := reads.width
+  words := reads.words.len()
+  for row in 0..count
+    invariant reads.width == width
+      && writes.width == width
+      && reads.words.len() == words
+      && writes.words.len() == words {
+    for at in instructions_of(code, block: row)
+      invariant reads.width == width
+        && writes.width == width
+        && reads.words.len() == words
+        && writes.words.len() == words {
       opcode := opcode_at(code, at)
       if opcode == ReadSlotOpcode || opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
         slot := SlotIndex(first_of(code, at))
@@ -2284,12 +2301,18 @@ fn slot_flow(facts: Facts, code: Code) -> SlotFlow {
   }
   live := live_rows(successors: targets, reads, writes)
   mut afters := empty_rows(count, slots)
-  for block in 0..count {
-    for target in targets.item(block) {
+  for block in 0..count
+    invariant afters.width == live.width && afters.words.len() == live.words.len() {
+    for target in targets.item(block)
+      invariant afters.width == live.width && afters.words.len() == live.words.len() {
       if target < count {
-        for word in 0..live.width {
-          at := block * live.width + word
-          joined := afters.words.item(at) | live.words.item(target * live.width + word)
+        for word in 0..live.width
+          invariant afters.width == live.width && afters.words.len() == live.words.len() {
+          at := word_at(words: afters.words.len(), count, width: afters.width, row: block, word)
+          joined := afters.words.item(at)
+            | live.words.item(
+              word_at(words: live.words.len(), count, width: live.width, row: target, word),
+            )
           mut afters.words.put(index: at, item: joined)
         }
       }
@@ -2309,7 +2332,11 @@ fn set_held(mut held: SlotRows, slot: usize, now: Bool) {
 }
 
 /// Notes that block `row` last wrote `slot` a value it holds (`held`), or one it doesn't.
-fn note_written(mut set_rows, cleared: SlotRows, row, slot: usize, held: Bool) {
+fn note_written(mut set_rows, cleared: SlotRows, row, slot: usize, held: Bool)
+  ensures set_rows.width == old set_rows.width
+    && set_rows.words.len() == old set_rows.words.len()
+    && cleared.width == old cleared.width
+    && cleared.words.len() == old cleared.words.len() {
   if held {
     add_slot(mut set_rows, row, slot)
     remove_slot(mut cleared, row, slot)
