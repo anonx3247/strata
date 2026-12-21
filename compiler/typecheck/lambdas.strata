@@ -1,0 +1,377 @@
+//! Lambdas (SPEC.md 6.9).
+
+use syntax.walk
+use interning.table.{NodeId as TypeId}
+use stored.types.structural_id
+use syntax.tree.{
+  AnyValue,
+  Capability,
+  Expression,
+  ExpressionForm,
+  Field,
+  FunctionType,
+  Global,
+  Hole,
+  Integer,
+  Lambda,
+  Local,
+  Mutable,
+  Parameter,
+  Plain,
+  RecordType,
+  SelfType,
+  Small,
+  SumType,
+  TupleType,
+  TypeApplication,
+}
+use syntax.written.{WrittenExpression, WrittenParameter}
+use typecheck.builtin_keys.type_arithmetic_contracts
+use typecheck.calls.coerce
+use typecheck.expressions.{check, infer}
+use typecheck.given_up.hold_replies
+use typecheck.names.is_written_name
+use typecheck.questions.{fits_here, is_open_literal}
+use typecheck.relations.{head_form, resolved_form, settled_form, tried_unify}
+use typecheck.state.{
+  State,
+  Typed,
+  bind_local,
+  count_node,
+  document,
+  failed,
+  kind_type,
+  later_type,
+  leave_scope,
+  make,
+  name_node,
+  refuse,
+  report,
+  variable,
+}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  ValueForm,
+  predicate_at,
+  type_for,
+}
+use typecheck.written_types.type_node
+
+pub fn lambda(
+  mut state: State,
+  position: usize,
+  parameters: []WrittenParameter,
+  body: WrittenExpression,
+  expected: TypeId?,
+) -> Typed {
+  mut wanted: []ParameterForm = []
+  mut wanted_result: TypeId? = None
+  match expected {
+    Some(whole) => match head_form(mut state.solver, type_: whole) {
+      FunctionForm { parameters: known, result } => if known.len() == parameters.len() {
+        wanted = known
+        wanted_result = Some(result)
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  mark := state.locals.len()
+  saved_result := state.result
+  saved_loops := state.loops
+  returned := wanted_result or variable(mut state)
+  as_argument := state.argument_lambda
+  as_named := state.named_lambda
+  state.named_lambda = false
+  saved_lambda_scopes := state.lambda_scopes
+  saved_lambda_spawns := state.lambda_spawns
+  outer_depth := state.lambda_depth
+  saved_floor := state.capture_floor
+  state.capture_floor = 1000000
+  state.argument_lambda = false
+  state.lambda_scopes = state.scopes
+  state.lambda_spawns = false
+  state.lambda_depth += 1
+  state.result = Some(returned)
+  state.loops = 0
+  mut nodes: []Parameter = []
+  mut type_: []ParameterForm = []
+  for parameter in parameters {
+    known := wanted.get(nodes.len())
+    typed := match parameter.type_ {
+      Some(written_type) => {
+        given := type_node(mut state, written: written_type)
+        match known {
+          Some(wanted_parameter) => {
+            _ := fits_here(mut state, actual: wanted_parameter.type_, expected: given.type_)
+          },
+          None => (),
+        }
+        given
+      },
+      None => match known {
+        Some(wanted_parameter) => Typed {
+          expression: synthesized(
+            mut state,
+            position: parameter.position,
+            type_:    wanted_parameter.type_,
+          ),
+          type_: wanted_parameter.type_,
+        },
+        None => refuse(
+          mut state,
+          position: parameter.position,
+          message:  f"write the type of `{parameter.name}`: nothing here says what this lambda takes",
+        ),
+      },
+    }
+    mode := match known {
+      Some(wanted_parameter) => {
+        if parameter.mode != wanted_parameter.mode && parameter.mode != Plain {
+          report(
+            mut state,
+            position: parameter.position,
+            message:  "this parameter's mark differs from the expected function type's",
+          )
+        }
+        wanted_parameter.mode
+      },
+      None => parameter.mode,
+    }
+    if parameter.default is Some(_) {
+      report(
+        mut state,
+        position: parameter.position,
+        message:  "a lambda's parameter has no default",
+      )
+    }
+    mut nodes.push(Parameter { id: None, type_: typed.expression, mode, default: None })
+    index := count_node(mut state)
+    bind_local(
+      mut state,
+      position:   parameter.position,
+      name:       parameter.name,
+      binder:     index,
+      type_:      typed.type_,
+      mutable:    mode == Mutable,
+      capability: mode == Capability,
+    )
+    if is_written_name(parameter.name) {
+      name_node(mut state, node: index, name: parameter.name)
+    }
+    document(mut state, node: index, doc: [], comments: parameter.comments)
+    mut type_.push(
+      ParameterForm {
+        id: structural_id(parameter.name),
+        name: parameter.name,
+        type_: typed.type_,
+        mode,
+      },
+    )
+  }
+  hold_replies(mut state, locals_before: mark)
+  value := match wanted_result {
+    Some(result) => Typed {
+      expression: check(mut state, written: body, expected: result),
+      type_: result,
+    },
+    None => {
+      given := infer(mut state, written: body, expected: None)
+      match resolved_form(state.solver, type_: returned) {
+        OpenForm { .. } => {
+          _ := tried_unify(mut state.solver, left: returned, right: given.type_)
+          given
+        },
+        _ => Typed {
+          expression: coerce(mut state, typed: given, expected: returned, position: body.position),
+          type_: returned,
+        },
+      }
+    },
+  }
+  leave_scope(mut state, count: mark)
+  state.lambda_depth -= 1
+  state.result = saved_result
+  state.loops = saved_loops
+  spawns_outward := state.lambda_spawns
+  if spawns_outward && !as_argument && !as_named {
+    report(
+      mut state,
+      position,
+      message: "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call or bound to a name",
+    )
+  }
+  state.lambda_spawned = spawns_outward
+  state.lambda_holds = state.capture_floor <= outer_depth
+  state.capture_floor = if saved_floor < state.capture_floor {
+    saved_floor
+  } else {
+    state.capture_floor
+  }
+  state.lambda_scopes = saved_lambda_scopes
+  state.lambda_spawns = saved_lambda_spawns
+    || spawns_outward && outer_depth > 0 && saved_lambda_scopes == state.scopes
+  whole := type_for(
+    mut state.solver.types,
+    form: FunctionForm { parameters: type_, result: value.type_ },
+  )
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_: whole,
+      form:  Lambda { parameters: nodes, body: value.expression },
+    ),
+    type_: whole,
+  }
+}
+
+/// Nodes for a type that was not written: an untyped lambda parameter's.
+pub fn synthesized(mut state: State, position: usize, type_: TypeId) -> Expression {
+  kind := kind_type(mut state)
+  if is_open_literal(state, type_) {
+    return later_type(mut state, position, type_)
+  }
+  match settled_form(mut state.solver, type_) {
+    NamedForm { key, arguments } => {
+      generic := make(mut state, position, type_: kind, form: Global { key })
+      if arguments.len() == 0 {
+        return generic
+      }
+      mut nodes: []Expression = list_with_room(room: arguments.len())
+      for argument in arguments {
+        mut nodes.push(synthesized(mut state, position, type_: argument))
+      }
+      application_type := if is_computed_value(mut state, type_) {
+        form_here_3 := NamedForm { key: state.core.int, arguments: [] }
+        type_for(mut state.solver.types, form: form_here_3)
+      } else {
+        kind
+      }
+      make(
+        mut state,
+        position,
+        type_: application_type,
+        form:  TypeApplication { generic, arguments: nodes },
+      )
+    },
+    RecordForm { fields, open } => {
+      mut nodes: []Field = list_with_room(room: fields.len())
+      for field in fields {
+        inner := synthesized(mut state, position, type_: field.type_)
+        mut nodes.push(Field { id: field.id, public: true, type_: inner, default: None })
+        _ := count_node(mut state)
+      }
+      make(mut state, position, type_: kind, form: RecordType { fields: nodes, open })
+    },
+    TupleForm { elements } => {
+      mut nodes: []Expression = list_with_room(room: elements.len())
+      for element in elements {
+        mut nodes.push(synthesized(mut state, position, type_: element))
+      }
+      make(mut state, position, type_: kind, form: TupleType { elements: nodes })
+    },
+    SumForm { members } => {
+      mut nodes: []Expression = list_with_room(room: members.len())
+      for member in members {
+        mut nodes.push(synthesized(mut state, position, type_: member))
+      }
+      make(mut state, position, type_: kind, form: SumType { members: nodes })
+    },
+    FunctionForm { parameters, result } => {
+      mut nodes: []Parameter = list_with_room(room: parameters.len())
+      for parameter in parameters {
+        inner := synthesized(mut state, position, type_: parameter.type_)
+        mut nodes.push(
+          Parameter { id: parameter.id, type_: inner, mode: parameter.mode, default: None },
+        )
+        _ := count_node(mut state)
+      }
+      inner_result := synthesized(mut state, position, type_: result)
+      make(
+        mut state,
+        position,
+        type_: kind,
+        form:  FunctionType { parameters: nodes, result: inner_result },
+      )
+    },
+    RefinedForm { predicate, .. } => {
+      source := predicate_at(state.solver.types, predicate) or failed(
+        mut state,
+        position,
+      ).expression
+      state.next_node += walk.size(walk.ExpressionNode(source))
+      source
+    },
+    ValueForm { value } => {
+      form_here_2 := NamedForm { key: state.core.int, arguments: [] }
+      literal_type := type_for(mut state.solver.types, form: form_here_2)
+      make(mut state, position, type_: literal_type, form: Integer { value: Small(value) })
+    },
+    AnyValueForm => {
+      form_here := NamedForm { key: state.core.int, arguments: [] }
+      literal_type := type_for(mut state.solver.types, form: form_here)
+      make(mut state, position, type_: literal_type, form: AnyValue)
+    },
+    GenericForm { index } => {
+      if state.self_generic && index == 0 {
+        return make(mut state, position, type_: kind, form: SelfType)
+      }
+      binder := match state.generics.get(index) {
+        Some(generic) => generic.binder,
+        None => 0,
+      }
+      form: ExpressionForm = if binder >= 0 && binder < 4294967296 {
+        Local { binder }
+      } else {
+        Hole { choices: [] }
+      }
+      make(mut state, position, type_: kind, form)
+    },
+    OpenForm { .. } => {
+      report(mut state, position, message: "write this parameter's type: it is not known here")
+      make(mut state, position, type_: kind, form: Hole { choices: [] })
+    },
+  }
+}
+
+/// Whether a type is a value argument computed from others, `m * n` (SPEC.md 6.7): core's `Add`, `Sub`, `Mul`, `Div` or `Rem` applied to two values, where the same contract applied to types is a type.
+pub fn is_computed_value(mut state: State, type_: TypeId) -> Bool {
+  match settled_form(mut state.solver, type_) {
+    NamedForm { key, arguments } => type_arithmetic_contracts(core: state.core).contains(key)
+      && arguments.len() == 2
+      && all_value_arguments(mut state, items: arguments),
+    _ => false,
+  }
+}
+
+/// Whether a type argument is a value: a number, a value parameter, or a value computed from others.
+pub fn is_value_argument(mut state: State, type_: TypeId) -> Bool {
+  match settled_form(mut state.solver, type_) {
+    ValueForm { .. } => true,
+    GenericForm { index } => match state.generics.get(index) {
+      Some(generic) => generic.value_type is Some(_),
+      None => false,
+    },
+    _ => is_computed_value(mut state, type_),
+  }
+}
+
+/// Whether is value argument is true of each of `items`.
+pub fn all_value_arguments(mut state: State, items: []TypeId) -> Bool {
+  for item in items {
+    if !is_value_argument(mut state, type_: item) {
+      return false
+    }
+  }
+  true
+}

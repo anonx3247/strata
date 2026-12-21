@@ -1,0 +1,1477 @@
+//! What a written form stands for, written out in the plainer forms the check reads: a lent item, a nested place, a `where` predicate's tree, an allocator's block (SPEC.md 2.8, 2.9, 6.7, 6.11, 10.3).
+
+use syntax.tree.Plain
+use syntax.written.{
+  ArgumentMark,
+  CoreBoth,
+  CoreCompare,
+  CoreConstant,
+  CoreEither,
+  CoreEqual,
+  CoreErr,
+  CoreGreater,
+  CoreGreaterOrEqual,
+  CoreItem,
+  CoreLess,
+  CoreLessOrEqual,
+  CoreNegated,
+  CoreOk,
+  CoreOpaque,
+  CoreOperandIt,
+  MarkedMove,
+  MarkedMutable,
+  Operator,
+  OperatorEqual,
+  OperatorGreater,
+  OperatorGreaterOrEqual,
+  OperatorLess,
+  OperatorLessOrEqual,
+  OperatorNegate,
+  OperatorRange,
+  Unmarked,
+  WrittenAllocated,
+  WrittenAnd,
+  WrittenApply,
+  WrittenArgument,
+  WrittenArm,
+  WrittenAssert,
+  WrittenAssign,
+  WrittenAssume,
+  WrittenAwait,
+  WrittenBind,
+  WrittenBinding,
+  WrittenBlock,
+  WrittenBracket,
+  WrittenBreak,
+  WrittenCalc,
+  WrittenConflict,
+  WrittenContinue,
+  WrittenCore,
+  WrittenDebug,
+  WrittenDecimal,
+  WrittenEvaluate,
+  WrittenExpression,
+  WrittenExpressionForm,
+  WrittenFact,
+  WrittenFieldGenerated,
+  WrittenFieldGiven,
+  WrittenFieldSpread,
+  WrittenFor,
+  WrittenIf,
+  WrittenIff,
+  WrittenImplies,
+  WrittenInteger,
+  WrittenIs,
+  WrittenIt,
+  WrittenLambda,
+  WrittenLemma,
+  WrittenList,
+  WrittenMarked,
+  WrittenMatch,
+  WrittenMember,
+  WrittenName,
+  WrittenNamedPattern,
+  WrittenNot,
+  WrittenOld,
+  WrittenOperator,
+  WrittenOr,
+  WrittenParameter,
+  WrittenPattern,
+  WrittenRace,
+  WrittenRecord,
+  WrittenReturn,
+  WrittenScope,
+  WrittenSelect,
+  WrittenSimplify,
+  WrittenSpawn,
+  WrittenStatement,
+  WrittenStatementForm,
+  WrittenText,
+  WrittenTuple,
+  WrittenTupleElement,
+  WrittenWherePredicate,
+  WrittenWhile,
+  WrittenWitness,
+}
+
+pub fn written_form(position: usize, form: WrittenExpressionForm) -> WrittenExpression {
+  WrittenExpression { position, annotation: None, form }
+}
+
+/// A name as written at `position`.
+pub fn written_name(position: usize, given: String) -> WrittenExpression {
+  WrittenExpression { position, annotation: None, form: WrittenName { name: given } }
+}
+
+/// A pattern binding `given` as written at `position`.
+pub fn written_binding(position: usize, given: String, mutable: Bool) -> WrittenPattern {
+  WrittenPattern { position, annotation: None, form: WrittenBinding { name: given, mutable } }
+}
+
+/// A statement as written at `position`.
+pub fn written_statement(position: usize, form: WrittenStatementForm) -> WrittenStatement {
+  WrittenStatement { position, comments: [], form }
+}
+
+pub fn written_assign(
+  position: usize,
+  marked: Bool,
+  place, value: WrittenExpression,
+) -> WrittenStatement {
+  WrittenStatement { position, comments: [], form: WrittenAssign { marked, place, value } }
+}
+
+/// The base and the key of `base[a..b]`, an index by a written range.
+pub fn range_index(_written: WrittenExpression) -> (WrittenExpression, WrittenExpression)? {
+  match _written.form {
+    WrittenBracket { base, items } => if items.len() == 1 {
+      key := items.get(0)?
+      match key.form {
+        WrittenOperator { operator: OperatorRange, .. } => (base, key),
+        _ => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// What a lent place `mut xs[k]` is taken out as: `mut a.lend_range(i..j)` for a view `mut a[i..j]`, which the callee changes where it is; else `mut xs[k]`, `Index.lend`.
+pub fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
+  match range_index(place) {
+    Some(parts) => WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenMarked {
+        mark: MarkedMutable,
+        value: WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenApply {
+            function: WrittenExpression {
+              position,
+              annotation: None,
+              form: WrittenMember { base: parts.0, name: "lend_range" },
+            },
+            arguments: [
+              WrittenArgument {
+                position,
+                name: None,
+                mark: Unmarked,
+                spread: false,
+                value: parts.1,
+              },
+            ],
+          },
+        },
+      },
+    },
+    None => WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenMarked { mark: MarkedMutable, value: place },
+    },
+  }
+}
+
+/// Whether a pattern binds a nameless binder, as the blocks of `lending` and `place_statements` do: a name no program can write (it starts with a digit), or the name the printer gives one in core form (`binder_` and its node).
+pub fn nameless_binding(pattern: WrittenPattern) -> Bool {
+  match pattern.form {
+    WrittenBinding { name, .. } => name.starts_with("0") || name.starts_with("binder_"),
+    _ => false,
+  }
+}
+
+/// The element `xs[i]` a receiver `xs[i]` or `xs[i].a.b` is in, the fields of the element: None when there is none or `i` is a range.
+fn lent_element(written: WrittenExpression) -> WrittenExpression? {
+  match written.form {
+    WrittenBracket { .. } => if range_index(written) is None {
+      written
+    } else {
+      None
+    },
+    WrittenMember { base, .. } => lent_element(written: base),
+    _ => None,
+  }
+}
+
+/// `written`, a receiver `lent_element` finds an element in, with that element replaced by `element`.
+fn with_element(written, element: WrittenExpression) -> WrittenExpression {
+  match written.form {
+    WrittenMember { base, name } => WrittenExpression {
+      ...written,
+      form: WrittenMember { base: with_element(written: base, element), name },
+    },
+    _ => element,
+  }
+}
+
+/// `mut xs[i].f(…)`, or `mut xs[i].a.b.f(…)` through fields of the element, as the block that lends the element to the call's receiver, as `lending` does an argument: None for any other call.
+pub fn receiver_lending(
+  position: usize,
+  mark: ArgumentMark,
+  function: WrittenExpression,
+  arguments: []WrittenArgument,
+) -> WrittenExpression? {
+  if mark != MarkedMutable {
+    return None
+  }
+  (place, name) := match function.form {
+    WrittenMember { base, name } => match lent_element(written: base) {
+      Some(element) => (element, name),
+      None => return None,
+    },
+    _ => return None,
+  }
+  receiver := match function.form {
+    WrittenMember { base, .. } => base,
+    _ => return None,
+  }
+  lent := f"0lent{position}"
+  result := f"0result{position}"
+  named_here := (_text: String) -> WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenName { name: _text },
+  }
+  bind := (_text: String, _mutable: Bool, _value: WrittenExpression) -> WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: _text, mutable: _mutable },
+      },
+      value: _value,
+    },
+  }
+  call := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember {
+              base: with_element(written: receiver, element: named_here(lent)),
+              name,
+            },
+          },
+          arguments,
+        },
+      },
+    },
+  }
+  back := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenAssign { marked: true, place, value: named_here(lent) },
+  }
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [bind(lent, true, lent_value(position, place)), bind(result, false, call), back],
+      result: Some(named_here(result)),
+    },
+  }
+}
+
+/// `f(…, mut xs[i], …)` as the block that lends the element (SPEC.md 6.11):
+/// it is taken out into a nameless variable with `Index.lend`, the call changes that, and it is
+/// set back with `Index.set`. None for a call that lends nothing.
+pub fn lending(
+  position: usize,
+  function: WrittenExpression,
+  arguments: []WrittenArgument,
+) -> WrittenExpression? {
+  mut place: usize = 0
+  for argument in arguments {
+    match argument.value.form {
+      WrittenBracket { .. } => if argument.mark == MarkedMutable && !argument.spread {
+        lent := f"0lent{position}"
+        result := f"0result{position}"
+        named_here := (_text: String) -> WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenName { name: _text },
+        }
+        mut changed: []WrittenArgument = []
+        mut index: usize = 0
+        for other in arguments {
+          if index == place {
+            mut changed.push(WrittenArgument { ...other, value: named_here(lent) })
+          } else {
+            mut changed.push(other)
+          }
+          index += 1
+        }
+        bind := (_text: String, _mutable: Bool, _value: WrittenExpression) -> WrittenStatement {
+          position,
+          comments: [],
+          form: WrittenBind {
+            pattern: WrittenPattern {
+              position,
+              annotation: None,
+              form: WrittenBinding { name: _text, mutable: _mutable },
+            },
+            value: _value,
+          },
+        }
+        call := WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenApply { function, arguments: changed },
+        }
+        back := WrittenStatement {
+          position,
+          comments: [],
+          form: WrittenAssign { marked: true, place: argument.value, value: named_here(lent) },
+        }
+        return WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenBlock {
+            statements: [
+              bind(lent, true, lent_value(position, place: argument.value)),
+              bind(result, false, call),
+              back,
+            ],
+            result: Some(named_here(result)),
+          },
+        }
+      },
+      _ => (),
+    }
+    place += 1
+  }
+  None
+}
+
+/// `{ 0more := more; mut place.append(0more) }`: what `place = place + more` for a list place stands for, `more` bound first so it may read `place`.
+pub fn appended_block(position: usize, place, more: WrittenExpression) -> WrittenExpression {
+  call := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark: MarkedMutable,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember { base: place, name: "append" },
+          },
+          arguments: [
+            WrittenArgument {
+              position,
+              name: None,
+              mark: Unmarked,
+              spread: false,
+              value: WrittenExpression {
+                position,
+                annotation: None,
+                form: WrittenName { name: f"0more{position}" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  }
+  bound := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: f"0more{position}", mutable: false },
+      },
+      value: more,
+    },
+  }
+  block := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock { statements: [bound], result: call },
+  }
+  block
+}
+
+/// `{ mut taken := mut xs[k]; xs[k] = match taken { … } }`: the item taken out with `Index.lend`, so the match holds it once.
+pub fn taken_match_block(
+  position: usize,
+  place, taken_match: WrittenExpression,
+) -> WrittenExpression {
+  take := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: f"0taken{place.position}", mutable: true },
+      },
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenMarked { mark: MarkedMutable, value: place },
+      },
+    },
+  }
+  set := written_assign(position, marked: true, place, value: taken_match)
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [take, set],
+      result: WrittenExpression { position, annotation: None, form: WrittenTuple { elements: [] } },
+    },
+  }
+}
+
+/// Whether two lists of written expressions are pairwise `same_written`.
+pub fn all_same_written(left, right: []WrittenExpression) -> Bool {
+  if left.len() != right.len() {
+    return false
+  }
+  for at in 0..left.len() {
+    if !same_written(left: left.item(at), right: right.item(at)) {
+      return false
+    }
+  }
+  true
+}
+
+pub fn has_bracket(_written: WrittenExpression) -> Bool {
+  match _written.form {
+    WrittenBracket { .. } => true,
+    WrittenMember { base, .. } => has_bracket(base),
+    _ => false,
+  }
+}
+
+/// `x except { arms }` as the form that leaves the errors its arms don't
+/// cover (SPEC.md 2.9): `match x { Ok(v) => Ok(v), Err(e) => match e { P =>
+/// Ok(b), …, r => Err(r) } }`. None for any other expression.
+pub fn rest_of_errors(_whole: WrittenExpression) -> WrittenExpression? {
+  match _whole.form {
+    WrittenMatch { subject, name, arms } => {
+      if arms.len() != 2 {
+        return None
+      }
+      first := arms.get(0)?
+      second := arms.get(1)?
+      caught := match second.pattern {
+        Some(pattern) => match pattern.form {
+          WrittenNamedPattern { named: constructor, arguments } => match constructor.form {
+            WrittenCore { item } => item == CoreErr
+              && match arguments.get(0) {
+                Some(inner) => match inner.form {
+                  WrittenBinding { name: binder, .. } => binder == "0error",
+                  _ => false,
+                },
+                None => false,
+              },
+            _ => false,
+          },
+          _ => false,
+        },
+        None => false,
+      }
+      if !caught {
+        return None
+      }
+      match second.body.form {
+        WrittenMatch { subject: inner_subject, name: inner_name, arms: inner_arms } => {
+          match inner_subject.form {
+            WrittenName { name: binder } => if binder != "0error" {
+              return None
+            },
+            _ => return None,
+          }
+          position := _whole.position
+          mut wrapped: []WrittenArm = list_with_room(room: inner_arms.len())
+          for arm in inner_arms {
+            mut wrapped.push(WrittenArm { ...arm, body: wrapped_in(value: arm.body, item: CoreOk) })
+          }
+          mut wrapped.push(
+            WrittenArm {
+              position,
+              comments: [],
+              pattern: WrittenPattern {
+                position,
+                annotation: None,
+                form: WrittenBinding { name: "0rest", mutable: false },
+              },
+              condition: None,
+              body: wrapped_in(
+                value: written_form(position, form: WrittenName { name: "0rest" }),
+                item:  CoreErr,
+              ),
+            },
+          )
+          inner := written_form(
+            position,
+            form: WrittenMatch { subject: inner_subject, name: inner_name, arms: wrapped },
+          )
+          WrittenExpression {
+            position,
+            annotation: _whole.annotation,
+            form: WrittenMatch {
+              subject,
+              name,
+              arms: [
+                WrittenArm { ...first, body: wrapped_in(value: first.body, item: CoreOk) },
+                WrittenArm { ...second, body: inner },
+              ],
+            },
+          }
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+pub fn wrapped_in(value: WrittenExpression, item: CoreItem) -> WrittenExpression {
+  written_form(
+    position: value.position,
+    form:     WrittenApply {
+      function: written_form(position: value.position, form: WrittenCore { item }),
+      arguments: [
+        WrittenArgument {
+          position: value.position,
+          name: None,
+          mark: Unmarked,
+          spread: false,
+          value,
+        },
+      ],
+    },
+  )
+}
+
+/// `head (inputs) { body }` with `head` a call: `{ mut a := head; r := a (inputs) { body }; mut a.close(); r }`, with names no program can write (SPEC.md 10.3).
+pub fn allocator_made_for_block(
+  position: usize,
+  allocator: WrittenExpression,
+  inputs: []WrittenExpression,
+  body: WrittenExpression,
+) -> WrittenExpression {
+  made := f"{MADE_FOR_BLOCK}{position}"
+  result := f"result${position}"
+  closed := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark: MarkedMutable,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember { base: written_name(position, given: made), name: "close" },
+          },
+          arguments: [],
+        },
+      },
+    },
+  }
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [
+        written_statement(
+          position,
+          form: WrittenBind {
+            pattern: written_binding(position, given: made, mutable: true),
+            value: allocator,
+          },
+        ),
+        written_statement(
+          position,
+          form: WrittenBind {
+            pattern: written_binding(position, given: result, mutable: false),
+            value: WrittenExpression {
+              position,
+              annotation: None,
+              form: WrittenAllocated {
+                allocator: written_name(position, given: made),
+                inputs,
+                body,
+              },
+            },
+          },
+        ),
+        written_statement(position, form: WrittenEvaluate { value: closed }),
+      ],
+      result: written_name(position, given: result),
+    },
+  }
+}
+
+/// Whether an allocator's block runs under one its head made (`allocator_made_for_block`).
+pub fn is_made_for_block(allocator: WrittenExpression) -> Bool {
+  match allocator.form {
+    WrittenName { name: given } => given.starts_with(MADE_FOR_BLOCK),
+    _ => false,
+  }
+}
+
+/// A scope's body that ends with a `spawn` (SPEC.md 9.1): the handle is dropped, the task runs to its end before the scope's, and the scope gives `()`.
+pub fn ending_in_a_statement(body: WrittenExpression) -> WrittenExpression {
+  match body.form {
+    WrittenBlock { statements, result } => match result {
+      Some(last) => if spawns(written: last) {
+        WrittenExpression {
+          ...body,
+          form: WrittenBlock {
+            statements: statements
+              + [
+                WrittenStatement {
+                  position: last.position,
+                  comments: [],
+                  form: WrittenEvaluate { value: last },
+                },
+              ],
+            result: None,
+          },
+        }
+      } else {
+        body
+      },
+      None => body,
+    },
+    _ => body,
+  }
+}
+
+pub fn spawns(written: WrittenExpression) -> Bool {
+  written.form is WrittenSpawn { .. }
+}
+
+/// `predicate`'s tree for `Where.view` (SPEC.md 6.7): `&&`, `||`, `!` and comparisons of `it` with a name or a literal become nodes, any other part `Opaque`.
+pub fn predicate_view(position: usize, body: WrittenExpression) -> WrittenExpression {
+  match body.form {
+    WrittenAnd { left, right } => view_record(
+      position,
+      item:  CoreBoth,
+      left:  predicate_view(position, body: left),
+      right: predicate_view(position, body: right),
+    ),
+    WrittenOr { left, right } => view_record(
+      position,
+      item:  CoreEither,
+      left:  predicate_view(position, body: left),
+      right: predicate_view(position, body: right),
+    ),
+    WrittenNot { value } => core_applied_to(
+      position,
+      item:  CoreNegated,
+      value: predicate_view(position, body: value),
+    ),
+    WrittenOperator { operator, operands } => match comparison_item(operator) {
+      Some(comparison) => match (operands.get(0), operands.get(1)) {
+        (Some(left), Some(right)) => match (
+          view_operand(position, operand: left),
+          view_operand(position, operand: right),
+        ) {
+          (Some(left_operand), Some(right_operand)) => written_form(
+            position,
+            form: WrittenRecord {
+              named: written_form(position, form: WrittenCore { item: CoreCompare }),
+              fields: [
+                WrittenFieldGiven {
+                  position,
+                  name: "comparison",
+                  value: written_form(position, form: WrittenCore { item: comparison }),
+                },
+                WrittenFieldGiven { position, name: "left", value: left_operand },
+                WrittenFieldGiven { position, name: "right", value: right_operand },
+              ],
+            },
+          ),
+          _ => opaque_view(position, body),
+        },
+        _ => opaque_view(position, body),
+      },
+      None => opaque_view(position, body),
+    },
+    _ => opaque_view(position, body),
+  }
+}
+
+/// `Both` or `Either` of two views.
+pub fn view_record(
+  position: usize,
+  item: CoreItem,
+  left, right: WrittenExpression,
+) -> WrittenExpression {
+  written_form(
+    position,
+    form: WrittenRecord {
+      named: written_form(position, form: WrittenCore { item }),
+      fields: [
+        WrittenFieldGiven { position, name: "left", value: left },
+        WrittenFieldGiven { position, name: "right", value: right },
+      ],
+    },
+  )
+}
+
+/// Core's member `item` applied to one value.
+pub fn core_applied_to(
+  position: usize,
+  item: CoreItem,
+  value: WrittenExpression,
+) -> WrittenExpression {
+  written_form(
+    position,
+    form: WrittenApply {
+      function: written_form(position, form: WrittenCore { item }),
+      arguments: [WrittenArgument { position, name: None, mark: Unmarked, spread: false, value }],
+    },
+  )
+}
+
+/// `Opaque((it) -> body)`: a part of a `where` the view doesn't read.
+pub fn opaque_view(position: usize, body: WrittenExpression) -> WrittenExpression {
+  core_applied_to(
+    position,
+    item:  CoreOpaque,
+    value: written_form(
+      position,
+      form: WrittenLambda {
+        parameters: [
+          WrittenParameter {
+            position,
+            name: "it",
+            doc: [],
+            comments: [],
+            type_: None,
+            mode: Plain,
+            default: None,
+          },
+        ],
+        body,
+      },
+    ),
+  )
+}
+
+/// The comparison an operator makes, when it is one.
+pub fn comparison_item(operator: Operator) -> CoreItem? {
+  match operator {
+    OperatorEqual => CoreEqual,
+    OperatorLess => CoreLess,
+    OperatorLessOrEqual => CoreLessOrEqual,
+    OperatorGreater => CoreGreater,
+    OperatorGreaterOrEqual => CoreGreaterOrEqual,
+    _ => None,
+  }
+}
+
+/// `It` for `it`, `Constant(operand)` for a name, a literal or a negated literal: none of them reads `it`.
+pub fn view_operand(position: usize, operand: WrittenExpression) -> WrittenExpression? {
+  match operand.form {
+    WrittenIt => written_form(position, form: WrittenCore { item: CoreOperandIt }),
+    WrittenName { .. } | WrittenInteger { .. } | WrittenDecimal { .. } => core_applied_to(
+      position,
+      item:  CoreConstant,
+      value: operand,
+    ),
+    WrittenOperator { operator, operands } => if operator == OperatorNegate
+      && operands.len() == 1
+      && operands.all(
+        inner -> inner.form is WrittenInteger { .. } || inner.form is WrittenDecimal { .. },
+      ) {
+      core_applied_to(position, item: CoreConstant, value: operand)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// Whether an expression is a call of `copy`: `x.copy()`.
+pub fn is_copy_call(written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenApply { function, .. } => match function.form {
+      WrittenMember { name, .. } => name == "copy",
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+pub fn is_positional(_name: String) -> Bool {
+  _name.byte_len() > 0 && Int(_name.byte_at(0)) == 95
+}
+
+/// Whether an expression may give the value a name holds, or a value that holds it: the name, a part of it, a value built around it, or a block, an `if` or a `match` that gives one.
+pub fn carries(written: WrittenExpression, name: String) -> Bool {
+  match written.form {
+    WrittenName { name: name_ } => name_ == name,
+    WrittenMember { base, .. } => carries(written: base, name),
+    WrittenBracket { base, .. } => carries(written: base, name),
+    WrittenTupleElement { tuple, .. } => carries(written: tuple, name),
+    WrittenTuple { elements } => elements.any(element -> carries(written: element, name)),
+    WrittenList { elements } => elements.any(element -> carries(written: element, name)),
+    WrittenRecord { fields, .. } => fields.any(field -> match field {
+      WrittenFieldGiven { name: name_, value, .. } => match value {
+        Some(given) => carries(written: given, name),
+        None => name_ == name,
+      },
+      WrittenFieldSpread { value, .. } => carries(written: value, name),
+      WrittenFieldGenerated { value, generator, .. } => carries(written: value, name)
+        || carries(written: generator.iterable, name),
+    }),
+    WrittenApply { function, arguments } => match function.form {
+      WrittenCore { .. } => arguments.any(argument -> carries(written: argument.value, name)),
+      _ => false,
+    },
+    WrittenMarked { value, .. } => carries(written: value, name),
+    WrittenBlock { result, .. } => match result {
+      Some(value) => carries(written: value, name),
+      None => false,
+    },
+    WrittenIf { then, otherwise, .. } => carries(written: then, name)
+      || match otherwise {
+        Some(other) => carries(written: other, name),
+        None => false,
+      },
+    WrittenMatch { arms, .. } => arms.any(arm -> carries(written: arm.body, name)),
+    _ => false,
+  }
+}
+
+/// The `match` of `xs[k] = match xs[k] { … }`, `xs` a variable and `k` a key read without effects, matching a name in place of `xs[k]`.
+pub fn item_matched(place, value: WrittenExpression) -> WrittenExpression? {
+  match place.form {
+    WrittenBracket { base, items } => if !(base.form is WrittenName { .. })
+      || items.len() != 1
+      || !steady(items.item(0)) {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenMatch { subject, name, arms } => if same_written(left: subject, right: place) {
+      WrittenExpression {
+        ...value,
+        form: WrittenMatch {
+          subject: WrittenExpression {
+            position: subject.position,
+            annotation: None,
+            form: WrittenName { name: f"0taken{place.position}" },
+          },
+          name,
+          arms,
+        },
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The prefix of the name of an allocator made by a call in a block's head (`allocator_made_for_block`).
+pub let MADE_FOR_BLOCK: String = "allocator$"
+
+/// The prefix of the name of a spawned call's argument the spawner evaluates and moves into the task (`moved_arguments`).
+pub let MOVED_IN: String = "moved$"
+
+/// Whether `wanted` holds for a written expression or one inside it; an argument given with `mut` and an assigned place are tested as marked.
+pub fn some_part(written: WrittenExpression, wanted: (WrittenExpression) -> Bool) -> Bool {
+  within := (inner: WrittenExpression) -> some_part(written: inner, wanted)
+  maybe := (inner: WrittenExpression?) -> match inner {
+    Some(given) => some_part(written: given, wanted),
+    None => false,
+  }
+  if wanted(written) {
+    return true
+  }
+  match written.form {
+    WrittenMember { base, .. } => within(inner: base),
+    WrittenApply { function, arguments } => within(inner: function)
+      || arguments.any(argument -> some_part(written: marked_argument(argument), wanted)),
+    WrittenBracket { base, items } => within(inner: base)
+      || items.any(item -> some_part(written: item, wanted)),
+    WrittenOperator { operands, .. } => operands.any(
+      operand -> some_part(written: operand, wanted),
+    ),
+    WrittenMarked { value, .. } => within(inner: value),
+    WrittenLambda { body, .. } => within(inner: body),
+    WrittenWherePredicate { body } => within(inner: body),
+    WrittenRecord { fields, .. } => fields.any(field -> match field {
+      WrittenFieldGiven { name: given, value, .. } => match value {
+        Some(inner) => some_part(written: inner, wanted),
+        None => wanted(written_name(position: written.position, given)),
+      },
+      WrittenFieldSpread { value, .. } => some_part(written: value, wanted),
+      WrittenFieldGenerated { value, generator, .. } => some_part(written: value, wanted)
+        || some_part(written: generator.iterable, wanted),
+    }),
+    WrittenTuple { elements } => elements.any(element -> some_part(written: element, wanted)),
+    WrittenList { elements } => elements.any(element -> some_part(written: element, wanted)),
+    WrittenTupleElement { tuple, .. } => within(inner: tuple),
+    WrittenBlock { statements, result } => statements.any(
+      statement -> some_part_of_statement(statement, wanted),
+    )
+      || maybe(inner: result),
+    WrittenIf { condition, then, otherwise } => within(inner: condition)
+      || within(inner: then)
+      || maybe(inner: otherwise),
+    WrittenMatch { subject, arms, .. } => within(inner: subject)
+      || arms.any(arm -> some_part_of_arm(arm, wanted)),
+    WrittenAnd { left, right } => within(inner: left) || within(inner: right),
+    WrittenOr { left, right } => within(inner: left) || within(inner: right),
+    WrittenImplies { left, right } => within(inner: left) || within(inner: right),
+    WrittenIff { left, right } => within(inner: left) || within(inner: right),
+    WrittenNot { value } => within(inner: value),
+    WrittenIs { subject, .. } => within(inner: subject),
+    WrittenScope { body, moved } => within(inner: body)
+      || moved.any(each -> some_part(written: each, wanted)),
+    WrittenSpawn { stack, on, task, .. } => maybe(inner: stack)
+      || maybe(inner: on)
+      || within(inner: task),
+    WrittenAwait { tasks } => within(inner: tasks),
+    WrittenSelect { arms } => arms.any(
+      arm -> some_part(written: arm.operation, wanted) || some_part(written: arm.body, wanted),
+    ),
+    WrittenRace { arms } => arms.any(
+      arm -> some_part(written: arm.task, wanted) || some_part(written: arm.body, wanted),
+    ),
+    WrittenAllocated { allocator, inputs, body } => within(inner: allocator)
+      || inputs.any(input -> some_part(written: input, wanted))
+      || within(inner: body),
+    WrittenOld { value } => within(inner: value),
+    WrittenConflict { sides } => sides.any(side -> some_part(written: side, wanted)),
+    _ => false,
+  }
+}
+
+/// Whether `wanted` holds for an expression of a written arm.
+pub fn some_part_of_arm(arm: WrittenArm, wanted: (WrittenExpression) -> Bool) -> Bool {
+  some_part(written: arm.body, wanted)
+    || match arm.condition {
+      Some(condition) => some_part(written: condition, wanted),
+      None => false,
+    }
+    || match arm.generator {
+      Some(generator) => some_part(written: generator.iterable, wanted),
+      None => false,
+    }
+}
+
+/// Whether `wanted` holds for an expression of a written statement.
+pub fn some_part_of_statement(
+  statement: WrittenStatement,
+  wanted: (WrittenExpression) -> Bool,
+) -> Bool {
+  within := (inner: WrittenExpression) -> some_part(written: inner, wanted)
+  every := (inner: []WrittenExpression) -> inner.any(each -> some_part(written: each, wanted))
+  match statement.form {
+    WrittenBind { value, .. } => within(inner: value),
+    WrittenAssign { place, value, .. } => within(inner: marked_mutable(value: place))
+      || within(inner: value),
+    WrittenWhile { condition, invariants, decreases_, body } => within(inner: condition)
+      || every(inner: invariants)
+      || every(inner: decreases_)
+      || within(inner: body),
+    WrittenFor { iterable, invariants, decreases_, body, .. } => within(inner: iterable)
+      || every(inner: invariants)
+      || every(inner: decreases_)
+      || within(inner: body),
+    WrittenAssert { condition, proof } => within(inner: condition)
+      || match proof {
+        Some(steps) => some_part(written: steps, wanted),
+        None => false,
+      },
+    WrittenDebug { value } => within(inner: value),
+    WrittenEvaluate { value } => within(inner: value),
+    WrittenSimplify { laws, .. } => every(inner: laws),
+    WrittenFact { law_ } => within(inner: law_),
+    WrittenWitness { value } => within(inner: value),
+    WrittenAssume { condition } => match condition {
+      Some(given) => some_part(written: given, wanted),
+      None => false,
+    },
+    WrittenLemma { condition, proof, .. } => within(inner: condition) || within(inner: proof),
+    WrittenCalc { first, steps } => within(inner: first)
+      || steps.any(step -> some_part(written: step.value, wanted)),
+    _ => false,
+  }
+}
+
+/// A written expression under the mark `mut`.
+fn marked_mutable(value: WrittenExpression) -> WrittenExpression {
+  written_form(position: value.position, form: WrittenMarked { mark: MarkedMutable, value })
+}
+
+/// An argument's value, under the mark it is given with.
+fn marked_argument(argument: WrittenArgument) -> WrittenExpression {
+  if argument.mark == MarkedMutable {
+    marked_mutable(value: argument.value)
+  } else {
+    argument.value
+  }
+}
+
+/// Whether a written expression names the variable `name`, or returns, breaks or continues.
+pub fn names_or_leaves(written: WrittenExpression, name: String) -> Bool {
+  some_part(written, wanted: part -> is_name_or_leaves(part, name))
+}
+
+/// Whether an arm names the variable `name`, or returns, breaks or continues.
+pub fn arm_names_or_leaves(arm: WrittenArm, name: String) -> Bool {
+  some_part_of_arm(arm, wanted: part -> is_name_or_leaves(part, name))
+}
+
+/// Whether a statement names the variable `name`, or returns, breaks or continues.
+pub fn statement_names_or_leaves(statement: WrittenStatement, name: String) -> Bool {
+  some_part_of_statement(statement, wanted: part -> is_name_or_leaves(part, name))
+}
+
+/// Whether an expression is the name `name`, a `return`, a `break` or a `continue`.
+fn is_name_or_leaves(part: WrittenExpression, name: String) -> Bool {
+  match part.form {
+    WrittenName { name: used } => used == name,
+    WrittenReturn { .. } | WrittenBreak { .. } | WrittenContinue => true,
+    _ => false,
+  }
+}
+
+/// The name a place, or the receiver of a call on one, starts from: `xs` of `xs[i].a[j]` and of `xs[i].push(1)`.
+pub fn root_name(place: WrittenExpression) -> String? {
+  match place.form {
+    WrittenName { name } => name,
+    WrittenMember { base, .. } => root_name(place: base),
+    WrittenBracket { base, .. } => root_name(place: base),
+    WrittenApply { function, .. } => root_name(place: function),
+    _ => None,
+  }
+}
+
+/// Whether a written expression changes one of `names`: assigns a place in it, or gives it to a `mut` parameter.
+pub fn changes_one(written: WrittenExpression, names: []String) -> Bool {
+  some_part(
+    written,
+    wanted: part -> match part.form {
+      WrittenMarked { mark: MarkedMutable, value } => match root_name(place: value) {
+        Some(name) => names.contains(name),
+        None => false,
+      },
+      _ => false,
+    },
+  )
+}
+
+/// A written call that lends an element.
+pub type LentCall = {
+  pub position:  usize,
+  pub mark:      ArgumentMark,
+  pub function:  WrittenExpression,
+  pub arguments: []WrittenArgument,
+}
+
+/// The place a call lends, first of several: `xs[i]` of `mut xs[i].a.f(…)` or of `f(…, mut xs[i], …)`.
+pub fn lent_place(call: LentCall) -> WrittenExpression? {
+  if call.mark == MarkedMutable {
+    return match call.function.form {
+      WrittenMember { base, .. } => lent_element(written: base),
+      _ => None,
+    }
+  }
+  for argument in call.arguments {
+    if argument.value.form is (WrittenBracket { .. })
+      && argument.mark == MarkedMutable
+      && !argument.spread {
+      return argument.value
+    }
+  }
+  None
+}
+
+/// `call` with the place it lends replaced by `place`.
+pub fn with_lent_place(call: LentCall, place: WrittenExpression) -> WrittenExpression {
+  if call.mark == MarkedMutable {
+    function := match call.function.form {
+      WrittenMember { base, name } => WrittenExpression {
+        ...call.function,
+        form: WrittenMember { base: with_element(written: base, element: place), name },
+      },
+      _ => call.function,
+    }
+    applied := written_form(
+      position: call.position,
+      form:     WrittenApply { function, arguments: call.arguments },
+    )
+    return written_form(
+      position: call.position,
+      form:     WrittenMarked { mark: call.mark, value: applied },
+    )
+  }
+  mut arguments: []WrittenArgument = []
+  mut replaced := false
+  for argument in call.arguments {
+    if !replaced
+      && argument.value.form is (WrittenBracket { .. })
+      && argument.mark == MarkedMutable
+      && !argument.spread {
+      mut arguments.push(WrittenArgument { ...argument, value: place })
+      replaced = true
+    } else {
+      mut arguments.push(argument)
+    }
+  }
+  written_form(position: call.position, form: WrittenApply { function: call.function, arguments })
+}
+
+/// Whether a written expression is names, fields of them, literals and operators on them: working it out again gives the same and runs no call the program wrote.
+pub fn steady(_written: WrittenExpression) -> Bool {
+  match _written.form {
+    WrittenName { .. } | WrittenInteger { .. } | WrittenDecimal { .. } | WrittenText { .. } => true,
+    WrittenMember { base, .. } => steady(base),
+    WrittenOperator { operands, .. } => {
+      for operand in operands {
+        if !steady(operand) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+/// Whether every key of a place is `steady`.
+pub fn steady_place(_place: WrittenExpression) -> Bool {
+  match _place.form {
+    WrittenMember { base, .. } => steady_place(base),
+    WrittenBracket { base, items } => {
+      for item in items {
+        if !steady(item) {
+          return false
+        }
+      }
+      steady_place(base)
+    },
+    _ => true,
+  }
+}
+
+/// `place` with each key that is no literal bound to a nameless variable first, in `statements`, in the order written; a range's ends are bound each on its own, so the key stays a range.
+pub fn with_bound_keys(
+  position: usize,
+  place: WrittenExpression,
+  mut statements: []WrittenStatement,
+) -> WrittenExpression {
+  match place.form {
+    WrittenMember { base, name } => {
+      bound := with_bound_keys(position, place: base, mut statements)
+      WrittenExpression { ...place, form: WrittenMember { base: bound, name } }
+    },
+    WrittenBracket { base, items } => {
+      bound := with_bound_keys(position, place: base, mut statements)
+      mut keys: []WrittenExpression = []
+      for item in items {
+        mut keys.push(bound_key(position, key: item, mut statements))
+      }
+      WrittenExpression { ...place, form: WrittenBracket { base: bound, items: keys } }
+    },
+    _ => place,
+  }
+}
+
+pub fn bound_key(
+  position: usize,
+  key: WrittenExpression,
+  mut statements: []WrittenStatement,
+) -> WrittenExpression {
+  match key.form {
+    WrittenInteger { .. } | WrittenDecimal { .. } | WrittenText { .. } => return key,
+    WrittenOperator { operator, operands } => if operator == OperatorRange {
+      mut ends: []WrittenExpression = []
+      for operand in operands {
+        mut ends.push(bound_key(position, key: operand, mut statements))
+      }
+      return WrittenExpression { ...key, form: WrittenOperator { operator, operands: ends } }
+    },
+    _ => (),
+  }
+  name := f"0key{position}_{statements.len()}"
+  mut statements.push(
+    WrittenStatement {
+      position: key.position,
+      comments: [],
+      form: WrittenBind {
+        pattern: WrittenPattern {
+          position: key.position,
+          annotation: None,
+          form: WrittenBinding { name, mutable: false },
+        },
+        value: key,
+      },
+    },
+  )
+  written_form(position: key.position, form: WrittenName { name })
+}
+
+/// The operator and right side of the value `place + more` that `place += more` stands for: its left side is the place itself, at its position.
+pub fn compound_value(place, value: WrittenExpression) -> (Operator, WrittenExpression)? {
+  match value.form {
+    WrittenOperator { operator, operands } => if operands.len() == 2 && operands.item(0) == place {
+      (operator, operands.item(1))
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The value a nested place is given, bound before an element is taken out of the place, so it may read it; a literal stays as it is.
+pub fn assigned_first(
+  position: usize,
+  value: WrittenExpression,
+) -> ([]WrittenStatement, WrittenExpression) {
+  match value.form {
+    WrittenInteger { .. } | WrittenDecimal { .. } | WrittenText { .. } => return ([], value),
+    WrittenMarked { mark: MarkedMove, .. } => return ([], value),
+    _ => (),
+  }
+  bind := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: "0assigned", mutable: false },
+      },
+      value,
+    },
+  }
+  ([bind], written_form(position: value.position, form: WrittenName { name: "0assigned" }))
+}
+
+/// Whether two written expressions are the same names, integers, operators and brackets, positions aside.
+pub fn same_written(left, right: WrittenExpression) -> Bool {
+  match (left.form, right.form) {
+    (WrittenName { name: a }, WrittenName { name: b }) => a == b,
+    (WrittenInteger { value: a }, WrittenInteger { value: b }) => a == b,
+    (WrittenText { value: a }, WrittenText { value: b }) => a == b,
+    (WrittenMember { base: a, name: x }, WrittenMember { base: b, name: y }) => x == y
+      && same_written(left: a, right: b),
+    (WrittenOperator { operator: a, operands: x }, WrittenOperator { operator: b, operands: y }) => a
+      == b
+      && all_same_written(left: x, right: y),
+    (WrittenBracket { base: a, items: x }, WrittenBracket { base: b, items: y }) => same_written(
+      left:  a,
+      right: b,
+    )
+      && all_same_written(left: x, right: y),
+    _ => false,
+  }
+}
+
+/// `place = value` for a place inside an element (SPEC.md 2.8): the outermost element is taken out into a nameless variable (`Index.lend`, or a copy for a range), the rest of the place is assigned in it the same way, and it is set back.
+pub fn place_statements(
+  position: usize,
+  place, value: WrittenExpression,
+  depth: Int,
+) -> []WrittenStatement {
+  if is_item(place) {
+    return [written_assign(position, marked: true, place, value)]
+  }
+  item := match outermost_item(place) {
+    Some(found) => found,
+    None => return [written_assign(position, marked: true, place, value)],
+  }
+  name := f"0place{depth}"
+  element := written_form(position, form: WrittenName { name })
+  take := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name, mutable: true },
+      },
+      value: if range_index(item) is None {
+        written_form(position, form: WrittenMarked { mark: MarkedMutable, value: item })
+      } else {
+        item
+      },
+    },
+  }
+  inner := with_outermost_item(written: place, element)
+  [take]
+    + place_statements(position, place: inner, value, depth: depth + 1)
+    + [written_assign(position, marked: true, place: item, value: element)]
+}
+
+/// Whether a place is `xs[i]` with no other bracket in `xs`.
+fn is_item(place: WrittenExpression) -> Bool {
+  match place.form {
+    WrittenBracket { base, .. } => !has_bracket(base),
+    _ => false,
+  }
+}
+
+/// The element `xs[i]` a place is or is inside, `xs` with no bracket.
+fn outermost_item(place: WrittenExpression) -> WrittenExpression? {
+  if is_item(place) {
+    return place
+  }
+  match place.form {
+    WrittenBracket { base, .. } => outermost_item(place: base),
+    WrittenMember { base, .. } => outermost_item(place: base),
+    _ => None,
+  }
+}
+
+/// `written` with its `outermost_item` replaced by `element`.
+fn with_outermost_item(written, element: WrittenExpression) -> WrittenExpression {
+  if is_item(place: written) {
+    return element
+  }
+  match written.form {
+    WrittenBracket { base, items } => WrittenExpression {
+      ...written,
+      form: WrittenBracket { base: with_outermost_item(written: base, element), items },
+    },
+    WrittenMember { base, name } => WrittenExpression {
+      ...written,
+      form: WrittenMember { base: with_outermost_item(written: base, element), name },
+    },
+    _ => written,
+  }
+}
+
+/// The parts of `dict.entry(key, or: value)`.
+type EntryPlace = { dict: WrittenExpression, key: WrittenExpression, value: WrittenExpression }
+
+/// The entry a receiver or an argument is, or is a field of.
+fn entry_place(_written: WrittenExpression) -> EntryPlace? {
+  match _written.form {
+    WrittenMember { base, .. } => entry_place(base),
+    WrittenApply { function, arguments } => match function.form {
+      WrittenMember { base, name } => if name == "entry"
+        && arguments.len() == 2
+        && arguments.item(0).name is None
+        && arguments.item(1).name == Some("or_") {
+        EntryPlace { dict: base, key: arguments.item(0).value, value: arguments.item(1).value }
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `written`, which `entry_place` finds an entry in, with that entry replaced by `place`.
+fn with_entry(written, place: WrittenExpression) -> WrittenExpression {
+  match written.form {
+    WrittenMember { base, name } => WrittenExpression {
+      ...written,
+      form: WrittenMember { base: with_entry(written: base, place), name },
+    },
+    _ => place,
+  }
+}
+
+/// `mut d.entry(key, or: value).f(…)`, or `f(…, mut d.entry(key, or: value), …)`, as `{ 0key := key; mut d.add_missing(0key, or: value); mut d[0key].f(…) }`: the entry is there when it is lent. None for any other call.
+pub fn entry_call(_call: LentCall) -> WrittenExpression? {
+  mut entered: EntryPlace? = None
+  mut at: usize = 0
+  if _call.mark == MarkedMutable {
+    entered = match _call.function.form {
+      WrittenMember { base, .. } => entry_place(base),
+      _ => None,
+    }
+  } else {
+    for argument in _call.arguments {
+      if argument.mark == MarkedMutable && !argument.spread {
+        entered = entry_place(argument.value)
+        if entered is Some(_) {
+          break
+        }
+      }
+      at += 1
+    }
+  }
+  entry := entered?
+  position := _call.position
+  mut statements: []WrittenStatement = []
+  key := bound_key(position, key: entry.key, mut statements)
+  place := written_form(position, form: WrittenBracket { base: entry.dict, items: [key] })
+  given := (_name: String?, _value: WrittenExpression) -> WrittenArgument {
+    position,
+    name: _name,
+    mark: Unmarked,
+    spread: false,
+    value: _value,
+  }
+  adding := written_form(
+    position,
+    form: WrittenApply {
+      function: written_form(
+        position,
+        form: WrittenMember { base: entry.dict, name: "add_missing" },
+      ),
+      arguments: [given(None, key), given(Some("or_"), entry.value)],
+    },
+  )
+  mut statements.push(
+    WrittenStatement {
+      position,
+      comments: [],
+      form: WrittenEvaluate {
+        value: written_form(position, form: WrittenMarked { mark: MarkedMutable, value: adding }),
+      },
+    },
+  )
+  changed := if _call.mark == MarkedMutable {
+    function := match _call.function.form {
+      WrittenMember { base, name } => WrittenExpression {
+        ..._call.function,
+        form: WrittenMember { base: with_entry(written: base, place), name },
+      },
+      _ => _call.function,
+    }
+    applied := written_form(position, form: WrittenApply { function, arguments: _call.arguments })
+    written_form(position, form: WrittenMarked { mark: MarkedMutable, value: applied })
+  } else {
+    mut arguments: []WrittenArgument = []
+    for argument in _call.arguments {
+      if arguments.len() == at {
+        mut arguments.push(
+          WrittenArgument { ...argument, value: with_entry(written: argument.value, place) },
+        )
+      } else {
+        mut arguments.push(argument)
+      }
+    }
+    written_form(position, form: WrittenApply { function: _call.function, arguments })
+  }
+  written_form(position, form: WrittenBlock { statements, result: changed })
+}

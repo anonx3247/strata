@@ -1,0 +1,301 @@
+//! How a package's files are arranged (SPEC.md 5.1): its names, its folders, the order its imports give and the folders that may not form a cycle.
+
+use syntax.program.{Problem, WrittenPackage, WrittenPackageModule}
+use syntax.tree.{ModulePath, numbered_path}
+use syntax.written.WrittenImport
+use typecheck.names.{is_snake_case, module_or_prefix, module_text, to_snake_case}
+use typecheck.opening.import_module
+
+/// The refusals of a package's name, of a module given twice, and of its layout.
+pub fn arrangement_problems(written: WrittenPackage, before: []ModulePath) -> []Problem {
+  mut problems: []Problem = []
+  own := numbered_path(package: written.name, path: [])
+  if written.name != "core" && !is_snake_case(written.name) {
+    mut problems.push(
+      Problem {
+        module: own,
+        position: 0,
+        message: f"a package is named in snake_case: `{to_snake_case(written.name)}`",
+      },
+    )
+  }
+  if written.name.starts_with("_") {
+    mut problems.push(
+      Problem {
+        module: own,
+        position: 0,
+        message: f"a package is named with a leading `_`, which marks a positional parameter and nothing else: `{written.name.slice(from: 1, to: written.name.byte_len())}`",
+      },
+    )
+  }
+  mut known := before
+  for module in written.modules {
+    if known.contains(module.path) {
+      mut problems.push(
+        Problem {
+          module: module.path,
+          position: 0,
+          message: f"two modules are `{module_text(module.path)}`",
+        },
+      )
+    } else {
+      mut known.push(module.path)
+    }
+  }
+  problems + layout_problems(written, known)
+}
+
+/// The rules of a package's files and folders (SPEC.md 5.1): no file beside a
+/// folder of the same name, and no definition of a folder's own module
+/// (`module.strata`) named as a module of that folder.
+fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
+  mut problems: []Problem = []
+  for module in written.modules {
+    if module.path.path != module.folder {
+      for other in written.modules {
+        if other.folder.len() >= module.path.path.len()
+          && other.folder.take(module.path.path.len()) == module.path.path {
+          mut problems.push(
+            Problem {
+              module: module.path,
+              position: 0,
+              message: f"`{module_text(module.path)}` is a file beside a folder of the same name: a folder's own module is its `module.strata`",
+            },
+          )
+          break
+        }
+      }
+    } else {
+      for definition in module.module.definitions {
+        below := numbered_path(
+          package: module.path.package,
+          path:    module.path.path + [definition.name],
+        )
+        if module_or_prefix(known, path: below) {
+          mut problems.push(
+            Problem {
+              module: module.path,
+              position: definition.position,
+              message: f"`{definition.name}` is also a module of this folder: a definition of a folder's own module takes another name",
+            },
+          )
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// The package's modules in an order where each comes after those it imports,
+/// as far as their imports allow: the modules of one package may import each
+/// other.
+pub fn import_order(known: []ModulePath, package: WrittenPackage) -> []WrittenPackageModule {
+  mut ordered: []WrittenPackageModule = []
+  mut done: []ModulePath = []
+  for module in package.modules {
+    visit(known, package, module, path: [], mut done, mut ordered)
+  }
+  ordered
+}
+
+fn visit(
+  known: []ModulePath,
+  package: WrittenPackage,
+  module: WrittenPackageModule,
+  path: []ModulePath,
+  mut done: []ModulePath,
+  mut ordered: []WrittenPackageModule,
+) {
+  if done.contains(module.path) {
+    return
+  }
+  if path.contains(module.path) {
+    return
+  }
+  for written in module.module.imports {
+    match import_module(known, package: package.name, written) {
+      Some(target) => if target.package == package.name {
+        if target == module.path || path.contains(target) {} else {
+          for candidate in package.modules {
+            if candidate.path == target {
+              visit(
+                known,
+                package,
+                module: candidate,
+                path:   path + [module.path],
+                mut done,
+                mut ordered,
+              )
+            }
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  if !done.contains(module.path) {
+    mut done.push(module.path)
+    mut ordered.push(module)
+  }
+}
+
+/// A dependency of one folder on another: the module whose import or
+/// reference makes it, and where that is written.
+type FolderEdge = { from: []String, to: []String, module: ModulePath, position: usize }
+
+/// The paths of modules, and of the folders that hold them.
+fn paths_and_prefixes(known: []ModulePath) -> Set[ModulePath] {
+  mut paths: Set[ModulePath] = Set {}
+  for module in known {
+    mut paths.insert(module)
+    for depth in 0..module.path.len() {
+      mut paths.insert(numbered_path(package: module.package, path: module.path.take(depth)))
+    }
+  }
+  paths
+}
+
+/// The folders on a cycle (SPEC.md 5.1): folders form no cycles. Each cycle
+/// is refused once, at an import or reference that closes it, naming the
+/// folders on it.
+pub fn folder_cycles(
+  written: WrittenPackage,
+  known: []ModulePath,
+  modules: []ModuleLinks,
+) -> []Problem {
+  mut edges: []FolderEdge = []
+  folders := paths_and_prefixes(known)
+  mut folder_of: Dict[ModulePath, []String] = Dict {}
+  for module in written.modules {
+    mut folder_of.insert(key: module.path, value: module.folder)
+  }
+  for linked in modules {
+    from := folder_of.get(linked.path) or linked.path.path
+    mut targets: [](ModulePath, usize) = []
+    for written_ in linked.imports {
+      match import_module(known, package: written.name, written: written_) {
+        Some(target) => {
+          mut targets.push((target, written_.position))
+          for item in written_.names or [] {
+            below := numbered_path(package: target.package, path: target.path + [item.name])
+            if folders.contains(below) {
+              mut targets.push((below, item.position))
+            }
+          }
+        },
+        None => (),
+      }
+    }
+    for reached in linked.reached {
+      mut targets.push(reached)
+    }
+    for referenced in linked.referenced {
+      mut targets.push((referenced, 0))
+    }
+    for (target, position) in targets {
+      if target.package == written.name {
+        match folder_of.get(target) {
+          Some(to) => if to != from {
+            mut edges.push(FolderEdge { from, to, module: linked.path, position })
+          },
+          None => (),
+        }
+      }
+    }
+  }
+  mut problems: []Problem = []
+  mut reported: [][]String = []
+  mut joined: Set[([]String, []String)] = Set {}
+  mut onward: Dict[[]String, [][]String] = Dict {}
+  mut firsts: []FolderEdge = []
+  for edge in edges {
+    if !joined.contains((edge.from, edge.to)) {
+      mut joined.insert((edge.from, edge.to))
+      mut ends := mut onward.swap(key: edge.from, value: []) or []
+      mut ends.push(edge.to)
+      mut onward.insert(key: edge.from, value: ends)
+      mut firsts.push(edge)
+    }
+  }
+  for edge in firsts {
+    match folder_path(onward, start: edge.to, goal: edge.from) {
+      Some(back) => {
+        cycle := [edge.from] + back
+        mut members: []String = []
+        for folder in cycle {
+          if !members.contains(folder_name(folder)) {
+            mut members.push(folder_name(folder))
+          }
+        }
+        sorted_members := members.sorted()
+        if !reported.contains(sorted_members) {
+          mut reported.push(sorted_members)
+          mut shown: []String = list_with_room(room: cycle.len())
+          for folder in cycle {
+            mut shown.push(f"`{folder_name(folder)}` ({module_in(written, folder)})")
+          }
+          mut problems.push(
+            Problem {
+              module: edge.module,
+              position: edge.position,
+              message: f"this closes a cycle of folders: {join(parts: shown, separator: " -> ")}; folders form no cycles",
+            },
+          )
+        }
+      },
+      None => (),
+    }
+  }
+  problems
+}
+
+/// A module whose file is in a folder, as a message names it.
+fn module_in(written: WrittenPackage, folder: []String) -> String {
+  for module in written.modules {
+    if module.folder == folder {
+      return f"module `{module_text(module.path)}`"
+    }
+  }
+  "no module"
+}
+
+/// A folder as a message names it: its path with `/`, the package's top
+/// folder as `.`.
+fn folder_name(_folder: []String) -> String {
+  if _folder.len() == 0 {
+    "."
+  } else {
+    join(parts: _folder, separator: "/")
+  }
+}
+
+/// The folders from `start` to `goal` along the edges (`onward` gives the folders each folder has an edge to, in the edges' order), both included, by a shortest way: None when `goal` can't be reached.
+fn folder_path(onward: Dict[[]String, [][]String], start, goal: []String) -> ([][]String)? {
+  mut ways := [[start]]
+  mut seen: Set[[]String] = Set {}
+  mut seen.insert(start)
+  mut next_way: usize = 0
+  while next_way < ways.len() {
+    way := ways.item(next_way)
+    next_way += 1
+    last := way.last() or start
+    if last == goal {
+      return way
+    }
+    for to in onward.get(last) or [] {
+      if !seen.contains(to) {
+        mut seen.insert(to)
+        mut ways.push(way + [to])
+      }
+    }
+  }
+  None
+}
+
+/// What a module names of others: its imports, the modules it reached through a name, each with where, and those its definitions refer to.
+pub type ModuleLinks = {
+  pub path:       ModulePath,
+  pub imports:    []WrittenImport,
+  pub reached:    [](ModulePath, usize),
+  pub referenced: []ModulePath,
+}

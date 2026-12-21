@@ -9,7 +9,7 @@ use package.current.{Current, load_current, load_read, load_read_stored}
 use package.loading.parsed_now
 use package.tree_store.{Store, keep_new}
 use command.edit.{say_problems, json_text}
-use elaborate.unused_members
+use typecheck.unused.unused_members
 use command.line.{
   Options,
   load_around,

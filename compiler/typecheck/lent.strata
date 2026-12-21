@@ -1,0 +1,209 @@
+//! A call that lends an element, and what an assignment inside one needs: keys worked out once, and no read of a list while an item is out of it (SPEC.md 6.11).
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{Bind, Block, Call, Expression, FieldAccess, Id, Local}
+use syntax.walk
+use syntax.written.{
+  WrittenBlock,
+  WrittenBracket,
+  WrittenExpression,
+  WrittenMember,
+  WrittenName,
+  WrittenOperator,
+  WrittenStatement,
+}
+use typecheck.expressions.infer
+use typecheck.relations.settled
+use typecheck.rewritten.{
+  LentCall,
+  changes_one,
+  lent_place,
+  range_index,
+  root_name,
+  steady,
+  steady_place,
+  with_bound_keys,
+  with_lent_place,
+  written_form,
+}
+use typecheck.state.{State, Typed, find_local, report}
+use typecheck.type_forms.is_open
+
+/// `lent`, the block `lending` or `receiver_lending` makes of `call`, with the lent place's keys worked out once, before it: a key that calls something, or reads a variable the call changes, is bound first. A call that also reads the list or dict it was lent from is refused.
+pub fn lent_call(
+  mut state: State,
+  call: LentCall,
+  lent: WrittenExpression,
+  expected: TypeId?,
+) -> Typed {
+  place := lent_place(call) or { return infer(mut state, written: lent, expected) }
+  whole := written_form(
+    position: call.position,
+    form:     WrittenBlock {
+      statements: [],
+      result: with_lent_place(
+        call,
+        place: written_form(position: place.position, form: WrittenName { name: "0lent" }),
+      ),
+    },
+  )
+  if !steady_place(place)
+    || call.arguments.any(argument -> !steady(argument.value))
+      && changes_key(state, place, around: whole) {
+    return bound_keys_call(mut state, call, place, expected)
+  }
+  typed := infer(mut state, written: lent, expected)
+  lent_overlap(mut state, call, place, expression: typed.expression)
+  typed
+}
+
+/// `call` with each key of its lent place bound first.
+fn bound_keys_call(
+  mut state: State,
+  call: LentCall,
+  place: WrittenExpression,
+  expected: TypeId?,
+) -> Typed {
+  mut statements: []WrittenStatement = []
+  bound := with_bound_keys(position: call.position, place, mut statements)
+  result := with_lent_place(call, place: bound)
+  infer(
+    mut state,
+    written: written_form(
+      position: call.position,
+      form:     WrittenBlock { statements, result: result },
+    ),
+    expected,
+  )
+}
+
+/// Refuses a call that reads the list or dict an element was taken out of for it: the element is not there until the call ends.
+fn lent_overlap(
+  mut state: State,
+  call: LentCall,
+  place: WrittenExpression,
+  expression: Expression,
+) {
+  if range_index(place) is Some(_) {
+    return
+  }
+  statements := match expression.form {
+    Block { statements, .. } => statements,
+    _ => return,
+  }
+  from := match statements.get(0) {
+    Some(Bind { value: { form: Call { arguments, .. }, .. }, .. }) => match arguments.get(0) {
+      Some(first) => first.value,
+      None => return,
+    },
+    _ => return,
+  }
+  path := field_path(from) or return
+  called := match statements.get(1) {
+    Some(Bind { value, .. }) => value,
+    _ => return,
+  }
+  if reads_path(expression: called, path) {
+    report(
+      mut state,
+      position: call.position,
+      message:  "a `mut` argument can't overlap another argument of the call: bind the other value first",
+    )
+  }
+}
+
+/// A variable and the fields read from it, outermost first.
+type FieldPath = { binder: usize, fields: []Id }
+
+/// The variable and the fields an expression reads, None when it is anything else.
+fn field_path(_expression: Expression) -> FieldPath? {
+  match _expression.form {
+    Local { binder } => FieldPath { binder, fields: [] },
+    FieldAccess { record, field } => {
+      path := field_path(record)?
+      FieldPath { ...path, fields: path.fields + [field] }
+    },
+    _ => None,
+  }
+}
+
+/// Whether an expression reads the place `path`, a part of it, or a record that holds it.
+fn reads_path(expression: Expression, path: FieldPath) -> Bool {
+  match field_path(expression) {
+    Some(read) => read.binder == path.binder
+      && read.fields.zip(path.fields).all(pair -> pair.0 == pair.1),
+    None => walk.children(walk.ExpressionNode(expression)).any(
+      child -> node_reads_path(node: child, path),
+    ),
+  }
+}
+
+/// `reads_path` for any node.
+fn node_reads_path(node: walk.Node, path: FieldPath) -> Bool {
+  match node {
+    walk.ExpressionNode(expression) => reads_path(expression, path),
+    _ => walk.children(node).any(child -> node_reads_path(node: child, path)),
+  }
+}
+
+/// The mutable variables the keys of a place read, or those a key itself reads (`inside`).
+fn key_variables(state: State, place: WrittenExpression, inside: Bool) -> []String {
+  match place.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => if inside && binding.mutable {
+        [name]
+      } else {
+        []
+      },
+      None => [],
+    },
+    WrittenMember { base, .. } => key_variables(state, place: base, inside),
+    WrittenOperator { operands, .. } => {
+      mut found: []String = []
+      for operand in operands {
+        found += key_variables(state, place: operand, inside)
+      }
+      found
+    },
+    WrittenBracket { base, items } => {
+      mut found := key_variables(state, place: base, inside)
+      for item in items {
+        found += key_variables(state, place: item, inside: true)
+      }
+      found
+    },
+    _ => [],
+  }
+}
+
+/// Whether a key of `place` reads a variable that `around` changes, or the variable the place starts from, which setting the item back changes.
+pub fn changes_key(state: State, place, around: WrittenExpression) -> Bool {
+  names := key_variables(state, place, inside: false)
+  if names.len() == 0 {
+    return false
+  }
+  match root_name(place) {
+    Some(root) => names.contains(root) || changes_one(written: around, names),
+    None => changes_one(written: around, names),
+  }
+}
+
+/// The type of a place whose keys are steady, read from it with nothing kept: None when it is not known yet, or the place can't be read.
+pub fn place_type(mut state: State, place: WrittenExpression) -> TypeId? {
+  (problems, obligations, deferred) := (state.problems, state.obligations, state.deferred)
+  (reads, scratch) := (state.region_reads, state.scratch)
+  state.scratch = true
+  read := infer(mut state, written: place, expected: None)
+  state.scratch = scratch
+  known := state.problems.len() == problems.len()
+  state.problems = problems
+  state.obligations = obligations
+  state.deferred = deferred
+  state.region_reads = reads
+  given := settled(mut state.solver, type_: read.type_)
+  if !known || is_open(state.solver.types, type_: given) {
+    None
+  } else {
+    given
+  }
+}
