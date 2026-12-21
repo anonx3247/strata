@@ -135,7 +135,7 @@ pub fn keeping_of(types: Types, meanings: Meanings, packages: []Package) -> Keep
   }
 }
 
-/// Whether `function` keeps its parameter `parameter`. A function with no stored definition counts as keeping it; an extern keeps nothing; a built-in with no body keeps a parameter other than its receiver whose type mentions a type parameter (it stores it). A function judged while it is being judged (a recursive call) is taken to keep nothing there: the least answer.
+/// Whether `function` keeps its parameter `parameter`. A function with no stored definition counts as keeping it; an extern keeps nothing; core's `held` keeps nothing, its result read through by its caller (`holds_part`); a built-in with no body keeps a parameter other than its receiver whose type mentions a type parameter (it stores it). A function judged while it is being judged (a recursive call) is taken to keep nothing there: the least answer.
 pub fn keeps(mut keeping: Keeping, function, parameter: Id) -> Bool {
   match keeping.found.get(parameter) {
     Some(known) => return known,
@@ -143,6 +143,9 @@ pub fn keeps(mut keeping: Keeping, function, parameter: Id) -> Bool {
   }
   if keeping.retaining.contains(function) {
     return true
+  }
+  if keeping.read_through.contains(function) {
+    return false
   }
   if keeping.judging.contains(function) {
     return false
