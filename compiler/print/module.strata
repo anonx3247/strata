@@ -1260,7 +1260,7 @@ fn words_of(text: String) -> Dict[String, Bool] {
   words
 }
 
-/// Whether a name is one run of word bytes, so `words_of` finds it.
+/// Whether a name is one run of word bytes, as `words_of` finds them.
 fn is_one_word(name: String) -> Bool {
   mut at: usize = 0
   while at < name.byte_len() {

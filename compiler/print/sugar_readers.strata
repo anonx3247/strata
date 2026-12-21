@@ -474,25 +474,27 @@ pub fn named_arguments(
     Some(info) => fixed_generics_in(core: site.core, declared: info.result, found: mut in_result),
     None => (),
   }
-  names := [name_of_key(site, key: argument.parameter) for argument in arguments]
-  generics := [open_generics(site, target, parameter: argument.parameter) for argument in arguments]
-  mut settling: []Bool = []
-  for at in 0..arguments.len() {
-    mut settling.push(names[at] == "self" || synthesizes(site, written: arguments[at].value))
+  mut settling_generics: [](Id, []usize) = []
+  for argument in arguments {
+    if name_of_key(site, key: argument.parameter) == "self"
+      || synthesizes(site, written: argument.value) {
+      mut settling_generics.push(
+        (argument.parameter, open_generics(site, target, parameter: argument.parameter)),
+      )
+    }
   }
-  for at in 0..arguments.len() {
-    argument := arguments[at]
-    name := names[at]
+  for argument in arguments {
+    name := name_of_key(site, key: argument.parameter)
     mut elsewhere: []usize = []
-    for other in 0..arguments.len() {
-      if arguments[other].parameter != argument.parameter && settling[other] {
-        for index in generics[other] {
+    for (parameter, indices) in settling_generics {
+      if parameter != argument.parameter {
+        for index in indices {
           mut elsewhere.push(index)
         }
       }
     }
     mut open: []usize = []
-    for index in generics[at] {
+    for index in open_generics(site, target, parameter: argument.parameter) {
       if !elsewhere.contains(index) {
         mut open.push(index)
       }
@@ -1070,7 +1072,8 @@ fn read_method_over_lambda(site: Site, part: Placed, method: String) -> MethodOv
 }
 
 /// Whether an expression is a call with a call among its first two
-/// arguments, and so on `depth` calls deep: the shape of every pipe.
+/// arguments, and so on `depth` calls deep: a cheap test before
+/// `read_piped` reads the chain.
 fn calls_nested(written: Expression, depth: usize) -> Bool {
   if depth == 0 {
     return true
@@ -1085,7 +1088,7 @@ fn calls_nested(written: Expression, depth: usize) -> Bool {
 }
 
 /// Whether an expression is a call of two arguments whose second is a
-/// lambda: the only calls `read_method_over_lambda` reads.
+/// lambda: a cheap test before `read_method_over_lambda` reads the call.
 fn receiver_and_lambda(written: Expression) -> Bool {
   match written.form {
     Call { arguments, .. } => arguments.len() == 2
