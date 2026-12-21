@@ -23,10 +23,6 @@ use syntax.tree.{
   Atom,
   NamedPattern,
   Clause,
-  Static,
-  Bound,
-  Dynamic,
-  Value,
   Parameter,
   TypeParameter,
   Id,
@@ -40,7 +36,9 @@ use syntax.walk.{
   TypeParameterNode,
   FieldNode,
   ClauseNode,
-  TargetNode,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
   ArgumentNode,
   FieldValueNode,
   FieldPatternNode,
@@ -91,18 +89,15 @@ pub fn own_keys(_node: Node) -> []Id {
       NamedPattern { named, .. } => mut keys.push(named),
       _ => (),
     },
-    TargetNode(target) => match target {
-      Static { definition, written_as } => {
-        mut keys.push(definition)
-        match written_as {
-          Some(key) => mut keys.push(key),
-          None => (),
-        }
-      },
-      Bound { method, .. } => mut keys.push(method),
-      Dynamic { method } => mut keys.push(method),
-      Value { .. } => (),
+    StaticTargetNode { definition, written_as } => {
+      mut keys.push(definition)
+      match written_as {
+        Some(key) => mut keys.push(key),
+        None => (),
+      }
     },
+    BoundTargetNode { method, .. } => mut keys.push(method),
+    DynamicTargetNode { method } => mut keys.push(method),
     ArgumentNode(argument) => mut keys.push(argument.parameter),
     FieldValueNode(field_value) => mut keys.push(field_value.field),
     FieldPatternNode(field_pattern) => mut keys.push(field_pattern.field),
@@ -146,7 +141,7 @@ pub fn names_a_node(_node: Node) -> Bool {
       Local { .. } => true,
       _ => false,
     },
-    TargetNode(target) => target is Bound { .. },
+    BoundTargetNode { .. } => true,
     _ => false,
   }
 }

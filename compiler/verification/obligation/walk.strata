@@ -91,7 +91,7 @@ use syntax.walk.{
   ClauseNode,
   DefinitionNode,
   ArmNode,
-  TargetNode,
+  target_node,
   ArgumentNode,
   FieldValueNode,
   FieldPatternNode,
@@ -3441,7 +3441,7 @@ fn eval_call(
     },
     _ => (),
   }
-  mut next := past(start, count: size(TargetNode(target)))
+  mut next := past(start, count: size(target_node(target)))
   mut values: []Int = []
   for argument in arguments {
     mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
@@ -8109,7 +8109,7 @@ fn footprint_path(walk: Walk, place: Expression, start: usize?) -> (Int, []Writt
     Call { target, arguments } => {
       list := arguments.first()?
       key := arguments.get(1)?.value
-      list_start := past(start, count: size(TargetNode(target)))
+      list_start := past(start, count: size(target_node(target)))
       (binder, path) := footprint_path(walk, place: list.value, start: list_start)?
       mut longer := path
       mut longer.push(
@@ -8421,7 +8421,7 @@ fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTas
   signature := signature_of(placed.function)?
   layout := placed_layout(mut walk, placed)
   mut values: []Int = []
-  mut next := past(spawned.start, count: size(TargetNode(target)))
+  mut next := past(spawned.start, count: size(target_node(target)))
   for argument in arguments {
     mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
     next = past(next, count: size(ArgumentNode(argument)))

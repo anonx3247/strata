@@ -643,7 +643,7 @@ pub fn makes_cell(mut state: State, node: walk.Node) -> Bool {
     },
     _ => (),
   }
-  any_makes_cell(mut state, items: walk.children(node))
+  any_makes_cell(mut state, items: walk.inner_children(node))
 }
 
 /// Whether a type holds a channel's end, a task's handle or a `Reply`: what can't be frozen, nor read by an arena.

@@ -1157,7 +1157,7 @@ pub fn place_root(mut state: State, written: WrittenExpression) -> Variable? {
 pub fn mentions(expression: Expression, binder: usize) -> Bool {
   match expression.form {
     Local { binder: used } => used == binder,
-    _ => walk.children(walk.ExpressionNode(expression)).any(
+    _ => walk.inner_children(walk.ExpressionNode(expression)).any(
       child -> node_mentions(node: child, binder),
     ),
   }
@@ -1166,7 +1166,7 @@ pub fn mentions(expression: Expression, binder: usize) -> Bool {
 pub fn node_mentions(node: walk.Node, binder: usize) -> Bool {
   match node {
     walk.ExpressionNode(expression) => mentions(expression, binder),
-    _ => walk.children(node).any(child -> node_mentions(node: child, binder)),
+    _ => walk.inner_children(node).any(child -> node_mentions(node: child, binder)),
   }
 }
 

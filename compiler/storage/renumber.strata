@@ -45,7 +45,12 @@ use syntax.walk.{
   PatternNode,
   ParameterNode,
   FieldNode,
-  TargetNode,
+  node_target,
+  target_node,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ValueTargetNode,
   ArgumentNode,
   FieldValueNode,
   FieldPatternNode,
@@ -531,7 +536,12 @@ fn rekeyed(
         default: field.default,
       },
     ),
-    TargetNode(target) => TargetNode(new_target(target, maps)),
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } | ValueTargetNode(_) => match node_target(
+      below,
+    ) {
+      Some(target) => target_node(target: new_target(target, maps)),
+      None => below,
+    },
     ArgumentNode(argument) => ArgumentNode(
       Argument { ...argument, parameter: new_key(key: argument.parameter, maps) },
     ),

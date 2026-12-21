@@ -100,10 +100,6 @@ use syntax.tree.{
   Ensures,
   Decreases,
   Modifies,
-  Static,
-  Bound,
-  Dynamic,
-  Value,
   Id,
   ModulePath,
   LiteralNumber,
@@ -143,7 +139,10 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
-  TargetNode,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ValueTargetNode,
   ArgumentNode,
   FieldValueNode,
   ArmGeneratorNode,
@@ -324,21 +323,21 @@ fn write_own(mut writer: Writer, node: Node) {
       put(mut writer, value: node_tag(node))
       put_flags(mut writer, flags: [arm.supervised_, arm.binding is Some(_)])
     },
-    TargetNode(target) => {
+    StaticTargetNode { definition, written_as } => {
       put(mut writer, value: node_tag(node))
-      match target {
-        Static { definition, written_as } => {
-          put_key(mut writer, key: definition)
-          put_optional_key(mut writer, key: written_as)
-        },
-        Bound { type_parameter, method } => {
-          put(mut writer, value: type_parameter)
-          put_key(mut writer, key: method)
-        },
-        Dynamic { method } => put_key(mut writer, key: method),
-        Value { .. } => (),
-      }
+      put_key(mut writer, key: definition)
+      put_optional_key(mut writer, key: written_as)
     },
+    BoundTargetNode { type_parameter, method } => {
+      put(mut writer, value: node_tag(node))
+      put(mut writer, value: type_parameter)
+      put_key(mut writer, key: method)
+    },
+    DynamicTargetNode { method } => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: method)
+    },
+    ValueTargetNode(_) => put(mut writer, value: node_tag(node)),
     ArgumentNode(argument) => {
       put(mut writer, value: node_tag(node))
       put_key(mut writer, key: argument.parameter)
@@ -1043,12 +1042,10 @@ pub fn node_tag(_node: Node) -> usize {
     },
     SelectArmNode(_) => 103,
     RaceArmNode(_) => 104,
-    TargetNode(target) => match target {
-      Static { .. } => 106,
-      Bound { .. } => 107,
-      Dynamic { .. } => 108,
-      Value { .. } => 109,
-    },
+    StaticTargetNode { .. } => 106,
+    BoundTargetNode { .. } => 107,
+    DynamicTargetNode { .. } => 108,
+    ValueTargetNode(_) => 109,
     ArgumentNode(_) => 110,
     FieldValueNode(_) => 111,
     ArmGeneratorNode(_) => 112,

@@ -71,7 +71,12 @@ use syntax.walk.{
   SelectArmNode,
   RaceArmNode,
   ClauseNode,
-  TargetNode,
+  node_target,
+  target_node,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ValueTargetNode,
   ArgumentNode,
   FieldValueNode,
   ArmGeneratorNode,
@@ -363,18 +368,16 @@ pub fn put_node_payload(mut writer: PayloadWriter, node: Node) {
       writer.form_level = true
       clause.form.put_field(mut writer)
     },
-    TargetNode(target) => match target {
-      Static { definition, written_as } => {
-        put_id(mut writer, key: definition)
-        written_as.put_field(mut writer)
-      },
-      Bound { type_parameter, method } => {
-        type_parameter.put_field(mut writer)
-        put_id(mut writer, key: method)
-      },
-      Dynamic { method } => put_id(mut writer, key: method),
-      Value { .. } => (),
+    StaticTargetNode { definition, written_as } => {
+      put_id(mut writer, key: definition)
+      written_as.put_field(mut writer)
     },
+    BoundTargetNode { type_parameter, method } => {
+      type_parameter.put_field(mut writer)
+      put_id(mut writer, key: method)
+    },
+    DynamicTargetNode { method } => put_id(mut writer, key: method),
+    ValueTargetNode(_) => (),
     ArgumentNode(argument) => put_id(mut writer, key: argument.parameter),
     FieldValueNode(field_value) => put_id(mut writer, key: field_value.field),
     ArmGeneratorNode(_) => (),
@@ -499,7 +502,7 @@ pub fn take_node_payload(
     return RaceArmNode(RaceArm { supervised_, task, binding, body })
   }
   if class == 11 {
-    return TargetNode(take_target(mut reader, place: kind - FIRST_TARGET_KIND)!)
+    return target_node(target: take_target(mut reader, place: kind - FIRST_TARGET_KIND)!)
   }
   if class == 12 {
     parameter := taken(mut reader)!
@@ -719,7 +722,12 @@ pub fn give_child(mut reader: PayloadReader, child: Node) {
     SelectArmNode(item) => mut reader.select_arms.push(item),
     RaceArmNode(item) => mut reader.race_arms.push(item),
     ClauseNode(item) => mut reader.clauses.push(item),
-    TargetNode(item) => mut reader.targets.push(item),
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } | ValueTargetNode(_) => match node_target(
+      child,
+    ) {
+      Some(item) => mut reader.targets.push(item),
+      None => (),
+    },
     ArgumentNode(item) => mut reader.arguments.push(item),
     FieldValueNode(item) => mut reader.field_values.push(item),
     ArmGeneratorNode(item) => mut reader.arm_generators.push(item),

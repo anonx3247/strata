@@ -754,7 +754,7 @@ pub fn written_field_type(mut state: State, node: walk.Node) -> Expression? {
     },
     _ => {},
   }
-  for child in walk.children(node) {
+  for child in walk.inner_children(node) {
     match written_field_type(mut state, node: child) {
       Some(found) => return found,
       None => {},

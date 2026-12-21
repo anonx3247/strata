@@ -132,7 +132,7 @@ fn reads_path(expression: Expression, path: FieldPath) -> Bool {
   match field_path(expression) {
     Some(read) => read.binder == path.binder
       && read.fields.zip(path.fields).all(pair -> pair.0 == pair.1),
-    None => walk.children(walk.ExpressionNode(expression)).any(
+    None => walk.inner_children(walk.ExpressionNode(expression)).any(
       child -> node_reads_path(node: child, path),
     ),
   }
@@ -142,7 +142,7 @@ fn reads_path(expression: Expression, path: FieldPath) -> Bool {
 fn node_reads_path(node: walk.Node, path: FieldPath) -> Bool {
   match node {
     walk.ExpressionNode(expression) => reads_path(expression, path),
-    _ => walk.children(node).any(child -> node_reads_path(node: child, path)),
+    _ => walk.inner_children(node).any(child -> node_reads_path(node: child, path)),
   }
 }
 

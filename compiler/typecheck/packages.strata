@@ -619,7 +619,7 @@ fn called_from(meanings: Meanings, node: walk.Node) -> []Id {
     },
     _ => (),
   }
-  for child in walk.children(node) {
+  for child in walk.inner_children(node) {
     found += called_from(meanings, node: child)
   }
   found

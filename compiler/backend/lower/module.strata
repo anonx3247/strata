@@ -138,6 +138,7 @@ use syntax.walk.{
   Node,
   size,
   children,
+  inner_children,
   expressions_under,
   ArgumentNode,
   ClauseNode,
@@ -8343,7 +8344,7 @@ fn touches_compile_time(mut l: Lowering, node: Node) -> Bool {
     },
     _ => {},
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     if touches_compile_time(mut l, node: child) {
       return true
     }
@@ -9812,7 +9813,7 @@ fn collect_locals(node: Node, mut found: []usize) {
     },
     _ => {},
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     collect_locals(node: child, mut found)
   }
 }
@@ -12660,7 +12661,7 @@ fn scan_statement(
     },
     _ => {},
   }
-  for child in children(StatementNode(statement)) {
+  for child in inner_children(StatementNode(statement)) {
     if !scan_node(mut l, binder, node: child, mut assigned) {
       return false
     }
@@ -12690,7 +12691,7 @@ fn scan_node(mut l: Lowering, binder: usize, node: Node, mut assigned: []Assigne
     },
     _ => {},
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     if !scan_node(mut l, binder, node: child, mut assigned) {
       return false
     }
@@ -12752,7 +12753,7 @@ fn names(binder: usize, node: Node) -> Bool {
     },
     _ => {},
   }
-  children(node).any(child -> names(binder, node: child))
+  inner_children(node).any(child -> names(binder, node: child))
 }
 
 /// Whether a node assigns to the variable `binder` anywhere below it.
@@ -12766,7 +12767,7 @@ fn assigns(binder: usize, node: Node) -> Bool {
     },
     _ => {},
   }
-  children(node).any(child -> assigns(binder, node: child))
+  inner_children(node).any(child -> assigns(binder, node: child))
 }
 
 /// The range a loop's condition keeps the variable `binder` in at the start of its body, when the condition is `binder < e`, `binder <= e`, `e > binder` or `e >= binder` (or such a comparison `&&` more) and `e` has a literal upper bound: from one past the narrow words up to that bound.
@@ -15980,7 +15981,7 @@ fn inlinable_test(node: Node) -> Bool {
     },
     _ => (),
   }
-  children(node).all(child -> inlinable_test(node: child))
+  inner_children(node).all(child -> inlinable_test(node: child))
 }
 
 /// A loop counter one further: an `Int` through `Int`'s addition (a small word inline, a big `Int` by core's `int_add`), a machine integer or list index by a word's addition.
@@ -16236,7 +16237,7 @@ fn mentions(node: Node, binder: usize) -> Bool {
     },
     _ => {},
   }
-  children(node).any(child -> mentions(node: child, binder))
+  inner_children(node).any(child -> mentions(node: child, binder))
 }
 
 /// The binders of the variables bound by `name := other` (a bare variable moved into a new one) under `node`, whose nodes are numbered from `at`: lowering numbers a node after its children, a binding's variable first.
@@ -16806,7 +16807,7 @@ fn view_use(mut l: Lowering, node: Node, binder: usize) -> Bool {
     },
     _ => {},
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     if !view_use(mut l, node: child, binder) {
       return false
     }
@@ -20492,7 +20493,7 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
     },
     _ => {},
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     if changes_variables(l, node: child) {
       return true
     }

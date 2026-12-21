@@ -27,7 +27,15 @@ use syntax.tree.{
   Tuple,
   NodeKey,
 }
-use syntax.walk.{Node, ExpressionNode, DefinitionNode, ArgumentNode, TargetNode, map_children, size}
+use syntax.walk.{
+  Node,
+  ExpressionNode,
+  DefinitionNode,
+  ArgumentNode,
+  target_node,
+  map_children,
+  size,
+}
 use syntax.number.{nodes, parameter_indices}
 use syntax.program.{modules_of, Package, PackageModule}
 use storage.files.{SourcePackage, SourceModule}
@@ -396,7 +404,7 @@ fn steps_of(call, replacement: Expression, made: Builder, ends: []usize) -> []St
     mut counts.insert(key: argument.parameter, value: size(ArgumentNode(argument)))
   }
   mut moves: []Move = []
-  mut from := size(TargetNode(target))
+  mut from := size(target_node(target))
   for argument in arguments {
     count := counts.get(argument.parameter) or 0
     mut to: usize = 0

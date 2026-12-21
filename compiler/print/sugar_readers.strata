@@ -63,7 +63,7 @@ use syntax.walk.{
   StatementNode,
   ArmNode,
   ParameterNode,
-  TargetNode,
+  target_node,
   ArgumentNode,
   FieldValueNode,
   size,
@@ -321,7 +321,7 @@ pub fn argument_values(target: Target, arguments: []Argument, start: usize) -> [
 
 /// The index of the first node of a call's arguments: the one after its target's nodes, the call's first node being `start`.
 fn arguments_start(target: Target, start: usize) -> usize {
-  start + size(TargetNode(target))
+  start + size(target_node(target))
 }
 
 /// The values of a record literal's fields, placed, its first field's first node being `start`.

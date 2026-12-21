@@ -1,6 +1,8 @@
 //! The stored tree's nodes, their children in the order of SPEC.md section 3, and the one map over them. Every pass reads and changes trees through `children` and `map_children`.
 
 use syntax.tree.{
+  Id,
+  NodeIndex,
   Module,
   Definition,
   Expression,
@@ -130,7 +132,11 @@ pub type Node =
   | SelectArmNode(SelectArm)
   | RaceArmNode(RaceArm)
   | ClauseNode(Clause)
-  | TargetNode(Target)
+  /// A call's target, one member for each kind of `Target`: no member holds the sum `Target` itself, so a `Node` is held in place (SPEC.md 10.2).
+  | StaticTargetNode { pub definition: Id, pub written_as: Id? }
+  | BoundTargetNode { pub type_parameter: NodeIndex, pub method: Id }
+  | DynamicTargetNode { pub method: Id }
+  | ValueTargetNode(Expression)
   | ArgumentNode(Argument)
   | FieldValueNode(FieldValue)
   | ArmGeneratorNode(ArmGenerator)
@@ -398,11 +404,10 @@ law map_identity(_node: Node)
           },
         }
       },
-      TargetNode(target) => {
-        match target {
-          _ => simplify by through_identity, through_all_identity, through_optional_identity,
-        }
-      },
+      StaticTargetNode { .. } => simplify,
+      BoundTargetNode { .. } => simplify,
+      DynamicTargetNode { .. } => simplify,
+      ValueTargetNode(function) => simplify by through_identity, through_all_identity, through_optional_identity,
       ArgumentNode(argument) => {
         match argument {
           _ => simplify by through_identity, through_all_identity, through_optional_identity,
@@ -465,7 +470,10 @@ pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
     SelectArmNode(select_arm) => SelectArmNode(map_select_arm(select_arm, change: rewrite)),
     RaceArmNode(race_arm) => RaceArmNode(map_race_arm(race_arm, change: rewrite)),
     ClauseNode(clause) => ClauseNode(map_clause(clause, change: rewrite)),
-    TargetNode(target) => TargetNode(map_target(target, change: rewrite)),
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } => node,
+    ValueTargetNode(function) => target_node(
+      target: map_target(target: Value { function }, change: rewrite),
+    ),
     ArgumentNode(argument) => ArgumentNode(map_argument(argument, change: rewrite)),
     FieldValueNode(field_value) => FieldValueNode(map_field_value(field_value, change: rewrite)),
     ArmGeneratorNode(arm_generator) => ArmGeneratorNode(
@@ -1082,6 +1090,93 @@ pub fn children(_node: Node) -> []Node {
   found
 }
 
+/// The node of a call's target.
+pub fn target_node(target: Target) -> Node {
+  match target {
+    Static { definition, written_as } => StaticTargetNode { definition, written_as },
+    Bound { type_parameter, method } => BoundTargetNode { type_parameter, method },
+    Dynamic { method } => DynamicTargetNode { method },
+    Value { function } => ValueTargetNode(function),
+  }
+}
+
+/// The call target a node is, when it is one.
+pub fn node_target(_node: Node) -> Target? {
+  match _node {
+    StaticTargetNode { definition, written_as } => Static { definition, written_as },
+    BoundTargetNode { type_parameter, method } => Bound { type_parameter, method },
+    DynamicTargetNode { method } => Dynamic { method },
+    ValueTargetNode(function) => Value { function },
+    _ => None,
+  }
+}
+
+/// Whether a node is a record that holds nodes of a parent: a call's target or argument, a field value, an arm generator, a field pattern, a calculation step, a model's declaration or value, or a law's proof.
+pub fn is_holder(_node: Node) -> Bool {
+  match _node {
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } | ValueTargetNode(_) | ArgumentNode(_) | FieldValueNode(_) | ArmGeneratorNode(_) | FieldPatternNode(_) | CalcStepNode(_) | ModelDeclarationNode(_) | ModelValueNode(_) | LawProofNode(_) => true,
+    _ => false,
+  }
+}
+
+/// A node's children with each holder (`is_holder`) given as its own children: for a walk that looks only at expressions, patterns, statements and definitions.
+pub fn inner_children(_node: Node) -> []Node {
+  mut found: []Node = []
+  push_inner_children(_node, into: mut found)
+  found
+}
+
+/// Appends a node's `inner_children`, in order, to `into`.
+pub fn push_inner_children(_node: Node, mut into: []Node) {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => {
+        match target {
+          Value { function } => mut into.push(ExpressionNode(function)),
+          _ => (),
+        }
+        for argument in arguments {
+          mut into.push(ExpressionNode(argument.value))
+        }
+        return
+      },
+      RecordLiteral { base, fields } => {
+        push_optional(item: base, mut into)
+        for field in fields {
+          mut into.push(ExpressionNode(field.value))
+        }
+        return
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  start := into.len()
+  push_children(_node, mut into)
+  mut holders: usize = 0
+  for at in start..into.len() {
+    if is_holder(into.item(at)) {
+      holders += 1
+    }
+  }
+  if holders == 0 {
+    return
+  }
+  mut direct: []Node = list_with_room(room: into.len() - start)
+  while into.len() > start {
+    last := mut into.pop() or break
+    mut direct.push(last)
+  }
+  for at in 0..direct.len() {
+    child := direct.item(direct.len() - 1 - at)
+    if is_holder(child) {
+      push_children(child, mut into)
+    } else {
+      mut into.push(child)
+    }
+  }
+}
+
 /// Appends a node's `children`, in order, to `into`: the children with no list of their own.
 pub fn push_children(_node: Node, mut into: []Node) {
   match _node {
@@ -1124,10 +1219,8 @@ pub fn push_children(_node: Node, mut into: []Node) {
       Decreases { measures } => push_nodes(items: measures, mut into),
       Modifies { places } => push_nodes(items: places, mut into),
     },
-    TargetNode(target) => match target {
-      Value { function } => mut into.push(ExpressionNode(function)),
-      Static { .. } | Bound { .. } | Dynamic { .. } => (),
-    },
+    ValueTargetNode(function) => mut into.push(ExpressionNode(function)),
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } => (),
     ArgumentNode(argument) => mut into.push(ExpressionNode(argument.value)),
     FieldValueNode(field_value) => mut into.push(ExpressionNode(field_value.value)),
     ArmGeneratorNode(generator) => {
@@ -1236,7 +1329,7 @@ fn expression_children(_expression: Expression) -> []Node {
 fn push_expression_children(_expression: Expression, mut into: []Node) {
   match _expression.form {
     Call { target, arguments } => {
-      mut into.push(TargetNode(target))
+      mut into.push(target_node(target))
       push_nodes(items: arguments, mut into)
     },
     Lambda { parameters, body } => {
@@ -1424,7 +1517,7 @@ pub fn kind(_node: Node) -> Int where 0 <= it <= 19 {
     SelectArmNode(_) => 8,
     RaceArmNode(_) => 9,
     ClauseNode(_) => 10,
-    TargetNode(_) => 11,
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } | ValueTargetNode(_) => 11,
     ArgumentNode(_) => 12,
     FieldValueNode(_) => 13,
     ArmGeneratorNode(_) => 14,
@@ -1444,17 +1537,9 @@ law children_smaller(node, child: Node)
 /// The expressions directly under an expression, those inside its call's target, its arguments, its fields, its generator and its steps included.
 pub fn expressions_under(_expression: Expression) -> []Expression {
   mut found: []Expression = []
-  for child in children(ExpressionNode(_expression)) {
+  for child in inner_children(ExpressionNode(_expression)) {
     match child {
       ExpressionNode(operand) => mut found.push(operand),
-      TargetNode(_) | ArgumentNode(_) | FieldValueNode(_) | ArmGeneratorNode(_) | CalcStepNode(_) => {
-        for part in children(child) {
-          match part {
-            ExpressionNode(operand) => mut found.push(operand),
-            _ => {},
-          }
-        }
-      },
       _ => {},
     }
   }
@@ -1691,13 +1776,10 @@ impl Child for Target {
     change.target(self)
   }
   fn node(self) -> Node {
-    TargetNode(self)
+    target_node(target: self)
   }
   fn or_from(self, _node: Node) -> Target {
-    match _node {
-      TargetNode(found) => found,
-      _ => self,
-    }
+    node_target(_node) or self
   }
 }
 

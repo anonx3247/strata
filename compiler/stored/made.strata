@@ -11,7 +11,7 @@ use syntax.tree.{
   If,
   Block,
 }
-use syntax.walk.{Node, DefinitionNode, ExpressionNode, children, expressions_under}
+use syntax.walk.{Node, DefinitionNode, ExpressionNode, inner_children, expressions_under}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members, module_at}
 use stored.identity.identity_of
 use stored.evaluate.{made_type, is_type_function_value, Unevaluated}
@@ -114,7 +114,7 @@ fn applications_in(index: Index, node: Node, mut found: []Expression) {
     },
     _ => (),
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     applications_in(index, node: child, mut found)
   }
 }
@@ -133,7 +133,7 @@ pub fn open_applications_in(index: Index, node: Node, mut found: []Expression) {
     },
     _ => (),
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     open_applications_in(index, node: child, mut found)
   }
 }
@@ -283,7 +283,7 @@ fn written_field_type(index: Index, node: Node) -> Expression? {
     },
     _ => {},
   }
-  for child in children(node) {
+  for child in inner_children(node) {
     match written_field_type(index, node: child) {
       Some(found) => return found,
       None => {},

@@ -37,7 +37,15 @@ use syntax.tree.{
   TupleElement,
   TypeApplication,
 }
-use syntax.walk.{DefinitionNode, ExpressionNode, Node, PatternNode, StatementNode, children, size}
+use syntax.walk.{
+  DefinitionNode,
+  ExpressionNode,
+  Node,
+  PatternNode,
+  StatementNode,
+  inner_children,
+  size,
+}
 use typecheck.meanings.{Meanings, RecordShape, function_meaning, type_meaning}
 use typecheck.type_forms.{holds_generic, Types}
 
@@ -532,7 +540,7 @@ fn mentions(carriers: Set[usize], node: Node) -> Bool {
     },
     _ => (),
   }
-  children(node).any(child -> mentions(carriers, node: child))
+  inner_children(node).any(child -> mentions(carriers, node: child))
 }
 
 /// Whether the value of the variable bound at `binder` in the function `function` reaches a task (SPEC.md 10.5): a `spawn` or a `race` reads a name given it, a call keeps it, or the function returns, moves or stores it outside its body. A function with no stored definition counts as giving it.
