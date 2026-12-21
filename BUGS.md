@@ -65,8 +65,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
-- [ ] **a row bound from a table of a field loop is freed twice.** In `core/flat.strata` `references`, `row := table.get(self.tables)[row_place]` (`table` a field of `Tables[T, Kept]` in a field loop) and then `f.get(row)` for each of the row's fields panics "a block is used after it was freed" in `strata$release<record(…List u32…, …List u32…)>` for a node of two `u32` fields. The same reads written without the binding, `f.get(table.get(self.tables)[row_place])`, work.
-  Where: lowering, counting of a value read through `Field.get` and an index and then bound. Source: store-flat (flat-references). Confidence: sure (examples/run/flat_references, main 1fc0fcb02, 2026-12-17).
 - [ ] **the accepted sample `duties` is refused.** `elaborate_samples/accepted/duties.strata` line 83: "`checksum` keeps its parameter `_buffer` (it stores, sends, returns or moves it): write `move other` to give `other` away", so `the_accepted_samples_elaborate` and `the_round_trip_laws_hold_for_the_accepted_samples` (`strata test compiler accepted --integration`) fail.
   Where: the keeps-its-parameter check in elaborate, or the sample. Source: front-end profiling. Confidence: sure (main 4221d79a6, 2026-12-17).
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.
@@ -85,6 +83,10 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Printer
 
+- [ ] **the printer can't reprint a record pattern on a made member.** `strata fmt` on examples/run/made_member_after_record_arm refuses `Number { value } => value` ("the pattern leaves fields out", "no `value` is in scope"): `Number` is a member `Shown[s64]` makes.
+  Where: the printer's world (`print/world.strata`), which does not resolve made members in patterns. Source: flat-speed (#1899). Confidence: sure (2026-12-21).
+- [ ] **the printer drops the type arguments of a generic call whose arguments don't name them.** `match of_columns[Chain, Never](columns) { Ok(tree) => …, Err(_) => … }` (in a module that declares `Chain`) is refused by `strata fmt`: "the printer's text of this package does not check … write the type here: it could not be inferred". `of_columns`'s `T` and `Kept` appear only in its result. The workaround is an annotated binding: `read: Result[Flat[Chain, Never], ColumnsRefused] = of_columns(columns)`.
+  Where: the printer, which reprints a call from the elaborated tree without its explicit type arguments. Source: flat-speed (#1899). Confidence: sure (2026-12-21).
 - [ ] **`strata fmt` moves a `//` comment that stands between two definitions.** With a package whose `main.strata` is
 
   ```strata

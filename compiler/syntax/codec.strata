@@ -503,7 +503,7 @@ derived impl[T: Sum] TreeEncode for T {
           },
           BuiltinKind => self.encode(mut writer),
           AtomKind => (),
-          WrapperKind => (),
+          WrapperKind { .. } => (),
         }
       } for (i, m) in T.members.enumerate(),
     }
@@ -515,7 +515,7 @@ derived impl[T: Sum] TreeDecode for T {
     match take_place(mut reader)! {
       i => match m.kind {
         AtomKind => m,
-        WrapperKind => m(TreeDecode.decode(mut reader)!),
+        WrapperKind { .. } => m(TreeDecode.decode(mut reader)!),
         RecordKind { fields } => m { f: TreeDecode.decode(mut reader)! for f in fields },
         BuiltinKind => TreeDecode.decode(mut reader)!,
       } for (i, m) in T.members.enumerate(),

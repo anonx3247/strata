@@ -14,7 +14,7 @@ use syntax.tree.{
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, inner_children, expressions_under}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members, module_at}
 use stored.identity.identity_of
-use stored.evaluate.{made_type, is_type_function_value, Unevaluated}
+use stored.evaluate.{Evaluated, made_type_once, is_type_function_value, Unevaluated}
 use syntax.tree.{TypeDefinition, path_of}
 
 /// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
@@ -38,9 +38,11 @@ pub type Unmade = { pub applied: Expression, pub reason: Unevaluated }
 /// The index with the types made by the applications in `pending` and by those in the types they make, each computed once; an application naming a type parameter is skipped, one that can't be made goes to `unmade`.
 pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade) -> Index {
   mut made := index
+  mut evaluated := Evaluated { made: made.made_on_the_way }
+  made.made_on_the_way = Dict {}
   mut pending := applications
   while pending.len() > 0 {
-    applied := mut pending.pop() or { return made }
+    applied := mut pending.pop() or break
     known := identity_of(applied)
     if made.made.contains(known) || !is_closed(type_: applied) {
       continue
@@ -57,7 +59,7 @@ pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade)
       TypeApplication { arguments, .. } => arguments,
       _ => [],
     }
-    match made_type(index: made, function, arguments) {
+    match made_type_once(index: made, function, arguments, mut evaluated) {
       Ok(type_) => {
         match type_ {
           MadeRecord(fields) => {
@@ -75,6 +77,14 @@ pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade)
               for field in member.fields or [] {
                 applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
               }
+              match member.payload {
+                Some(inner) => applications_in(
+                  index: made,
+                  node:  ExpressionNode(inner),
+                  found: mut pending,
+                ),
+                None => (),
+              }
             }
             add_made_members(index: mut made, function, made: made_members)
           },
@@ -86,6 +96,7 @@ pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade)
       },
     }
   }
+  made.made_on_the_way = evaluated.made
   made
 }
 
