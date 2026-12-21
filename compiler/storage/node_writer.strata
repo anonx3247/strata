@@ -974,9 +974,6 @@ fn write_statement(mut writer: Writer, statement: Statement) {
     Unfold { functions } => {
       put(mut writer, value: tag)
       put(mut writer, value: functions.len())
-      for function in functions {
-        put_key(mut writer, key: function)
-      }
     },
     Witness { .. } => put(mut writer, value: tag),
     Assume { condition } => {

@@ -502,7 +502,7 @@ type Statement =
   | Evaluate { pub value: Expression }
   | Simplify { pub laws: []Expression, pub once_: Bool }
   | Fact { pub law_: Expression }
-  | Unfold { pub functions: []Id }
+  | Unfold { pub functions: []Expression }
   | Witness { pub value: Expression }
   | Assume { pub condition: Expression? }
   | Lemma { pub condition: Expression, pub proof: Expression }

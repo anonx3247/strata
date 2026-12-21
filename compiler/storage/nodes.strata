@@ -21,7 +21,6 @@ use syntax.tree.{
   FieldAccess,
   Named,
   Atom,
-  Unfold,
   NamedPattern,
   Clause,
   Static,
@@ -37,7 +36,6 @@ use syntax.walk.{
   DefinitionNode,
   ExpressionNode,
   PatternNode,
-  StatementNode,
   ParameterNode,
   TypeParameterNode,
   FieldNode,
@@ -87,14 +85,6 @@ pub fn own_keys(_node: Node) -> []Id {
       Global { key } => mut keys.push(key),
       Construct { named, .. } => mut keys.push(named),
       FieldAccess { field, .. } => mut keys.push(field),
-      _ => (),
-    },
-    StatementNode(statement) => match statement {
-      Unfold { functions } => {
-        for function in functions {
-          mut keys.push(function)
-        }
-      },
       _ => (),
     },
     PatternNode(pattern) => match pattern.form {

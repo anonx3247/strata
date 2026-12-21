@@ -2864,8 +2864,19 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       part:  placed(written: used, start),
       place: Place { ...around, proof: false },
     ),
-    Unfold { functions } => Words(
-      "unfold " + join(parts: [written_name(site, key) for key in functions], separator: ", "),
+    Unfold { functions } => Sequence(
+      [
+        Words("unfold "),
+        joined(
+          items:     [operand(
+            site,
+            part:  used,
+            place: Place { ...around, chained: false },
+            limit: 17,
+          ) for used in placed_in_order(items: functions, start)],
+          separator: ", ",
+        ),
+      ],
     ),
     Witness { value } => Sequence(
       [Words("witness "), expression(site, part: placed(written: value, start), place: around)],

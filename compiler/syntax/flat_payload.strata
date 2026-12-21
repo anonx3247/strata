@@ -589,7 +589,7 @@ fn put_statement(mut writer: PayloadWriter, statement: Statement) {
       laws.len().put_field(mut writer)
       once_.put_field(mut writer)
     },
-    Unfold { functions } => functions.put_field(mut writer),
+    Unfold { functions } => functions.len().put_field(mut writer),
     Assume { condition } => (condition is Some(_)).put_field(mut writer),
     Calc { steps, .. } => steps.put_field(mut writer),
     Decide { procedure } => procedure.put_field(mut writer),
@@ -650,8 +650,8 @@ fn take_statement(mut reader: PayloadReader, place: u64) -> Statement ! TreeDeco
     return Fact { law_: taken(mut reader)! }
   }
   if place == 9 {
-    functions := taken(mut reader)!
-    return Unfold { functions }
+    function_count := taken(mut reader)!
+    return Unfold { functions: expressions(mut reader, count: function_count)! }
   }
   if place == 10 {
     return Witness { value: taken(mut reader)! }

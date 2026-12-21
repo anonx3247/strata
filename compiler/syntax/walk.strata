@@ -924,7 +924,7 @@ pub fn map_statement[R: Rewrite](statement: Statement, change: R) -> Statement {
     Evaluate { value } => Evaluate { value: through(change, item: value) },
     Simplify { laws, once_ } => Simplify { laws: through_all(change, items: laws), once_ },
     Fact { law_: used } => Fact { law_: through(change, item: used) },
-    Unfold { functions } => Unfold { functions },
+    Unfold { functions } => Unfold { functions: through_all(change, items: functions) },
     Witness { value } => Witness { value: through(change, item: value) },
     Assume { condition } => Assume { condition: through_optional(change, item: condition) },
     Lemma { condition, proof } => Lemma {
@@ -1394,6 +1394,7 @@ fn push_statement_children(_statement: Statement, mut into: []Node) {
     Debug { value } => mut into.push(ExpressionNode(value)),
     Evaluate { value } => mut into.push(ExpressionNode(value)),
     Simplify { laws, .. } => push_nodes(items: laws, mut into),
+    Unfold { functions } => push_nodes(items: functions, mut into),
     Fact { law_: used } => mut into.push(ExpressionNode(used)),
     Witness { value } => mut into.push(ExpressionNode(value)),
     Assume { condition } => push_optional(item: condition, mut into),
@@ -1405,7 +1406,7 @@ fn push_statement_children(_statement: Statement, mut into: []Node) {
       mut into.push(ExpressionNode(first))
       push_nodes(items: steps, mut into)
     },
-    Unfold { .. } | Decide { .. } => (),
+    Decide { .. } => (),
   }
 }
 

@@ -34,7 +34,6 @@ use syntax.tree.{
   Pattern,
   NamedPattern,
   FieldPattern,
-  Unfold,
   CalcStep,
   Parameter,
   Field,
@@ -44,7 +43,6 @@ use syntax.walk.{
   DefinitionNode,
   ExpressionNode,
   PatternNode,
-  StatementNode,
   ParameterNode,
   FieldNode,
   TargetNode,
@@ -513,10 +511,6 @@ fn rekeyed(
         _ => pattern.form,
       }
       PatternNode(Pattern { type_: rekeyed_type(stored: pattern.type_, types), form })
-    },
-    StatementNode(statement) => match statement {
-      Unfold { functions } => StatementNode(Unfold { functions: new_keys(keys: functions, maps) }),
-      _ => below,
     },
     ParameterNode(parameter) => ParameterNode(
       Parameter {

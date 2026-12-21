@@ -9970,7 +9970,11 @@ fn statement_inside(
     Unfold { functions } => {
       mut names: []String = []
       for function in functions {
-        name := function_added(mut t, key: function)!
+        key := match function.form {
+          Global { key } => key,
+          _ => return unsupported("an `unfold` of a value that is no function"),
+        }
+        name := function_added(mut t, key)!
         mut names.push(name)
       }
       Ok([kernel_steps.Unfold { functions: names }])

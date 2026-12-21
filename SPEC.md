@@ -2234,7 +2234,7 @@ type Statement =
   …
   | Simplify { laws: List[Expression], once_: Bool }
   | Fact { law_: Expression }
-  | Unfold { functions: List[Id] }
+  | Unfold { functions: List[Expression] }  // each a `Global`, a node like the laws of `Simplify`
   | Witness { value: Expression }
   | Assume { condition: Option[Expression] }
   | Lemma { condition: Expression, proof: Expression }
