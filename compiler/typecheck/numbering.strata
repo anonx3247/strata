@@ -32,6 +32,7 @@ use syntax.walk.{
   ModelDeclarationNode,
   ModelValueNode,
   Node,
+  PatternNode,
   Rewrite,
   TargetNode,
   children,
@@ -140,25 +141,38 @@ impl Renumbering {
   fn index(self, _node: NodeIndex) -> NodeIndex {
     node_index(self.place(_node).to_int())
   }
-  /// What a module keeps by node, the definition's nodes from `start` on at their final numbers.
-  pub fn moved[T](self, definition: Id, entries: Dict[NodeKey, T]) -> Dict[NodeKey, T] {
-    if self.placed.len() == 0 {
-      return entries
-    }
-    mut kept: Dict[NodeKey, T] = Dict {}
-    for (key, value) in entries.items() {
-      if key.definition == definition && key.node >= self.start {
-        mut kept.insert(key: NodeKey { ...key, node: self.index(key.node) }, value)
-      } else {
-        mut kept.insert(key, value)
-      }
-    }
-    kept
+  /// The key of the counted node `node` of `definition` at its final number.
+  fn key(self, definition: Id, node: usize) -> NodeKey {
+    NodeKey { definition, node: self.index(node) }
   }
-  /// A node's type, the nodes it names at their final numbers.
+  /// A node's type, the nodes it names at their final numbers: the same value when none of them moves.
   fn typed(self, _type: Expression?) -> Expression? {
     written := _type?
+    if !self.moves_any(node: ExpressionNode(written)) {
+      return written
+    }
     self.expression(written)
+  }
+  /// Whether `node` or a type below it names a node whose number moves.
+  fn moves_any(self, node: Node) -> Bool {
+    moved := match node {
+      ExpressionNode(expression) => match expression.form {
+        Local { binder } => self.place(binder) != binder,
+        KnownType { binder } => self.place(binder) != binder,
+        _ => false,
+      }
+        || match expression.type_ {
+          Some(type_) => self.moves_any(node: ExpressionNode(type_)),
+          None => false,
+        },
+      PatternNode(pattern) => match pattern.type_ {
+        Some(type_) => self.moves_any(node: ExpressionNode(type_)),
+        None => false,
+      },
+      TargetNode(Bound { type_parameter, .. }) => self.place(type_parameter) != type_parameter,
+      _ => false,
+    }
+    moved || children(node).any(child -> self.moves_any(node: child))
   }
 }
 
@@ -234,15 +248,24 @@ pub fn place_made_call(mut state: State, values: []Expression) {
   }
 }
 
-/// Moves what the module keeps by node for the definition at hand to final numbers: its names, docs and comments from `renumbering.start` on, and the binders of its `arc` bounds and `owned` takes from `arcs_from` and `takes_from` on.
+/// Keeps the names, docs and comments of the definition at hand's nodes at their final numbers, and moves the binders of its `arc` bounds and `owned` takes from `arcs_from` and `takes_from` on to theirs.
 pub fn renumber_kept(mut state: State, renumbering: Renumbering, arcs_from, takes_from: usize) {
+  definition := state.definition
+  for (node, name) in state.named_nodes {
+    mut state.local_names.insert(key: renumbering.key(definition, node), value: name)
+  }
+  for (node, lines) in state.documented_nodes {
+    mut state.docs.insert(key: renumbering.key(definition, node), value: lines)
+  }
+  for (node, lines) in state.commented_nodes {
+    mut state.comments.insert(key: renumbering.key(definition, node), value: lines)
+  }
+  state.named_nodes = []
+  state.documented_nodes = []
+  state.commented_nodes = []
   if renumbering.placed.len() == 0 && renumbering.earlier.len() == 0 {
     return
   }
-  definition := state.definition
-  state.local_names = renumbering.moved(definition, entries: state.local_names)
-  state.docs = renumbering.moved(definition, entries: state.docs)
-  state.comments = renumbering.moved(definition, entries: state.comments)
   for at in arcs_from..state.arc_bounds.len() {
     bound := state.arc_bounds[at]
     if bound.definition == definition {

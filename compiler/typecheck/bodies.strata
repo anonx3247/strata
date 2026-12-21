@@ -168,10 +168,10 @@ pub fn test_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
     definition: Definition { id, public: written.public, form },
   )
   renumbering := interface_renumbering(placed: state.placed_records)
+  renumber_kept(mut state, renumbering, arcs_from: 0, takes_from: 0)
   if renumbering.placed.len() == 0 {
     return closed
   }
-  renumber_kept(mut state, renumbering, arcs_from: 0, takes_from: 0)
   renumbering.definition(closed)
 }
 

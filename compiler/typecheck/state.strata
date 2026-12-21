@@ -95,13 +95,17 @@ pub type State = {
   /// While signatures are collected: types are read for what they stand for, and no expression is checked.
   pub signatures_only: Bool,
   /// While a type is read only for what it stands for: no node, name or comment is kept.
-  pub scratch:      Bool,
-  pub next_id:      u32,
-  pub names:        Dict[Id, String],
-  pub local_names:  Dict[NodeKey, String],
-  pub docs:         Dict[NodeKey, []String],
-  pub comments:     Dict[NodeKey, []String],
-  pub member_owner: Dict[Id, Id],
+  pub scratch:     Bool,
+  pub next_id:     u32,
+  pub names:       Dict[Id, String],
+  pub local_names: Dict[NodeKey, String],
+  pub docs:        Dict[NodeKey, []String],
+  pub comments:    Dict[NodeKey, []String],
+  /// The names, docs and comments of the definition at hand's nodes, by their counted numbers: kept in `local_names`, `docs` and `comments` once it is numbered.
+  pub named_nodes:      [](usize, String),
+  pub documented_nodes: [](usize, []String),
+  pub commented_nodes:  [](usize, []String),
+  pub member_owner:     Dict[Id, Id],
   /// The place of the predicate of each refinement written in the module's interfaces, by its position.
   pub predicate_places: Dict[usize, usize],
   /// What the definition at hand stands for, found while its interface is read.
@@ -284,6 +288,9 @@ pub fn state_for(
     local_names: Dict {},
     docs: Dict {},
     comments: Dict {},
+    named_nodes: [],
+    documented_nodes: [],
+    commented_nodes: [],
     member_owner: Dict {},
     predicate_places: Dict {},
     found: [],
@@ -382,6 +389,18 @@ pub fn keep_filled(mut _state: State) {
 pub fn begin_definition(mut _state: State, id: Id) {
   keep_filled(mut _state)
   forget_variables(mut _state.solver)
+  for (node, name) in _state.named_nodes {
+    mut _state.local_names.insert(key: NodeKey { definition: _state.definition, node }, value: name)
+  }
+  for (node, lines) in _state.documented_nodes {
+    mut _state.docs.insert(key: NodeKey { definition: _state.definition, node }, value: lines)
+  }
+  for (node, lines) in _state.commented_nodes {
+    mut _state.comments.insert(key: NodeKey { definition: _state.definition, node }, value: lines)
+  }
+  _state.named_nodes = []
+  _state.documented_nodes = []
+  _state.commented_nodes = []
   _state.definition = id
   _state.next_node = 0
   _state.placed_records = []
@@ -729,8 +748,7 @@ pub fn draw_id(mut _state: State, name: String) -> Id {
 /// Records the name of a node: a binder with no id, or a hole.
 pub fn name_node(mut _state: State, node: usize, name: String) {
   if !_state.scratch && !_state.signatures_only && node < 4294967296 {
-    key := NodeKey { definition: _state.definition, node }
-    mut _state.local_names.insert(key, value: name)
+    mut _state.named_nodes.push((node, name))
   }
 }
 
@@ -739,12 +757,11 @@ pub fn document(mut _state: State, node: usize, doc, comments: []String) {
   if _state.scratch || _state.signatures_only || node >= 4294967296 {
     return
   }
-  key := NodeKey { definition: _state.definition, node }
   if doc.len() > 0 {
-    mut _state.docs.insert(key, value: doc)
+    mut _state.documented_nodes.push((node, doc))
   }
   if comments.len() > 0 {
-    mut _state.comments.insert(key, value: comments)
+    mut _state.commented_nodes.push((node, comments))
   }
 }
 

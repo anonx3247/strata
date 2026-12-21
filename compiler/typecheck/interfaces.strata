@@ -395,10 +395,10 @@ fn finished_definition(
 fn numbered_interface(mut state: State, definition: Definition, jobs: []BodyJob) -> Interface {
   placed := state.placed_records
   renumbering := interface_renumbering(placed)
+  renumber_kept(mut state, renumbering, arcs_from: 0, takes_from: 0)
   numbered := if renumbering.placed.len() == 0 {
     definition
   } else {
-    renumber_kept(mut state, renumbering, arcs_from: 0, takes_from: 0)
     renumbering.definition(definition)
   }
   Interface {

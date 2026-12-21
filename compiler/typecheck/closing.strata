@@ -16,7 +16,6 @@ use syntax.tree.{
   Local,
   NO_MODULE,
   NodeIndex,
-  NodeKey,
   Parameter,
   Pattern,
   RaceArm,
@@ -419,9 +418,18 @@ fn later_writing(mut state: State) -> LaterWriting {
     state.placed_records = [at.to_int()
       |> node_index
       |> writing.place for at in state.placed_records]
-    state.local_names = writing.moved(state, entries: state.local_names)
-    state.docs = writing.moved(state, entries: state.docs)
-    state.comments = writing.moved(state, entries: state.comments)
+    state.named_nodes = [(
+      node.to_int() |> node_index |> writing.place,
+      name,
+    ) for (node, name) in state.named_nodes]
+    state.documented_nodes = [(
+      node.to_int() |> node_index |> writing.place,
+      lines,
+    ) for (node, lines) in state.documented_nodes]
+    state.commented_nodes = [(
+      node.to_int() |> node_index |> writing.place,
+      lines,
+    ) for (node, lines) in state.commented_nodes]
   }
   writing
 }
@@ -436,18 +444,6 @@ impl LaterWriting {
       }
     }
     node_index(node.to_int())
-  }
-  /// What a module keeps by node, the definition's nodes at their new numbers.
-  fn moved[T](self, state: State, entries: Dict[NodeKey, T]) -> Dict[NodeKey, T] {
-    mut kept: Dict[NodeKey, T] = Dict {}
-    for (key, value) in entries.items() {
-      if key.definition == state.definition {
-        mut kept.insert(key: NodeKey { ...key, node: self.place(key.node) }, value)
-      } else {
-        mut kept.insert(key, value)
-      }
-    }
-    kept
   }
   /// A type of a node, the nodes it names at their new numbers.
   fn typed(self, _type: Expression?) -> Expression? {
