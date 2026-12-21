@@ -2,7 +2,8 @@
 
 use collections.{
   member_shape,
-  places_fit,
+  column_count,
+  column_word,
   texts_in,
   integers_in,
   text_in,
@@ -24,7 +25,7 @@ use collections.{
   WORDS_AHEAD,
   push_ahead,
 }
-use runtime.{lent, runtime_load, word_of, value_of}
+use runtime.{lent, owned_here, runtime_load, word_of, value_of}
 
 /// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
@@ -408,7 +409,7 @@ pub fn stored_fields(kind, root, kept: Type) -> []Field {
   } for f in node_fields(kind, root, kept)]
 }
 
-/// A tree of `T` values (SPEC.md 12.13): node `i` is `nodes[i]`, `count` how many there are, beside `nodes` so that a read finds both at once; `words` holds the fields of the nodes of several plain words, as `View` holds them; `texts` and `integers` hold the texts and integers of the nodes in `words`, which hold their places; `kept` holds whole the nodes whose kind holds another counted value; `children` holds the ids list fields name.
+/// A tree of `T` values (SPEC.md 12.13): node `i` is `nodes[i]`, `count` how many there are, beside `nodes` so that a read finds both at once; `words` holds the fields of the nodes of several plain words, as `View` holds them; `texts` and `integers` hold the counts of the texts and integers that the nodes in `words` hold lent; `kept` holds whole the nodes whose kind holds another counted value; `children` holds the ids list fields name.
 pub type Flat[T, Kept] = {
   count:    s64,
   nodes:    []Node,
@@ -503,7 +504,7 @@ pub type Columns = {
 }
 
 /// The texts whose bytes `bytes` holds one after another, each ending at its item of `ends`; none when one ends before the one before it or past `bytes`, or is not UTF-8.
-fn texts_of(bytes: []u8, ends: []u64) -> Option[[]String] {
+fn texts_of(bytes: []u8, ends: []u64) -> ([]String)? {
   mut found: []String = list_with_room(room: ends.len())
   mut start: usize = 0
   for end in ends {
@@ -511,14 +512,16 @@ fn texts_of(bytes: []u8, ends: []u64) -> Option[[]String] {
     if stop < start || stop > bytes.len() {
       return None
     }
-    mut found.push(text_of_bytes(bytes[start..stop]) except { _ => return None })
+    mut found.push(text_of_bytes(bytes[start..stop]) except {
+      _ => return None,
+    })
     start = stop
   }
   found
 }
 
 /// The integers whose decimal texts `bytes` holds, as `texts_of` reads them.
-fn integers_of(bytes: []u8, ends: []u64) -> Option[[]Int] {
+fn integers_of(bytes: []u8, ends: []u64) -> ([]Int)? {
   mut found: []Int = []
   for text in texts_of(bytes, ends)? {
     mut found.push(text.parse_int()?)
@@ -548,9 +551,14 @@ pub type Refusal =
   /// A text is not UTF-8, an integer not a decimal one, or one ends before the one before it or past the bytes.
   | OtherText
 
+/// Whether `word` is a block the running task counts or owns in an arena (`owned_here`), which a column holds for the words that lend it; a static text is none.
+fn counted_block(word: s64) -> Bool {
+  word & 1 == 0 && word >= 1048576 && owned_here(word)
+}
+
 /// The tree `columns` were taken from, in the same layout of `T`'s kinds, after one pass over the nodes: each kind is one of the tree's, laid out as the kind is, its words within `words`, its fields' tags its sums' and its values in their refinements (`value_fits`), its list ranges within `children`, and its children before it. A list with room after its items (`readable`) is kept as it is, a mapped one too; any other is copied.
 pub fn of_columns[T, Kept](columns: Columns) -> Flat[T, Kept] ! ColumnsRefused {
-  tree: Flat[T, Kept] = Flat {
+  mut tree: Flat[T, Kept] = Flat {
     count: word_of(columns.nodes.len()),
     nodes: readable(columns.nodes, ahead: NODES_AHEAD),
     words: readable(columns.words, ahead: WORDS_AHEAD),
@@ -570,6 +578,9 @@ pub fn of_columns[T, Kept](columns: Columns) -> Flat[T, Kept] ! ColumnsRefused {
   mut id: u32 = 0
   for node in columns.nodes {
     mut reason := tree.layout_refusal(node)
+    if reason == Fits {
+      reason = mut tree.columns_placed(node)
+    }
     if reason == Fits {
       reason = tree.references_refusal(id, none)
     }
@@ -605,9 +616,33 @@ impl[T, Kept] Flat[T, Kept] {
     if node.payload < 0 || node.payload > word_of(self.words.len()) - width {
       return WordsPast
     }
-    address := word_of(self.words).wrapping_add(16).wrapping_add(node.payload.wrapping_mul(8))
-    if !places_fit(self.kept, kind, address, word_of(self.texts.len()), word_of(self.integers.len())) {
-      return OtherValue
+    Fits
+  }
+  /// Puts in the words of `node`, laid out as its kind is (`layout_refusal`), the texts and integers at the places they hold, lent from `texts` and `integers`: `OtherValue` when a place is past its column.
+  fn columns_placed(mut self, node: Node) -> Refusal {
+    kind := kind_of(head: node.head)
+    if shape_at(self.kept, kind) == ONE_PAYLOAD {
+      return Fits
+    }
+    for column in 0..2 {
+      bound := if column == 0 {
+        word_of(self.texts.len())
+      } else {
+        word_of(self.integers.len())
+      }
+      for at in 0..column_count(self.kept, kind, column) {
+        place: usize = value_of(node.payload.wrapping_add(column_word(self.kept, kind, column, at)))
+        index := self.words[place]
+        if index < 0 || index >= bound {
+          return OtherValue
+        }
+        item: usize = value_of(index)
+        self.words[place] = if column == 0 {
+          word_of(self.texts[item])
+        } else {
+          word_of(self.integers[item])
+        }
+      }
     }
     Fits
   }
@@ -654,21 +689,51 @@ impl[T, Kept] Flat[T, Kept] {
     if self.kept.len() > 0 {
       return None
     }
+    mut text_places: Dict[s64, s64] = Dict {}
+    mut integer_places: Dict[s64, s64] = Dict {}
     mut text_bytes: []u8 = []
     mut text_ends: []u64 = []
-    for text in self.texts {
-      mut text_bytes.append(text.bytes())
-      mut text_ends.push(u64(text_bytes.len()))
-    }
     mut integer_bytes: []u8 = []
     mut integer_ends: []u64 = []
-    for integer in self.integers {
-      mut integer_bytes.append(f"{integer}".bytes())
-      mut integer_ends.push(u64(integer_bytes.len()))
+    mut words := self.words
+    for node in self.nodes {
+      kind := kind_of(head: node.head)
+      if shape_at(self.kept, kind) != ONE_PAYLOAD {
+        for at in 0..column_count(self.kept, kind, 0) {
+          place: usize = value_of(node.payload.wrapping_add(column_word(self.kept, kind, 0, at)))
+          held := words[place]
+          words[place] = match text_places.get(held) {
+            Some(known) => known,
+            None => {
+              text: String = value_of(held)
+              mut text_bytes.append(text.bytes())
+              mut text_ends.push(u64(text_bytes.len()))
+              added := word_of(text_ends.len()) - 1
+              mut text_places.insert(key: held, value: added)
+              added
+            },
+          }
+        }
+        for at in 0..column_count(self.kept, kind, 1) {
+          place: usize = value_of(node.payload.wrapping_add(column_word(self.kept, kind, 1, at)))
+          held := words[place]
+          words[place] = match integer_places.get(held) {
+            Some(known) => known,
+            None => {
+              integer: Int = value_of(held)
+              mut integer_bytes.append(f"{integer}".bytes())
+              mut integer_ends.push(u64(integer_bytes.len()))
+              added := word_of(integer_ends.len()) - 1
+              mut integer_places.insert(key: held, value: added)
+              added
+            },
+          }
+        }
+      }
     }
     Columns {
       nodes: self.nodes,
-      words: self.words,
+      words,
       children: self.children,
       text_bytes,
       text_ends,
@@ -702,15 +767,19 @@ impl[T, Kept] Flat[T, Kept] {
       Node { head: kind | IN_KEPT, payload: place }
     } else {
       width := shape & 15
-      texts_from := word_of(self.texts.len())
-      integers_from := word_of(self.integers.len())
       for at in 0..texts_in(node) {
-        mut self.texts.push(text_in(node, at))
+        text := text_in(node, at)
+        if counted_block(word: word_of(text)) {
+          mut self.texts.push(text)
+        }
       }
       for at in 0..integers_in(node) {
-        mut self.integers.push(integer_in(node, at))
+        integer := integer_in(node, at)
+        if counted_block(word: word_of(integer)) {
+          mut self.integers.push(integer)
+        }
       }
-      start := add_payload(mut self.words, node, width, texts_from, integers_from)
+      start := add_payload(mut self.words, node, width)
       Node { head: kind | width << 16 | IN_WORDS, payload: start }
     }
   }
@@ -806,7 +875,7 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
         kept_address(self.kept, place)
       }
     }
-    kind_of(head) |> payload_at(fields, self.texts, self.integers) |> lent
+    kind_of(head) |> payload_at(fields) |> lent
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
     former := self.nodes[usize(key)]

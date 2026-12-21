@@ -9219,31 +9219,40 @@ fn lower_payload(
       }
       read_slot(mut f, slot: result)
     },
-    "places_fit" => {
-      one := constant(b: mut f.builder, value: 1)
+    "column_count" | "column_word" => {
+      zero := constant(b: mut f.builder, value: 0)
       if held == 0 {
-        return one
+        return zero
       }
       tag := member_tag_at(mut l, mut f, made_sum: plain, place: second)
-      mut result := one
+      one := constant(b: mut f.builder, value: 1)
+      mut result := zero
       for (wanted, slots) in column_members(mut l, made_sum: plain, held) {
-        mut fits := one
-        for (bound, offsets) in [(fourth, slots.texts), (fifth, slots.integers)] {
-          for offset in offsets {
-            stored := emit_load(b: mut f.builder, gives: Word, address: third, offset: offset - 1)
-            below := emit_compare(
-              b:          mut f.builder,
-              gives:      Bit,
-              comparison: LessUnsigned,
-              left:       stored,
-              right:      bound,
-            )
-            word := emit_bit_word(b: mut f.builder, gives: Word, value: below)
-            fits = operate(mut f, operator: AndBits, left: fits, right: word)
+        mut found := zero
+        for (column, offsets) in [(0, slots.texts), (1, slots.integers)] {
+          mut value := if name == "column_count" {
+            constant(b: mut f.builder, value: offsets.len())
+          } else {
+            zero
           }
+          if name == "column_word" {
+            mut position: usize = 0
+            for offset in offsets {
+              here := constant(b: mut f.builder, value: position)
+              word := constant(b: mut f.builder, value: offset - 1)
+              value = chosen_word(mut f, when: fourth, equals: here, word, otherwise: value)
+              position += 1
+            }
+          }
+          which := if column == 0 {
+            zero
+          } else {
+            one
+          }
+          found = chosen_word(mut f, when: third, equals: which, word: value, otherwise: found)
         }
         expected := constant(b: mut f.builder, value: wanted)
-        result = chosen_word(mut f, when: tag, equals: expected, word: fits, otherwise: result)
+        result = chosen_word(mut f, when: tag, equals: expected, word: found, otherwise: result)
       }
       result
     },
@@ -9344,28 +9353,8 @@ fn lower_payload(
     },
     "payload_store" => {
       address := item_start(mut f, block: second, width: 1, index: third)
-      members := column_members(mut l, made_sum: plain, held)
-      tag := if members.len() > 0 {
-        emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: 0)
-      } else {
-        first
-      }
       for at in 1..held {
-        mut word := emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: at)
-        for (wanted, slots) in members {
-          for (base, offsets) in [(fourth, slots.texts), (fifth, slots.integers)] {
-            mut position: usize = 0
-            for offset in offsets {
-              if offset == at {
-                place := constant(b: mut f.builder, value: position)
-                index := operate(mut f, operator: WrappingAdd, left: base, right: place)
-                expected := constant(b: mut f.builder, value: wanted)
-                word = chosen_word(mut f, when: tag, equals: expected, word: index, otherwise: word)
-              }
-              position += 1
-            }
-          }
-        }
+        word := emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: at)
         _ := emit_store(b: mut f.builder, gives: Nothing, address, offset: at - 1, value: word)
       }
       constant(b: mut f.builder, value: 0)
@@ -9391,44 +9380,14 @@ fn lower_payload(
       if held == 0 {
         return emit_load(b: mut f.builder, gives: Word, address: second, offset: 0)
       }
-      tag := member_tag_at(mut l, mut f, made_sum: plain, place: first)
-      members := column_members(mut l, made_sum: plain, held)
-      mut parts := [tag]
-      for at in 1..held {
+      mut parts := [
+        member_tag_at(mut l, mut f, made_sum: plain, place: first),
+        emit_load(b: mut f.builder, gives: Word, address: second, offset: 0),
+      ]
+      for at in 2..held {
         mut parts.push(emit_load(b: mut f.builder, gives: Word, address: second, offset: at - 1))
       }
-      if members.len() == 0 {
-        return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
-      }
-      mut part_slots: []SlotIndex = []
-      for part in parts {
-        mut part_slots.push(kept(mut f, value: part))
-      }
-      tag_slot := part_slots[0]
-      texts_slot := kept(mut f, value: third)
-      integers_slot := kept(mut f, value: fourth)
-      column_slots := [texts_slot, integers_slot]
-      for (wanted, slots) in members {
-        after := tag_block(mut f, tag_slot, wanted)
-        mut which: usize = 0
-        for offsets in [slots.texts, slots.integers] {
-          for offset in offsets {
-            index := read_slot(mut f, slot: part_slots[offset])
-            column := read_slot(mut f, slot: column_slots[which])
-            item := item_start(mut f, block: column, width: 1, index)
-            loaded := emit_load(b: mut f.builder, gives: Word, address: item, offset: 0)
-            target := part_slots[offset]
-            _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: target, value: loaded)
-          }
-          which += 1
-        }
-        end_tag_block(mut f, after)
-      }
-      mut read: []ValueIndex = []
-      for part in part_slots {
-        mut read.push(read_slot(mut f, slot: part))
-      }
-      emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts: read)
+      emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
     },
   }
 }
@@ -9508,7 +9467,12 @@ fn member_columns(mut l: Lowering, made_sum: Expression, held: usize) -> []Colum
         placed := member_slots(mut l, record: made_sum, member: member.id, types)
         mut position: usize = 0
         for type_ in types {
-          add_column_slot(mut l, mut slots, type_, placed: placed.get(position) or whole_slot(position + 1))
+          add_column_slot(
+            mut l,
+            mut slots,
+            type_,
+            placed: placed.get(position) or whole_slot(position + 1),
+          )
           position += 1
         }
       },
@@ -9519,7 +9483,7 @@ fn member_columns(mut l: Lowering, made_sum: Expression, held: usize) -> []Colum
           add_column_slot(
             mut l,
             mut slots,
-            type_: element,
+            type_:  element,
             placed: placed.get(position) or whole_slot(position + 1),
           )
           position += 1
@@ -9550,10 +9514,7 @@ fn add_column_slot(mut l: Lowering, mut slots: ColumnSlots, type_: Expression, p
 }
 
 /// `word` when the words `when` and `equals` are equal, else `otherwise`, with no branch.
-fn chosen_word(
-  mut f: Frame,
-  when, equals, word, otherwise: ValueIndex,
-) -> ValueIndex {
+fn chosen_word(mut f: Frame, when, equals, word, otherwise: ValueIndex) -> ValueIndex {
   same := emit_compare(b: mut f.builder, gives: Bit, comparison: Equal, left: when, right: equals)
   bit := emit_bit_word(b: mut f.builder, gives: Word, value: same)
   apart := operate(mut f, operator: WrappingSubtract, left: word, right: otherwise)
@@ -9588,7 +9549,11 @@ fn tag_block(mut f: Frame, tag_slot: SlotIndex, wanted: Int) -> BlockIndex {
   bit := emit_compare(b: mut f.builder, gives: Bit, comparison: Equal, left: tag, right: expected)
   here := new_block(mut f.builder)
   after := new_block(mut f.builder)
-  end_block(b: mut f.builder, end: Branch { condition: bit, then: here, otherwise: after }, next: here)
+  end_block(
+    b:    mut f.builder,
+    end:  Branch { condition: bit, then: here, otherwise: after },
+    next: here,
+  )
   after
 }
 
@@ -12774,7 +12739,15 @@ fn lower_call(
           } else if name == "value_fits" {
             fitted := concrete(mut l, type_: subject)
             fits_value(mut l, mut f, given: fitted, value: values.get(0) or ValueIndex(0))
-          } else if ["member_shape", "payload_word", "payload_store", "texts_in", "integers_in", "text_in", "integer_in"].contains(name) {
+          } else if [
+            "member_shape",
+            "payload_word",
+            "payload_store",
+            "texts_in",
+            "integers_in",
+            "text_in",
+            "integer_in",
+          ].contains(name) {
             lower_payload(mut l, mut f, name, made_sum: subject, values)
           } else if [
             "some_in_words",
@@ -12785,7 +12758,7 @@ fn lower_call(
           ].contains(name) {
             made_sum := type_arguments(subject).get(0) or unknown_type()
             lower_payload(mut l, mut f, name, made_sum, values)
-          } else if name == "places_fit" {
+          } else if name == "column_count" || name == "column_word" {
             made_sum := type_arguments(subject).get(0) or unknown_type()
             lower_payload(mut l, mut f, name, made_sum, values)
           } else if ["payload_of_word", "payload_at"].contains(name) {
