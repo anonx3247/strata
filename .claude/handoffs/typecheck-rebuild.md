@@ -8,7 +8,7 @@ PR #1840 (draft, branch `typecheck-rebuild` in the worktree `strata-typecheck`, 
 - Scripts that survive a restart: `target/cmp/` (`cmpdump.py OLD NEW`: definitions by module and id, `flats`, `types` tables and places left out, names compared as sets; `dump.sh PACKAGE`). The session scratchpad gets emptied by restarts.
 
 ## Compared with the old checker (same main, 2026-12-21)
-- core 2204 of 2209 definitions the same; std's own all the same; the compiler: see the PR.
+- core 2204 of 2209 definitions the same; std's own all the same; the compiler 12454 of 12460 (the 6th is difference 4 below, in `kernel.translate.step_way`).
 - Samples: accepted 41 of 42 (`narrowed_by_part`, new: the old one is wrong), refused 208 of 209 (`structural_names_of_one_id`: the old reports one problem twice), with_std 9/9, packages 25/25, examples 250/250.
 - The 5 core differences: `self.live()` in a contract's own `requires` keeps its type's `where it >= 0` (the old dropped it there alone).
 
@@ -22,7 +22,10 @@ PR #1840 (draft, branch `typecheck-rebuild` in the worktree `strata-typecheck`, 
 4. A pattern that takes some values of a member (`Some(Red)`) no longer removes the member when it fails (SPEC.md 6.5 now says so; sample `narrowed_by_part`). The old checker narrowed `c` to `None` after `if c is Some(Red) { return }`.
 
 ## Performance (instructions, `STRATA_SPENT=1 STRATA_CARRIERS=1 STRATA_STORE=off`, check)
-See the PR body table. Left: text names compared in `find_local` (C interns names in the lexer), boxed `Expression` trees with types as trees (the optimizer session moves `Expression.type_` to a type id after this PR: keep the id to Expression conversion in `stored_types` and `state.node_type`), count changes on every shared list.
+Same main (8197eed93), G: core 5.83 -> 1.27, std 3.62 -> 0.74, compiler 42.84 -> 17.23, per line 234K -> 56K (parse 51K). Generated programs: `target/cmp/w`, script `target/cmp/measure.sh`. Left: text names compared in `find_local` (C interns names in the lexer), boxed `Expression` trees with types as trees (the optimizer session moves `Expression.type_` to a type id after this PR: keep the id to Expression conversion in `stored_types` and `state.node_type`), count changes on every shared list.
+
+## Checks done (2026-12-21)
+fmt --check; stages 2 and 3 give the same LLVM text; check.sh `check`, `tests` ok; `packages` fails on arc_never_given and arc_argument_kept_by_none, the LLVM binding on `global_cell`: all three the same with the old checker on main; `examples` in `target/cmp/examples.log`; laws verified by name: none refuted.
 
 ## Next
-Second-stage build, `tools/check.sh check packages examples tests`, `strata verify` of changed laws by name, PR body, then the coordinator merges.
+The coordinator merges #1837, then this. The optimizer session moves `Expression.type_` to a type id on top of it.
