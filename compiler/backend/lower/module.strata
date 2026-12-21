@@ -725,6 +725,8 @@ type Lowering = {
   view_found: []ViewFound = [],
   /// The instances made once for a class of type arguments asked for since the queue was last empty, by name (`request_merged`).
   class_requests: Dict[String, Instance] = Dict {},
+  /// `arguments_text` of each instance of `class_requests`, by its name.
+  class_request_texts: Dict[String, String] = Dict {},
   /// Changed whenever `bindings` or `self_type` change: what was read under one number holds while it stays.
   bindings_version: u64 = 0,
   /// `kind_read` of each type read from the stored trees, by its place, under the bindings numbered `read_kinds_version`.
@@ -5375,12 +5377,16 @@ fn request_merged(mut l: Lowering, instance: Instance) {
     _ := request(mut l, instance)
     return
   }
-  match l.class_requests.get(instance.name) {
-    Some(waiting) => if arguments_text(l, arguments: instance.arguments)
-      < arguments_text(l, arguments: waiting.arguments) {
+  text := arguments_text(l, arguments: instance.arguments)
+  match l.class_request_texts.get(instance.name) {
+    Some(waiting) => if text < waiting {
       mut l.class_requests.insert(key: instance.name, value: instance)
+      mut l.class_request_texts.insert(key: instance.name, value: text)
     },
-    None => mut l.class_requests.insert(key: instance.name, value: instance),
+    None => {
+      mut l.class_requests.insert(key: instance.name, value: instance)
+      mut l.class_request_texts.insert(key: instance.name, value: text)
+    },
   }
 }
 
@@ -20061,6 +20067,7 @@ fn lower_pending(mut _l: Lowering) {
           }
         }
         _l.class_requests = Dict {}
+        _l.class_request_texts = Dict {}
         continue
       }
       match done.recv() {
@@ -20114,6 +20121,7 @@ fn lowering_context(mut _l: Lowering) -> Arc[Lowering] {
     made: Set {},
     view_found: [],
     class_requests: Dict {},
+    class_request_texts: Dict {},
   }
   arc {
     context
