@@ -99,7 +99,6 @@ use typecheck.rewritten.{
   arm_names_or_leaves,
   has_bracket,
   item_matched,
-  nameless_binding,
   place_statements,
   same_written,
   statement_names_or_leaves,
@@ -159,9 +158,7 @@ pub fn block(
           },
           _ => bind,
         }
-        state.lending_back = true
         mut stored.push(next_statement(mut state, written: lent))
-        state.lending_back = false
         for between in at + 1..back + 1 {
           mut stored.push(next_statement(mut state, written: statements.item(between)))
         }
@@ -317,18 +314,6 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
       mutable := match pattern.form {
         WrittenBinding { mutable: is_mutable, .. } => is_mutable,
         _ => false,
-      }
-      lent_index := match value.form {
-        WrittenMarked { mark: written_mark, value: marked } => written_mark == MarkedMutable
-          && marked.form is WrittenBracket { .. },
-        _ => false,
-      }
-      if lent_index && !nameless_binding(pattern) && !state.lending_back {
-        report(
-          mut state,
-          position: value.position,
-          message:  "a `mut` mark stands before a call that changes its receiver, or before an argument",
-        )
       }
       named := value.form is WrittenLambda { .. }
         && pattern.form is WrittenBinding { .. }

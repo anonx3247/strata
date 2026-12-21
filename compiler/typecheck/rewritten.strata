@@ -175,14 +175,6 @@ pub fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpressio
   }
 }
 
-/// Whether a pattern binds a nameless binder, as the blocks of `lending` and `place_statements` do: a name no program can write (it starts with a digit), or the name the printer gives one in core form (`binder_` and its node).
-pub fn nameless_binding(pattern: WrittenPattern) -> Bool {
-  match pattern.form {
-    WrittenBinding { name, .. } => name.starts_with("0") || name.starts_with("binder_"),
-    _ => false,
-  }
-}
-
 /// The element `xs[i]` a receiver `xs[i]` or `xs[i].a.b` is in, the fields of the element: None when there is none or `i` is a range.
 fn lent_element(written: WrittenExpression) -> WrittenExpression? {
   match written.form {

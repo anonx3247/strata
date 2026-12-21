@@ -1,0 +1,29 @@
+//! Items lent out of a list, bound to names: each prints as a form that reads back as the same lend.
+
+/// The item at `i` taken out and bound; `xs[i]` is unknown until set back.
+fn taken(mut xs: []Int, i: usize) -> Int
+  requires i < xs.len() {
+  item := mut xs[i]
+  item
+}
+
+/// A dict's value lent and bound.
+fn taken_by_call(mut values: Dict[Int, Int], key: Int) -> Int
+  requires values.contains(key) {
+  value := mut values[key]
+  value
+}
+
+/// The item taken out, changed and set back: written as a copy, read as a lend.
+fn bumped(mut xs: []Int, i: usize)
+  requires i < xs.len() {
+  mut item := xs[i]
+  item += 1
+  xs[i] = item
+}
+
+/// The item lent as the function's result.
+fn lent_result(mut xs: []Int, i: usize) -> Int
+  requires i < xs.len() {
+  mut xs[i]
+}

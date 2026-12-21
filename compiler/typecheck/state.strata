@@ -157,7 +157,6 @@ pub type State = {
   pub lambda_scopes:     Int,
   pub lambda_spawns:     Bool,
   pub argument_lambda:   Bool,
-  pub lending_back:      Bool,
   pub named_lambda:      Bool,
   pub lambda_spawned:    Bool,
   pub capture_floor:     Int,
@@ -329,7 +328,6 @@ pub fn state_for(
     lambda_scopes: 0,
     lambda_spawns: false,
     argument_lambda: false,
-    lending_back: false,
     named_lambda: false,
     lambda_spawned: false,
     capture_floor: 1000000,
@@ -413,7 +411,6 @@ pub fn begin_definition(mut _state: State, id: Id) {
   _state.lambda_scopes = 0
   _state.lambda_spawns = false
   _state.argument_lambda = false
-  _state.lending_back = false
   _state.named_lambda = false
   _state.lambda_spawned = false
   _state.capture_floor = 1000000

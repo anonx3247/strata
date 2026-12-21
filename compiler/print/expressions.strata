@@ -2488,8 +2488,9 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       mut lines: []Document = []
       mut next := part.start
       mut last_is_expression := false
+      marked := with_written_back(site, statements, start: part.start, place)
       for statement in statements {
-        mut lines.push(statement_form(site, statement, start: next, place))
+        mut lines.push(statement_form(site: marked, statement, start: next, place))
         last_is_expression = match statement {
           Evaluate { value: evaluated } => !printed_as_assignment(
             site,
@@ -2539,6 +2540,49 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
   }
 }
 
+/// `site` with the named binders of lent items (`v := Index.lend(mut xs, key: k)`) that a later statement of the block sets back (`xs[k] = v`): those, and only those, are written `v := xs[k]`, which reads back as the lend.
+fn with_written_back(site: Site, statements: []Statement, start: usize, place: Place) -> Site {
+  mut written_back := site.written_back
+  mut next := start
+  mut at: usize = 0
+  while at < statements.len() {
+    statement := statements.item(at)
+    match statement {
+      Bind { pattern, value } => match pattern.form {
+        Binding { .. } => if local_name(site, index: next) != None {
+          value_part := placed(written: value, start: next + pattern_size(pattern))
+          match read(site, part: value_part, chained: false) {
+            LentIndexed { .. } => {
+              setting := lent_place_text(site, part: value_part, place: inside(place))
+                + " = "
+                + binder_name(site, index: next)
+              mut later := next + statement_size(statement)
+              for after in at + 1..statements.len() {
+                following := statements.item(after)
+                text := render(
+                  document:    statement_form(site, statement: following, start: later, place),
+                  width:       1000000,
+                  indentation: 2,
+                )
+                if text == setting {
+                  mut written_back.insert(next)
+                }
+                later += statement_size(following)
+              }
+            },
+            _ => (),
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+    next += statement_size(statement)
+    at += 1
+  }
+  Site { ...site, written_back }
+}
+
 /// A statement: its comments above it, then its written form.
 /// `site` with the binders `given` binds, whose nodes start at `start`, printed as their values; and the index past them.
 fn with_inlined(site: Site, given: []Statement, start: usize) -> (Site, usize) {
@@ -2585,7 +2629,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           } else {
             ""
           }
-          if local_name(site, index: start) != None {
+          if local_name(site, index: start) != None && site.written_back.contains(start) {
             match read(site, part: value_part, chained: false) {
               LentIndexed { base, keys } => return Sequence(
                 [
