@@ -643,7 +643,7 @@ type WriteBack = { place: Expression, slot: SlotIndex }
 /// The state of lowering a program, and of the definition being walked: its module, its id, the next node's index, and what its type parameters are.
 type Lowering = {
   index: Index,
-  /// Whether lowering the instance read more than its own definition and the program's interfaces: it evaluated code while compiling, or made a type a type function makes.
+  /// Whether lowering the instance read more than its own definition and the program's interfaces: it evaluated code while compiling, made a type a type function makes, or read the hash of every definition.
   reads_bodies: Bool = false,
   /// The instances lowered by an earlier build that this one may take as they are (`KeptLowering`).
   kept: KeptLowering = KeptLowering {},
@@ -13970,6 +13970,7 @@ fn lower_primitive(
 ) -> ValueIndex {
   first := values.get(0) or ValueIndex(0)
   if name == "definitions_hash" {
+    l.reads_bodies = true
     hash := l.packages_hash
     return text_address(mut l, mut f, text: hash)
   }
@@ -20793,7 +20794,7 @@ fn lower_indexed(
       None => Set {},
     },
   )
-  l.kept = lowering_kept(kept, packages_hash, boxed, tagged)
+  l.kept = lowering_kept(kept, boxed, tagged)
   entry := request_function(mut l, key, home, arguments: [])
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   options := options_routine(mut l, home)
@@ -20902,17 +20903,12 @@ fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool =
   )
 }
 
-/// `kept` with its key taken over what lowering adds to the build's settings: the packages' hash `core.build.definitions_hash` gives, and the types held boxed and tagged.
-fn lowering_kept(
-  kept: KeptLowering,
-  packages_hash: String,
-  boxed: Set[String],
-  tagged: Set[Id],
-) -> KeptLowering {
+/// `kept` with its key taken over what lowering adds to the build's settings: the types held boxed and tagged.
+fn lowering_kept(kept: KeptLowering, boxed: Set[String], tagged: Set[Id]) -> KeptLowering {
   if kept.key == "" {
     return kept
   }
-  written := [kept.key, packages_hash]
+  written := [kept.key]
     + boxed.to_list().sorted()
     + [f"{key.module_id} {key.id}" for key in tagged.to_list()].sorted()
   KeptLowering { ...kept, key: hexadecimal(sha256(join(parts: written, separator: "\n").bytes())) }
