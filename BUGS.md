@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **`x: s64 = -9223372036854775808` panics with an overflow.** The checker reads `-` and the literal together and accepts it (SPEC 3.4), but the program computes `Neg.neg` of 9223372036854775808 in `s64`, which overflows at run time. `-9223372036854775807` works.
+  Where: compiler lowering of a negated integer literal (fold `-` of a literal into one constant of the expected type). Source: #1914. Confidence: sure (reproduced with main 169e66a99 and the #1914 branch, 2026-12-21).
+
 - [ ] **a vector taken out of a tuple by a pattern is read as one word.** `(n, v) := pair` with `pair: (Int, Vector[s64, 4])` binds `v` from a load of the element's slot, as a word or a wide integer, not in the vector's own type; `pair.1` reads it whole (`load_element`).
   Where: compiler lowering of tuple patterns (`element_slots` users other than `load_element`). Source: vector-payloads PR (#1904). Confidence: likely (found reading the code, not run).
 
