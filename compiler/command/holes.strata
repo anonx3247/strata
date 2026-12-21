@@ -5,7 +5,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{Id, NodeKey, Definition, Expression, Hole, Conflict, Binding, Bind}
+use syntax.tree.{Id, NodeKey, Definition, Expression, Hole, Conflict, Binding, Bind, type_tree}
 use syntax.program.{Package, PackageModule}
 use syntax.walk.{Node, children, size, ExpressionNode, PatternNode, StatementNode, ParameterNode}
 use syntax.number.nodes
@@ -47,7 +47,7 @@ type Met = { node: usize, in_scope: []Binder }
 /// The binders a node gives the nodes after it in the same parent: a
 /// parameter, the names a pattern binds, the names a `Bind` binds. `first`
 /// is the node's first index.
-fn binders_of(node: Node, first: usize, mut found: []Binder) {
+fn binders_of(types: []Expression, node: Node, first: usize, mut found: []Binder) {
   match node {
     ParameterNode(parameter) => mut found.push(
       Binder { node: first + size(node) - 1, type_: parameter.type_, named: parameter.id },
@@ -55,21 +55,21 @@ fn binders_of(node: Node, first: usize, mut found: []Binder) {
     PatternNode(pattern) => {
       match pattern.form {
         Binding { .. } => mut found.push(
-          Binder { node: first + size(node) - 1, type_: pattern.type_, named: None },
+          Binder { node: first + size(node) - 1, type_: type_tree(types, place: pattern.type_), named: None },
         ),
         _ => (),
       }
       mut next := first
       for child in children(node) {
         match child {
-          PatternNode(_) => binders_of(node: child, first: next, mut found),
+          PatternNode(_) => binders_of(types, node: child, first: next, mut found),
           _ => (),
         }
         next += size(child)
       }
     },
     StatementNode(statement) => match statement {
-      Bind { pattern, .. } => binders_of(node: PatternNode(pattern), first, mut found),
+      Bind { pattern, .. } => binders_of(types, node: PatternNode(pattern), first, mut found),
       _ => (),
     },
     _ => (),
@@ -81,7 +81,7 @@ fn binders_of(node: Node, first: usize, mut found: []Binder) {
 /// child sees the binders of the children before it: a block's later
 /// statements see a `Bind`'s names, an arm's value its pattern's, a
 /// lambda's body its parameters, a `for`'s body its pattern's.
-fn walk_scope(node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
+fn walk_scope(types: []Expression, node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Hole { .. } => mut met.push(Met { node: first + size(node) - 1, in_scope }),
@@ -97,9 +97,9 @@ fn walk_scope(node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
   mut visible := in_scope
   mut next := first
   for child in children(node) {
-    walk_scope(node: child, first: next, in_scope: visible, mut met)
+    walk_scope(types, node: child, first: next, in_scope: visible, mut met)
     if !binds {
-      binders_of(node: child, first: next, found: mut visible)
+      binders_of(types, node: child, first: next, found: mut visible)
     }
     next += size(child)
   }
@@ -177,6 +177,7 @@ fn holes_of(
         }
         match interface.body {
           Some(body) => walk_scope(
+            types: member.types,
             node:  ExpressionNode(body),
             first: layout.body,
             in_scope,
@@ -224,7 +225,7 @@ fn holes_of(
                 NodeKey { definition: definition.id, node: index },
               ) or "",
               choices: choices.len(),
-              goal: shown_type(world, type_: expression.type_),
+              goal: shown_type(world, type_: type_tree(types: member.types, place: expression.type_)),
               in_scope,
               interface: interface_text,
             },
