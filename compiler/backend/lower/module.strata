@@ -132,7 +132,16 @@ use stored.build_types.{
 use interning.table.{NodeId, empty_table, no_facts}
 use storage.hashes.definitions_hash
 use bytes.sha256.{hexadecimal, sha256}
-use syntax.codec.{TreeEncode, TreeDecode, TreeWriter, TreeReader, TreeDecodeError}
+use bytes.read_count
+use syntax.codec.{
+  TreeEncode,
+  TreeDecode,
+  TreeWriter,
+  TreeReader,
+  TreeDecodeError,
+  put_number,
+  put_bytes,
+}
 use syntax.computed.computed_by
 use syntax.walk.{
   Node,
@@ -20237,7 +20246,14 @@ fn lower_apart(
     return (found, index)
   }
   mut l := Lowering { ...context, index, reads_bodies: false, batch: carried }
+  batch_noted := l.batch.noted
+  if entry_key is Some(_) {
+    kept_apart(mut l)
+  }
   lower_instance(mut l, instance)
+  if entry_key is Some(_) {
+    l.batch.noted = l.batch.noted.union(batch_noted)
+  }
   carried = l.batch
   mut lowered := InstanceLowered {
     name: instance.name,
@@ -20259,7 +20275,8 @@ fn lower_apart(
       lowered.kept = Some(KeptEntry { module: module_text(instance.home.module), key, bytes })
       match taken {
         Some(found) => match found.kept {
-          Some(earlier) => if earlier.bytes != bytes {
+          Some(_) => if kept_bytes(lowered: found, leaves_out_types: true)
+            != kept_bytes(lowered, leaves_out_types: true) {
             report(
               mut l,
               message: f"the kept lowering of {instance.name} differs from lowering it again",
@@ -20276,6 +20293,15 @@ fn lower_apart(
   (lowered, l.index)
 }
 
+/// Forgets what was noted before this instance, so that what lowering it adds does not hang on what was lowered before it: an instance kept is lowered the same in any build.
+fn kept_apart(mut l: Lowering) {
+  l.types_seen = Set {}
+  l.read_noted = Set {}
+  l.earlier = Earlier { kinds: Dict {}, released: Dict {} }
+  l.answers.noted = Set {}
+  l.batch.noted = Set {}
+}
+
 /// What a build may take from the lowering an earlier build kept (SPEC.md 4.5): `key`, the hash of what every instance's lowering reads but its own module (the compiler, the build's settings and the program's interfaces); `modules`, the hash of each module's text by its path (`module_text`); `entries`, the kept instances by their key (`kept_key`). With `checks`, a kept instance is lowered again all the same, and a difference is a problem.
 pub type KeptLowering = {
   pub key:     String = "",
@@ -20287,18 +20313,31 @@ pub type KeptLowering = {
 /// A kept instance: its module's path, its key and its bytes (`kept_bytes`).
 type KeptEntry = { module: String, key: String, bytes: []u8 }
 
-/// An instance as kept: its home by its module's path, its definition's key and its method.
+/// An instance as kept: its home by its module's path, its definition's key and its method; a definition lowering made (of no module) is kept whole.
 derive TreeEncode, TreeDecode for
 type KeptInstance = {
   name:      String,
   module:    ModulePath,
   top:       Id,
+  made_top:  Definition?,
   method:    usize,
   arguments: []Expression,
   kind:      InstanceKind,
-  known:     Dict[usize, KnownValue],
-  views:     Set[usize],
+  known:     []KeptKnown,
+  views:     []usize,
 }
+
+/// A value an instance knows for a parameter, as kept.
+derive TreeEncode, TreeDecode for
+type KeptKnown = { parameter: usize, value: KnownValue }
+
+/// A kind lowering found for a type, as kept.
+derive TreeEncode, TreeDecode for
+type KeptKind = { identity: TypeIdentity, kind: Kind }
+
+/// A release lowering made for a type, as kept.
+derive TreeEncode, TreeDecode for
+type KeptRelease = { name: String, release: Expression }
 
 /// What a kept instance adds to the program, as `InstanceLowered` holds it, the instances it asks for kept as `KeptInstance`s.
 derive TreeEncode, TreeDecode for
@@ -20309,10 +20348,10 @@ type KeptLowered = {
   foreign:    []ForeignFunction,
   pending:    []KeptInstance,
   problems:   []Problem,
-  kinds:      Dict[TypeIdentity, Kind],
-  released:   Dict[String, Expression],
-  confused:   Set[String],
-  needs_tag:  Set[Id],
+  kinds:      []KeptKind,
+  released:   []KeptRelease,
+  confused:   []String,
+  needs_tag:  []Id,
   view_found: []ViewFound,
 }
 
@@ -20322,7 +20361,7 @@ fn kept_key(l: Lowering, instance: Instance) -> String? {
     return None
   }
   module := l.kept.modules.get(module_text(instance.home.module))?
-  written := encoded(value: kept_instance(instance))
+  written := encoded(leaves_out_types: true, value: kept_instance(instance))
   hexadecimal(sha256((l.kept.key + "\n" + module + "\n").bytes() + written))
 }
 
@@ -20332,17 +20371,28 @@ fn kept_instance(instance: Instance) -> KeptInstance {
     name: instance.name,
     module: instance.home.module,
     top: instance.home.top.id,
+    made_top: if instance.home.top.id.module_id == NO_MODULE {
+      instance.home.top
+    } else {
+      None
+    },
     method: instance.home.method,
     arguments: instance.arguments,
     kind: instance.kind,
-    known: instance.known,
-    views: instance.views,
+    known: [KeptKnown {
+      parameter,
+      value,
+    } for (parameter, value) in instance.known.items()].sorted_by(
+      (left, right) -> left.parameter < right.parameter,
+    ),
+    views: instance.views.to_list().sorted(),
   }
 }
 
-/// The bytes a lowered instance is kept as.
-fn kept_bytes(lowered: InstanceLowered) -> []u8 {
+/// The bytes a lowered instance is kept as; with `leaves_out_types`, for comparing.
+fn kept_bytes(lowered: InstanceLowered, leaves_out_types: Bool = false) -> []u8 {
   encoded(
+    leaves_out_types,
     value: KeptLowered {
       routines: lowered.routines,
       texts: lowered.texts,
@@ -20350,10 +20400,21 @@ fn kept_bytes(lowered: InstanceLowered) -> []u8 {
       foreign: lowered.foreign,
       pending: [kept_instance(instance) for instance in lowered.pending],
       problems: lowered.problems,
-      kinds: lowered.kinds,
-      released: lowered.released,
-      confused: lowered.confused,
-      needs_tag: lowered.needs_tag,
+      kinds: [KeptKind { identity, kind } for (identity, kind) in lowered.kinds.items()].sorted_by(
+        (left, right) -> hexadecimal(encoded(value: left.identity))
+          < hexadecimal(encoded(value: right.identity)),
+      ),
+      released: [KeptRelease {
+        name,
+        release,
+      } for (name, release) in lowered.released.items()].sorted_by(
+        (left, right) -> left.name < right.name,
+      ),
+      confused: lowered.confused.to_list().sorted(),
+      needs_tag: lowered.needs_tag.to_list().sorted_by(
+        (left, right) -> left.module_id < right.module_id
+          || left.module_id == right.module_id && left.id < right.id,
+      ),
       view_found: lowered.view_found,
     },
   )
@@ -20375,10 +20436,10 @@ fn kept_lowered_of(index: Index, entry: KeptEntry, name: String) -> InstanceLowe
     foreign: kept.foreign,
     pending,
     problems: kept.problems,
-    kinds: kept.kinds,
-    released: kept.released,
-    confused: kept.confused,
-    needs_tag: kept.needs_tag,
+    kinds: Dict { item.identity: item.kind for item in kept.kinds },
+    released: Dict { item.name: item.release for item in kept.released },
+    confused: set(kept.confused),
+    needs_tag: set(kept.needs_tag),
     view_found: kept.view_found,
     kept: entry,
   }
@@ -20387,25 +20448,29 @@ fn kept_lowered_of(index: Index, entry: KeptEntry, name: String) -> InstanceLowe
 /// The instance a kept one names, its definition found in `index`.
 fn instance_of_kept(index: Index, kept: KeptInstance) -> Instance? {
   source := module_at(index, path: kept.module)?
-  top := source.definitions.find(definition -> definition.id == kept.top)?
+  top := match kept.made_top {
+    Some(made) => made,
+    None => source.definitions.find(definition -> definition.id == kept.top)?,
+  }
   Instance {
     name: kept.name,
     home: Home { module: kept.module, top, method: kept.method },
     arguments: kept.arguments,
     kind: kept.kind,
-    known: kept.known,
-    views: kept.views,
+    known: Dict { item.parameter: item.value for item in kept.known },
+    views: set(kept.views),
   }
 }
 
 /// A value written with the keys by their numbers, which a build with the same interfaces gives the same.
-pub fn encoded[T: TreeEncode](value: T) -> []u8 {
+pub fn encoded[T: TreeEncode](leaves_out_types: Bool = false, value: T) -> []u8 {
   mut writer := TreeWriter {
     out: [],
     own_module: 4294967295,
     module_paths: [],
     key_names: Dict {},
     types: Dict {},
+    leaves_out_types,
   }
   value.encode(mut writer)
   writer.out
@@ -20416,20 +20481,47 @@ fn decoded_kept_lowered(mut reader: TreeReader) -> KeptLowered ! TreeDecodeError
   TreeDecode.decode(mut reader)
 }
 
-/// A module's file of kept instances read from its bytes.
-pub fn kept_file_of(bytes: []u8) -> KeptFile? {
-  mut reader := kept_reader(bytes)
-  decoded_kept_file(mut reader) except { return None }
-}
-
-/// A module's file of kept instances read by its derived impl.
-fn decoded_kept_file(mut reader: TreeReader) -> KeptFile ! TreeDecodeError {
-  TreeDecode.decode(mut reader)
-}
-
 /// A module's file of kept instances: each instance's bytes by its key.
-pub derive TreeEncode, TreeDecode for
-type KeptFile = { pub entries: Dict[String, []u8] }
+pub type KeptFile = { pub entries: Dict[String, []u8] }
+
+/// The bytes of a module's file of kept instances: for each instance, its key's length and bytes, then its bytes' length and bytes.
+pub fn kept_file_bytes(file: KeptFile) -> []u8 {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 4294967295,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+  }
+  for (key, bytes) in file.entries.items() {
+    put_number(mut writer, value: u64(key.byte_len()))
+    put_bytes(mut writer, bytes: key.bytes())
+    put_number(mut writer, value: u64(bytes.len()))
+    put_bytes(mut writer, bytes)
+  }
+  writer.out
+}
+
+/// A module's file of kept instances read from its bytes (`kept_file_bytes`); None when they are not one.
+pub fn kept_file_of(bytes: []u8) -> KeptFile? {
+  mut at: usize = 0
+  mut entries: Dict[String, []u8] = Dict {}
+  while at < bytes.len() {
+    key_length := read_count(bytes, at) except { return None }
+    if key_length.value > bytes.len() - key_length.next {
+      return None
+    }
+    key_end := key_length.next + key_length.value
+    key := text_of_bytes(bytes.slice(from: key_length.next, to: key_end)) except { return None }
+    length := read_count(bytes, at: key_end) except { return None }
+    if length.value > bytes.len() - length.next {
+      return None
+    }
+    at = length.next + length.value
+    mut entries.insert(key, value: bytes.slice(from: length.next, to: at))
+  }
+  KeptFile { entries }
+}
 
 /// A reader of bytes `encoded` wrote.
 pub fn kept_reader(bytes: []u8) -> TreeReader {

@@ -23,6 +23,8 @@ pub type TreeWriter = {
   pub key_places: Dict[u64, u64] = Dict {},
   /// Each key of another module written so far, packed, in the order first written.
   pub keys_written: []u64 = [],
+  /// Whether the types of expressions and patterns are left out (`put_type` writes none): for comparing trees that may differ only in what types they note.
+  pub leaves_out_types: Bool = false,
 }
 
 /// What a tree is read from: the bytes, where reading is, and what finds the keys of the current run by path and name.

@@ -23,7 +23,7 @@ use backend.mir.{
 use backend.lower.{
   KeptLowering,
   KeptFile,
-  encoded,
+  kept_file_bytes,
   kept_file_of,
   lower_program,
   lower_tests,
@@ -252,7 +252,7 @@ fn write_kept(kept: KeptCache, found: Dict[String, Dict[String, []u8]], cap disk
       continue
     }
     partial := file + ".partial"
-    match disk.write_bytes(path: partial, contents: encoded(value: KeptFile { entries })) {
+    match disk.write_bytes(path: partial, contents: kept_file_bytes(file: KeptFile { entries })) {
       Ok(_) => {
         _ := disk.rename(from: partial, to: file)
       },
