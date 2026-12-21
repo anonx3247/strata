@@ -822,6 +822,8 @@ type Command =
     encode_only: Bool,
     /// Check that each definition's flat form, its payload columns written, reads back as itself.
     flat: Bool,
+    /// Print every definition's nodes, numbered, in place of the check.
+    dump: Bool,
     /// Use one task.
     sequential: Bool,
     /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).

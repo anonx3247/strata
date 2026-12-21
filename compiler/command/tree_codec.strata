@@ -153,7 +153,7 @@ fn problem_text(problem: TreeDecodeError) -> String {
   }
 }
 
-/// `strata tree-codec FOLDER [--encode-only] [--flat]`: prints the modules, their bytes, and every module that does not read back equal; the exit code is 1 when there is one.
+/// `strata tree-codec FOLDER [--encode-only] [--flat] [--dump]`: prints the modules, their bytes, and every module that does not read back equal; the exit code is 1 when there is one.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -199,6 +199,23 @@ pub fn command(
     } else {
       1
     }
+  }
+  if options.flags.contains("--dump") {
+    dump_names: Dict[Id, String] = Dict {}
+    for placed in modules {
+      console.print(path_text(path: placed.path))
+      for definition in placed.module.definitions {
+        for line in definition_lines(
+          names:  dump_names,
+          path:   placed.path,
+          module: placed.module,
+          definition,
+        ) {
+          console.print(line)
+        }
+      }
+    }
+    return 0
   }
   if options.flags.contains("--encode-only") {
     sizes: []usize = spread(context: names, items: modules, work: encoded_size)
