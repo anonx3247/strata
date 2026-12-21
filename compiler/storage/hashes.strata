@@ -1,7 +1,7 @@
 //! The hashes and stamps of SPEC.md section 4.1: a `WordHash` of 16 bytes,
 //! over a definition's hashed form, which writes each key by its name path, never its id.
 
-use syntax.tree.{Id, Module, Definition, Expression, STRUCTURAL_MODULE, Impl, Conflict}
+use syntax.tree.{Id, Module, Definition, STRUCTURAL_MODULE, Impl, Conflict}
 use syntax.program.{Package, PackageModule, modules_of}
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{
@@ -138,13 +138,13 @@ pub fn body_words(own: Own, definition: Definition) -> []u64 {
 /// The hash of everything a reader of definition `index` sees: its code
 /// hash, the names of the ids it declares, in `declared` order, and its
 /// local names, docs and comments, each written out in full.
-pub fn text_hash(own: Own, module: Module, types: []Expression, index: usize) -> Hash ! EncodeError {
+pub fn text_hash(own: Own, module: Module, index: usize) -> Hash ! EncodeError {
   texts := module_texts(module)!
   if index < 0 || index >= module.definitions.len() || index >= texts.len() {
     return EncodeError { message: "no definition has this index" }
   }
   definition := module.definitions[index]
-  table := id_table(module.definitions, types)
+  table := id_table(module.definitions, types: own.types)
   owner := table.positions.get(definition.id) or table.ids.len()
   mut hash := word_hash()
   take_hash(mut hash, taken: code_hash(own, definition))
@@ -210,7 +210,13 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
   mut hashes: []Hash = []
   for package in packages {
     for placed in package.modules {
-      own := Own { path: placed.path, module_id: placed.module_id, table, names }
+      own := Own {
+        path:      placed.path,
+        module_id: placed.module_id,
+        table,
+        names,
+        types:     placed.types,
+      }
       for definition in placed.module.definitions {
         mut hashes.push(entry_hashes(own, definition).code_hash)
       }
@@ -238,7 +244,13 @@ pub fn folder_hash(
           && !leaving.any(
             left -> path.len() >= left.len() && path.slice(from: 0, to: left.len()) == left,
           ) {
-          own := Own { path: placed.path, module_id: placed.module_id, table, names }
+          own := Own {
+        path:      placed.path,
+        module_id: placed.module_id,
+        table,
+        names,
+        types:     placed.types,
+      }
           for definition in placed.module.definitions {
             take_hash(mut hash, taken: entry_hashes(own, definition).code_hash)
           }
@@ -275,7 +287,13 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
   }
   for package in packages {
     for placed in package.modules {
-      own := Own { path: placed.path, module_id: placed.module_id, table, names }
+      own := Own {
+        path:      placed.path,
+        module_id: placed.module_id,
+        table,
+        names,
+        types:     placed.types,
+      }
       for definition in placed.module.definitions {
         if !names.contains(definition.id) {
           label := hash_text(unnamed_label(own, definition))

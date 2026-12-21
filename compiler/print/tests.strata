@@ -1,6 +1,7 @@
 //! The printer tested over stored trees built by hand, with a small core beside them.
 
 use syntax.tree.numbered_path
+use syntax.tree.TypeIndex
 use syntax.tree.{
   Module,
   ModulePath,
@@ -861,11 +862,13 @@ test types_records_sums_with_shared_fields_refinements {
 
 /// statements: bindings, compound assignment, loop
 test statements_bindings_compound_assignment_loop {
-  int := core_type(2)
+  // the module's types: 0 core's Int, 1 core's s64
+  int := Some(TypeIndex(0))
+  word := Some(TypeIndex(1))
   // nodes: 2 the binding `total`, 3 its value, 4 the statement
   bind := Bind {
-    pattern: Pattern { type_: core_type(4), form: Binding { mutable: true } },
-    value: Expression { type_: core_type(4), form: Integer { value: Small(0) } },
+    pattern: Pattern { type_: word, form: Binding { mutable: true } },
+    value: Expression { type_: word, form: Integer { value: Small(0) } },
   }
   // nodes: 5 the binding `n`, 6 its value, 7 the statement
   inferred := Bind {
@@ -885,7 +888,10 @@ test statements_bindings_compound_assignment_loop {
   }
   names := Dict { own(100): "f" }
   text := printed(
-    demo(definitions: [statement_body([bind, inferred, compound, endless])], names, local_names),
+    PackageModule {
+      ...demo(definitions: [statement_body([bind, inferred, compound, endless])], names, local_names),
+      types: [core_type(2), core_type(4)],
+    },
   )
   assert text
     == "fn f() {\n  mut total: s64 = 0\n  n := 5\n  total += n\n  loop {\n    break break\n    ()\n  }\n}\n"

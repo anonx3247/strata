@@ -137,6 +137,7 @@ use syntax.sugar.{
   core_type_name,
 }
 use print.settings.{
+  node_type,
   key_path,
   mentions_kept,
   mentions_unnamed,
@@ -425,7 +426,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
           }
         },
         None => match callee {
-          NamedCallee(name) => match array_type_called(site, name, called: part.written.type_) {
+          NamedCallee(name) => match array_type_called(site, name, called: node_type(site, place: part.written.type_)) {
             Some(owner) => {
               mut parts.push(
                 type_document(site, part: Placed { written: owner, start: part.start }, place),
@@ -616,7 +617,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     Construct { named, value } => {
       name := written_name(site, key: named)
       content := placed(written: value, start: part.start)
-      if of_known_member(value) && !site.settings.core {
+      if of_known_member(site, value) && !site.settings.core {
         return expression(site, part: content, place)
       }
       match value.form {
@@ -1934,7 +1935,7 @@ fn record_comprehension_form(
   generator: ArmGenerator,
   value: Expression,
 ) -> Document {
-  head := match part.written.type_ {
+  head := match node_type(site, place: part.written.type_) {
     Some(built) => match built.form {
       Local { binder } => Words(binder_name(site, index: binder)),
       KnownType { binder } => Words(binder_name(site, index: binder)),
@@ -2028,7 +2029,7 @@ fn element_type(site: Site, expected: Type?) -> Type? {
 /// unless it may be followed by one directly.
 fn postfix_base(site: Site, part: Placed, place: Place) -> Document {
   if !site.settings.types && is_unsettled_literal(site, written: part.written) {
-    match part.written.type_ {
+    match node_type(site, place: part.written.type_) {
       Some(written_type) => return annotated(site, part, place, written_type),
       None => (),
     }
@@ -2071,7 +2072,7 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
   if !site.settings.types {
     return None
   }
-  written_type := part.written.type_?
+  written_type := node_type(site, place: part.written.type_)?
   if is_core_global(site, written: written_type, name: "Type")
     || is_type_form(part.written)
     || is_logic(part.written)
@@ -2129,7 +2130,7 @@ fn kept_annotation(site: Site, part: Placed, place: Place) -> Document? {
       if !signature.generic || !signature.settled_by_context {
         return None
       }
-      written_type := part.written.type_?
+      written_type := node_type(site, place: part.written.type_)?
       if mentions_unnamed(site, written: written_type) {
         return None
       }
@@ -2157,14 +2158,14 @@ fn with_type_arguments(site: Site, part: Placed, place: Place) -> Document? {
   nodes := function_type_parameters(top)
   mut found: Dict[usize, Expression] = Dict {}
   for argument in arguments {
-    given := argument.value.type_ or continue
+    given := node_type(site, place: argument.value.type_) or continue
     for parameter in parameters {
       if parameter.id == Some(argument.parameter) {
         bind_type_parameters(nodes, declared: parameter.type_, actual: given, mut found)
       }
     }
   }
-  bind_type_parameters(nodes, declared: result, actual: part.written.type_?, mut found)
+  bind_type_parameters(nodes, declared: result, actual: node_type(site, place: part.written.type_)?, mut found)
   mut written: []Document = []
   inner := Place { ...inside(place), chained: false }
   for node in nodes {
@@ -2606,7 +2607,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
               [Words(mark + name + " := "), expression(site, part: value_part, place: around)],
             )
           } else {
-            match pattern.type_ {
+            match node_type(site, place: pattern.type_) {
               Some(bound) => Sequence(
                 [
                   Words(mark + name + ": "),
@@ -2938,7 +2939,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
 /// type does not depend on the type its place expects.
 pub fn binding_type_left_out(site: Site, pattern: Pattern, part: Placed) -> Bool {
   value := part.written
-  match (pattern.type_, value.type_) {
+  match (node_type(site, place: pattern.type_), node_type(site, place: value.type_)) {
     (Some(bound), Some(given)) => mentions_unnamed(site, written: bound)
       || !mentions_kept(site, written: bound)
         && is_binding_type_of(site, pattern, bound, given)
@@ -3021,7 +3022,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       signature := signature_of(site, key) or { return false }
       if signature.target == Some("Array")
         && !signature.parameters.any(parameter -> parameter.name == "self")
-        && array_type_called(site, name: "Array.", called: written.type_) != None {
+        && array_type_called(site, name: "Array.", called: node_type(site, place: written.type_)) != None {
         return true
       }
       if signature.generic {
@@ -3053,7 +3054,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
     Construct { named, value } => !is_core(site, key: named, name: "Where")
       && (declared_without_parameters(site, key: named)
         || synthesizes(site, written: value)
-          && has_head(written, key: named)
+          && has_head(site, written, key: named)
           && !has_value_parameters(site, key: named)
           && !is_type_function(site, key: named)),
     Tuple { elements } => {
@@ -3062,7 +3063,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
           return false
         }
       }
-      is_tuple_of_its_elements(value: written, elements)
+      is_tuple_of_its_elements(site, value: written, elements)
     },
     ListLiteral { elements } => {
       if elements.len() == 0 {
@@ -3074,17 +3075,17 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
           return false
         }
       }
-      is_list_of(list: written, first)
+      is_list_of(site, list: written, first)
     },
     // a block read with no expected type is stored with its result's type
     Block { result, .. } => synthesizes(site, written: result) && written.type_ == result.type_,
-    If { then, otherwise, .. } => branch_settles(site, branch: then, whole: written.type_)
-      && branch_settles(site, branch: otherwise, whole: written.type_)
+    If { then, otherwise, .. } => branch_settles(site, branch: then, whole: node_type(site, place: written.type_))
+      && branch_settles(site, branch: otherwise, whole: node_type(site, place: written.type_))
       && (branch_anchors(site, branch: then) || branch_anchors(site, branch: otherwise)),
     Match { arms, .. } => {
       mut anchored := false
       for arm in arms {
-        if !branch_settles(site, branch: arm.body, whole: written.type_) {
+        if !branch_settles(site, branch: arm.body, whole: node_type(site, place: written.type_)) {
           return false
         }
         if branch_anchors(site, branch: arm.body) {
@@ -3135,7 +3136,7 @@ fn array_type_called(site: Site, name: String, called: Expression?) -> Expressio
 
 /// Whether an expression's type is core's type of that name.
 fn has_core_type(site: Site, written: Expression, name: String) -> Bool {
-  match written.type_ {
+  match node_type(site, place: written.type_) {
     Some(stored) => is_core_global(site, written: stored, name),
     None => false,
   }
@@ -3176,8 +3177,8 @@ fn is_literal(_written: Expression) -> Bool {
 
 /// Whether an expression's stored type is the type of that key, with
 /// arguments or without.
-fn has_head(written: Expression, key: Id) -> Bool {
-  match written.type_ {
+fn has_head(site: Site, written: Expression, key: Id) -> Bool {
+  match node_type(site, place: written.type_) {
     Some(stored) => match stored.form {
       Global { key: head } => head == key,
       TypeApplication { generic, .. } => match generic.form {
@@ -3192,8 +3193,8 @@ fn has_head(written: Expression, key: Id) -> Bool {
 
 /// Whether a tuple's stored type is the tuple of its elements' stored
 /// types: the type it has with no expected type.
-fn is_tuple_of_its_elements(value: Expression, elements: []Expression) -> Bool {
-  match value.type_ {
+fn is_tuple_of_its_elements(site: Site, value: Expression, elements: []Expression) -> Bool {
+  match node_type(site, place: value.type_) {
     Some(stored) => match stored.form {
       TupleType { elements: types } => {
         if types.len() != elements.len() {
@@ -3201,7 +3202,7 @@ fn is_tuple_of_its_elements(value: Expression, elements: []Expression) -> Bool {
         }
         mut index: usize = 0
         for element in elements {
-          match (types.get(index), element.type_) {
+          match (types.get(index), node_type(site, place: element.type_)) {
             (Some(wanted), Some(found)) => if wanted.form != found.form {
               return false
             },
@@ -3219,8 +3220,8 @@ fn is_tuple_of_its_elements(value: Expression, elements: []Expression) -> Bool {
 
 /// Whether a list's stored type is the list of its first element's stored
 /// type: the type it has with no expected type.
-fn is_list_of(list, first: Expression) -> Bool {
-  match (list.type_, first.type_) {
+fn is_list_of(site: Site, list, first: Expression) -> Bool {
+  match (node_type(site, place: list.type_), node_type(site, place: first.type_)) {
     (Some(stored), Some(element)) => match stored.form {
       TypeApplication { arguments, .. } => match arguments.get(0) {
         Some(argument) => arguments.len() == 1 && argument.form == element.form,
@@ -3247,8 +3248,8 @@ fn branch_settles(site: Site, branch: Expression, whole: Expression?) -> Bool {
     return member_reads_back(site, branch)
   }
   synthesizes(site, written: branch)
-    || is_literal_branch(branch) && branch.type_ == whole
-    || is_bare_member(branch)
+    || is_literal_branch(branch) && node_type(site, place: branch.type_) == whole
+    || is_bare_member(branch, site)
 }
 
 /// Whether an expression is a jump, or a block that ends in one.
@@ -3282,7 +3283,7 @@ fn member_reads_back(site: Site, branch: Expression) -> Bool {
     Construct { value, .. } => (synthesizes(site, written: value) || is_literal(value))
       && !is_refined(site, written: value),
     Block { result, .. } => match result.form {
-      Construct { named, .. } => has_head(written: branch, key: named)
+      Construct { named, .. } => has_head(site, written: branch, key: named)
         && member_reads_back(site, branch: result),
       _ => false,
     },
@@ -3293,7 +3294,7 @@ fn member_reads_back(site: Site, branch: Expression) -> Bool {
 /// Whether an expression's stored type is a refinement: a type parameter
 /// found from it is the type without the refinement.
 fn is_refined(site: Site, written: Expression) -> Bool {
-  match written.type_ {
+  match node_type(site, place: written.type_) {
     Some(stored) => match closed_type(stored) {
       Some(given) => unrefined(world: site.world, declared: given) != given,
       None => true,
@@ -3326,11 +3327,11 @@ fn is_literal_branch(_branch: Expression) -> Bool {
 /// Whether a branch is an atom of a generic sum stored with the atom's own
 /// type, `None` as `None[T]`: the type it has with no expected type, its
 /// arguments from the branches beside it.
-fn is_bare_member(_branch: Expression) -> Bool {
+fn is_bare_member(_branch: Expression, site: Site) -> Bool {
   match _branch.form {
-    Global { key } => has_head(written: _branch, key),
+    Global { key } => has_head(site, written: _branch, key),
     Block { statements, result } => (statements.len() == 0 || _branch.type_ == result.type_)
-      && is_bare_member(result),
+      && is_bare_member(result, site),
     _ => false,
   }
 }
@@ -3353,8 +3354,8 @@ fn alone(_written: Expression) -> Expression {
 }
 
 /// The type an `Option` or a `Result` holds: its first type argument.
-fn held_type(_written: Expression) -> Expression? {
-  match _written.type_ {
+fn held_type(_written: Expression, site: Site) -> Expression? {
+  match node_type(site, place: _written.type_) {
     Some(stored) => match stored.form {
       TypeApplication { arguments, .. } => arguments.get(0),
       _ => None,
@@ -3379,15 +3380,15 @@ fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
       // that type
       FallbackBlock(body) => binder == None
         && synthesizes(site, written: subject.written)
-        && (is_literal_branch(body.written) && body.written.type_ != Some(given)
+        && (is_literal_branch(body.written) && node_type(site, place: body.written.type_) != Some(given)
           || synthesizes(site, written: alone(body.written))
-            && held_type(subject.written) == Some(given)),
+            && held_type(subject.written, site) == Some(given)),
       FallbackSomeArms(arms) => {
         for arm in arms {
           body := arm.arm.body
           settles := leaves(body)
             || (synthesizes(site, written: body) || is_literal_branch(body))
-              && body.type_ == payload
+              && node_type(site, place: body.type_) == payload
           if !settles {
             return false
           }
@@ -4376,7 +4377,7 @@ fn argument_form(site: Site, argument: NamedArgument, place: Place) -> Document 
       site,
       part:         argument.value,
       place:        value_place,
-      written_type: argument.value.written.type_ or argument.value.written,
+      written_type: node_type(site, place: argument.value.written.type_) or argument.value.written,
     )
   } else {
     operand(site, part: argument.value, place: value_place, limit: 18)
@@ -4493,8 +4494,8 @@ fn entry_form(site: Site, entry: Placed, place: Place) -> Document {
 }
 
 /// Whether a value's type is one known while compiling (`KnownType`, SPEC.md 6.6): inference wraps it in its place as it did, so its constructor is left out.
-fn of_known_member(value: Expression) -> Bool {
-  match value.type_ {
+fn of_known_member(site: Site, value: Expression) -> Bool {
+  match node_type(site, place: value.type_) {
     Some(stored) => stored.form is KnownType { .. },
     None => false,
   }
@@ -4511,7 +4512,7 @@ pub fn constructor_left_out(site: Site, expected: Type, named: Id, value: Expres
   if site.settings.core || site.settings.types || site.kept.contains(named) {
     return false
   }
-  if of_known_member(value) {
+  if of_known_member(site, value) {
     return true
   }
   literal := is_number_literal(site, written: value)
@@ -4522,7 +4523,7 @@ pub fn constructor_left_out(site: Site, expected: Type, named: Id, value: Expres
     Construct { named: inner, .. } => if !declared_without_parameters(site, key: inner) {
       return false
     },
-    Tuple { elements } => if !is_tuple_of_its_elements(value, elements) {
+    Tuple { elements } => if !is_tuple_of_its_elements(site, value, elements) {
       return false
     },
     ListLiteral { .. } => return false,
@@ -4533,7 +4534,7 @@ pub fn constructor_left_out(site: Site, expected: Type, named: Id, value: Expres
     _ => (),
   }
   if !literal {
-    fits_whole := match value.type_ {
+    fits_whole := match node_type(site, place: value.type_) {
       Some(stored) => match closed_type(stored) {
         Some(given) => fits_without_change(
           solver: empty_solver(),
@@ -4637,7 +4638,7 @@ fn accepted_at(site: Site, value: Expression, inner: Type) -> Bool {
       _ => false,
     }
   }
-  match value.type_ {
+  match node_type(site, place: value.type_) {
     Some(stored) => match closed_type(stored) {
       Some(given) => fits_without_change(
         solver:   empty_solver(),
@@ -4733,7 +4734,7 @@ fn arithmetic_symbol(site: Site, written: Expression) -> String? {
     },
     _ => return None,
   }
-  if !is_core_global(site, written: written.type_?, name: "Int") {
+  if !is_core_global(site, written: node_type(site, place: written.type_)?, name: "Int") {
     return None
   }
   for (name, symbol) in [("Add", "+"), ("Sub", "-"), ("Mul", "*"), ("Div", "/"), ("Rem", "%")] {

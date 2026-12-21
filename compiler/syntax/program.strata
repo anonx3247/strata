@@ -61,7 +61,7 @@ pub type PackageModule = {
   pub path:      ModulePath,
   pub module_id: u32,
   pub module:    Module,
-  /// The node types its stored tree holds, each once, by place (`type_key_of_place`); empty when it was not read from the store.
+  /// The node types its stored tree holds, each once, by place (`Expression.type_`); empty when it was not read from the store.
   pub types: []Expression = [],
   /// Each definition's flat form, by place, as elaboration made it; empty when not made. Whoever changes `module`'s definitions gives `[]`.
   pub flats: []FlatDefinition = [],
