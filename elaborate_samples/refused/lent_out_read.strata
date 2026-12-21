@@ -1,0 +1,7 @@
+// expect: `xs` is named while `item`, taken out of it with `mut`, is still in use
+fn read_while_out(mut xs: []Int) -> Int
+  requires xs.len() > 1 {
+  item := mut xs[0]
+  other := xs[1]
+  item + other
+}

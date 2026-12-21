@@ -102,6 +102,8 @@ use typecheck.rewritten.{
   place_statements,
   same_written,
   statement_names_or_leaves,
+  statement_names_variable,
+  names_variable,
   taken_match_block,
 }
 use typecheck.state.{
@@ -167,6 +169,7 @@ pub fn block(
       },
       None => (),
     }
+    check_lent_out(mut state, statements, at, result)
     mut stored.push(next_statement(mut state, written: statements.item(at)))
     at += 1
   }
@@ -231,6 +234,89 @@ pub fn next_statement(mut state: State, written: WrittenStatement) -> Statement 
   }
   state.exit_facts = []
   made
+}
+
+/// For `item := mut xs[k]` at `at`: refuses `item` bound out of a place that is not a variable's element, and a later statement of the block that names `xs` while `item` is still used after it, or that names `xs` where `item` is last used, unless it sets `item` back (`xs[k] = item`). The element is out of `xs` until then.
+fn check_lent_out(
+  mut state: State,
+  statements: []WrittenStatement,
+  at: usize,
+  result: WrittenExpression?,
+) {
+  bind := statements.item(at)
+  (item, place) := match bind.form {
+    WrittenBind { pattern, value } => match (pattern.form, value.form) {
+      (WrittenBinding { name, .. }, WrittenMarked { mark: MarkedMutable, value: marked }) => {
+        if !(marked.form is WrittenBracket { .. }) {
+          return
+        }
+        (name, marked)
+      },
+      _ => return,
+    },
+    _ => return,
+  }
+  list := match place.form {
+    WrittenBracket { base, .. } => match base.form {
+      WrittenName { name } => name,
+      _ => {
+        report(
+          mut state,
+          position: place.position,
+          message:  "an element bound with `mut` (`item := mut xs[i]`) is one of a variable's list",
+        )
+        return
+      },
+    },
+    _ => return,
+  }
+  mut last: usize? = None
+  for later in at + 1..statements.len() {
+    if statement_names_variable(statement: statements.item(later), name: item) {
+      last = later
+    }
+  }
+  in_result := match result {
+    Some(written) => names_variable(written, name: item),
+    None => false,
+  }
+  end := if in_result {
+    statements.len()
+  } else {
+    match last {
+      Some(found) => found,
+      None => return,
+    }
+  }
+  for later in at + 1..end + 1 {
+    if later == statements.len() {
+      match result {
+        Some(written) => if names_variable(written, name: list) {
+          lent_refused(mut state, position: written.position, list, item)
+        },
+        None => (),
+      }
+    } else {
+      statement := statements.item(later)
+      sets_back := later == end && match statement.form {
+        WrittenAssign { place: target, value, .. } => same_written(left: target, right: place)
+          && value.form == (WrittenName { name: item }),
+        _ => false,
+      }
+      if !sets_back && statement_names_variable(statement, name: list) {
+        lent_refused(mut state, position: statement.position, list, item)
+      }
+    }
+  }
+}
+
+/// Refuses naming `list` while `item` is out of it.
+fn lent_refused(mut state: State, position: usize, list, item: String) {
+  report(
+    mut state,
+    position,
+    message: f"`{list}` is named while `{item}`, taken out of it with `mut`, is still in use: set it back first (`{list}[…] = {item}`)",
+  )
 }
 
 /// Where `mut v := xs[k]` at `at` is written back by `xs[k] = v`, with nothing between that names `xs`, returns, breaks or continues: `xs` a variable, `k` read from integers and variables no statement changes.

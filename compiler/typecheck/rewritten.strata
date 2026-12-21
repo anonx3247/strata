@@ -1026,6 +1026,16 @@ fn marked_argument(argument: WrittenArgument) -> WrittenExpression {
   }
 }
 
+/// Whether a written expression names the variable `name`.
+pub fn names_variable(written: WrittenExpression, name: String) -> Bool {
+  some_part(written, wanted: part -> part.form == (WrittenName { name }))
+}
+
+/// Whether a statement names the variable `name`.
+pub fn statement_names_variable(statement: WrittenStatement, name: String) -> Bool {
+  some_part_of_statement(statement, wanted: part -> part.form == (WrittenName { name }))
+}
+
 /// Whether a written expression names the variable `name`, or returns, breaks or continues.
 pub fn names_or_leaves(written: WrittenExpression, name: String) -> Bool {
   some_part(written, wanted: part -> is_name_or_leaves(part, name))

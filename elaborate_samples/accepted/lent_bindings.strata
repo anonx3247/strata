@@ -48,3 +48,12 @@ fn taken_at_changeable(mut xs: []Int) {
   item += 1
   xs[at] = item
 }
+
+/// Taken out, set back, then the list read again.
+fn read_after_set_back(mut xs: []Int, i: usize) -> Int
+  requires i < xs.len() {
+  mut item := xs[i]
+  item *= 2
+  xs[i] = item
+  xs[i] + 1
+}
