@@ -1161,12 +1161,35 @@ impl[T] []T {
     if to_ < 0 || to_ > count_of(self) {
       to_ = count_of(self)
     }
-    mut made: []T = empty_list()
-    while from_ < to_
-      invariant from_ >= 0 {
-      mut made.push(item_load(buffer: items_of(self), index: from_))
-      from_ += 1
+    if from_ >= to_ {
+      return empty_list()
     }
+    added := to_ - from_
+    mut made: []T = list_with_room(room: value_of(added))
+    width := item_bits(items_of(self))
+    if from_ * width % 8 == 0 {
+      _ := runtime_copy_bytes(
+        to:    word_of(made) + HEADER_WORDS * 8,
+        from:  word_of(self) + HEADER_WORDS * 8 + from_ * width / 8,
+        count: item_bytes(count: added, width),
+      )
+      mut at := from_
+      while at < to_
+        invariant at >= 0 {
+        retain_item(self, item: item_load(buffer: items_of(self), index: at))
+        at += 1
+      }
+    } else {
+      mut at: s64 = 0
+      while at < added
+        invariant at >= 0 {
+        item := item_load(buffer: items_of(self), index: from_ + at)
+        retain_item(self, item)
+        item_store(buffer: items_of(made), index: at, value: item)
+        at += 1
+      }
+    }
+    set_count(mut made, added)
     made
   }
   pub fn contains(self, _item: T) -> Bool {
