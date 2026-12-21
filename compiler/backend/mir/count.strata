@@ -3174,10 +3174,13 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
       mut written_next,
       mut overwritten,
     )
-    if code.header.uncounted.contains(block) {
-      without_counts(code: mut r.code, start)
-    }
     moved_block(code: mut r.code, block, start)
+    if code.header.uncounted.contains(block) {
+      mut idle: Set[usize] = Set {}
+      idle_pairs_in(code: r.code, block, addressed: addressed_slots(code), removed: mut idle)
+      without_counts(code: mut r.code, start, idle)
+      moved_block(code: mut r.code, block, start)
+    }
   }
   values := r.values
   mut made := r.code
@@ -3209,11 +3212,11 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
   made
 }
 
-/// A block of an arena's body with no count operation but its `Dup`s and `TakeOut`s (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body; a `Dup` of an arena's block marks it held twice, so that it is not changed in place.
-fn without_counts(mut code: Code, start: usize) {
+/// A block of an arena's body with no count operation but its `Dup`s and `TakeOut`s, and none of those of an idle pair (`idle`, `idle_pairs_in`) (SPEC.md 10.3): its blocks are never counted, and what it reads from outside the caller holds for the whole body; a `Dup` of an arena's block marks it held twice, so that it is not changed in place.
+fn without_counts(mut code: Code, start: usize, idle: Set[usize]) {
   mut kept_at := start
   for at in start..code.opcodes.len() {
-    if !is_release(opcode_at(code, at)) {
+    if !is_release(opcode_at(code, at)) && !idle.contains(at) {
       copied_within(mut code, from: at, to: kept_at)
       kept_at += 1
     }
@@ -3765,14 +3768,7 @@ fn without_passed_along(code: Code) -> Code {
 
 /// `code` without its idle pairs (`idle_pair_drop`): each `Dup` or `TakeOut` whose holder is let go by a `Drop` of the same word later in its block, with nothing between but drops of other words and instructions that only work on words, and the word only moved between them, before any of those drops. Without the pair the word's count is one less between its two instructions and the same elsewhere: the word was held where the pair's holder read it, nothing between lets a holder go before the first drop between, and nothing between reads the word after that drop, so no instruction reads the word once it may be let go of.
 fn without_idle_pairs(code: Code) -> Code {
-  mut addressed: Set[usize] = Set {}
-  for block in 0..block_count(code) {
-    for at in instructions_of(code, block) {
-      if opcode_at(code, at) == SlotAddressOpcode {
-        mut addressed.insert(first_of(code, at))
-      }
-    }
-  }
+  addressed := addressed_slots(code)
   mut removed: Set[usize] = Set {}
   mut touched: []usize = []
   for block in 0..block_count(code) {
@@ -3796,6 +3792,19 @@ fn without_idle_pairs(code: Code) -> Code {
     moved_block(code: mut result, block, start: written)
   }
   result
+}
+
+/// The slots whose address `code` takes.
+fn addressed_slots(code: Code) -> Set[usize] {
+  mut addressed: Set[usize] = Set {}
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if opcode_at(code, at) == SlotAddressOpcode {
+        mut addressed.insert(first_of(code, at))
+      }
+    }
+  }
+  addressed
 }
 
 /// Adds to `removed` the instructions of the idle pairs of `block` (`without_idle_pairs`). A value's word is followed through `Move`, `Same` and the block's own slot writes and reads, of a slot whose address the routine never takes (one written through its address holds a word no slot write names): `word_of` gives, for each value the block defines, the first value of its word.
