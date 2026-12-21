@@ -631,6 +631,8 @@ type WriteBack = { place: Expression, slot: SlotIndex }
 /// The state of lowering a program, and of the definition being walked: its module, its id, the next node's index, and what its type parameters are.
 type Lowering = {
   index: Index,
+  /// Whether lowering the instance read more than its own definition and the program's interfaces: it evaluated code while compiling, or made a type a type function makes.
+  reads_bodies: Bool = false,
   /// `core.build.definitions_hash`: the hash of the packages lowered, core first, in hexadecimal.
   packages_hash: String,
   routines:      []Code,
@@ -8709,6 +8711,7 @@ fn folded(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? 
     return None
   }
   start := l.next
+  l.reads_bodies = true
   value := evaluate_known(index: l.index, known: known_now(l), expression, start) except {
     return None
   }
@@ -8729,6 +8732,7 @@ fn folded(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? 
 fn known_value(mut l: Lowering, expression: Expression, what: String) -> KnownValue? {
   start := l.next
   skip(mut l, node: ExpressionNode(expression))
+  l.reads_bodies = true
   match evaluate_known(index: l.index, known: known_now(l), expression, start) {
     Ok(value) => value,
     Err(reason) => {
@@ -8800,6 +8804,7 @@ fn lower_known_match(
     return None
   }
   start := l.next
+  l.reads_bodies = true
   value := evaluate_known(index: l.index, known: known_now(l), expression: subject, start) except {
     return None
   }
@@ -10029,6 +10034,7 @@ fn lower_unrolled_for(
   saved_bindings := l.bindings
   after := new_block(mut f.builder)
   for item in items {
+    l.reads_bodies = true
     match matched_known(index: l.index, known: known_now(l), pattern, start, value: item) {
       Ok(Some(locals)) => {
         entered := entered_known(outer: saved, locals)
@@ -17673,6 +17679,7 @@ fn make_applied(mut l: Lowering, written: []Expression) {
     return
   }
   mut unmade: []Unmade = []
+  l.reads_bodies = true
   l.index = made_from(index: l.index, applications: pending, mut unmade)
   report_unmade(mut l, unmade)
 }
@@ -17686,6 +17693,7 @@ fn made_if_missing(mut l: Lowering, type_: Expression) {
     return
   }
   mut unmade: []Unmade = []
+  l.reads_bodies = true
   l.index = made_from(index: l.index, applications: [type_], mut unmade)
   settle_made_sums(mut l)
   tag_made_members(mut l)
@@ -18482,6 +18490,7 @@ fn lower_constant_instance(mut l: Lowering, instance: Instance) {
     Constant { value, .. } => {
       f.builder.result_kind = kind_read(mut l, type_: value.type_)
       l.next = constant_value_start(instance.home.top)
+      l.reads_bodies = true
       built := match evaluate_constant(index: l.index, home: instance.home) {
         Ok(written) => {
           l.next = 0
@@ -20202,7 +20211,7 @@ fn lower_apart(
   mut carried: BatchTypes,
   index: Index,
 ) -> (InstanceLowered, Index) {
-  mut l := Lowering { ...context, index, batch: carried }
+  mut l := Lowering { ...context, index, reads_bodies: false, batch: carried }
   lower_instance(mut l, instance)
   carried = l.batch
   lowered := InstanceLowered {
