@@ -208,7 +208,7 @@ pub fn selected_in(
     known_words: [],
     known_registers: [],
   }
-  symbols = SymbolTable { names: [], numbers: Dict {}, defined: Set {} }
+  symbols = SymbolTable { names: [], numbers: Dict {}, defined: Set {}, routines: Dict {} }
   mut blocks: []Block = []
   positions := argument_positions(shapes: [shape_of(taken) for taken in routine.parameters])
   for at in 0..routine.parameters.len() {
@@ -303,7 +303,7 @@ pub fn selected_in(
     mut blocks.push(Block { instructions: state.instructions, end })
   }
   blocks += pads
-  symbol := symbol_number(table: mut state.symbols, name: symbol_name(routine.name))
+  symbol := routine_symbol(table: mut state.symbols, routine: routine.name)
   symbols = state.symbols
   AssemblyRoutine {
     symbol,
@@ -373,6 +373,18 @@ fn consecutive(from, count: u32) -> []u32 {
     at += 1
   }
   numbers
+}
+
+/// The number in `table` of the symbol of the routine or C function named `routine` in the mid-level IR (`symbol_name`), added when it is not there yet.
+pub fn routine_symbol(mut table: SymbolTable, routine: String) -> u32 {
+  match table.routines.get(routine) {
+    Some(number) => number,
+    None => {
+      number := symbol_number(mut table, name: symbol_name(routine))
+      mut table.routines.insert(key: routine, value: number)
+      number
+    },
+  }
 }
 
 /// The symbol of a routine or a C function named `name` in the mid-level IR: LLVM's name with Mach-O's leading underscore.
@@ -618,7 +630,29 @@ fn call_named(
   into: Register?,
   gives: ValueType,
 ) {
-  symbol := symbol_number(table: mut state.symbols, name: symbol_name(name))
+  symbol := routine_symbol(table: mut state.symbols, routine: name)
+  if arguments.len() <= 8 && gives != Bit {
+    mut place: u32 = 0
+    for argument in arguments {
+      mut state.instructions.push(Copy { into: Argument(place), from: argument })
+      place += 1
+    }
+    results: u32 = if gives == Nothing || into == None {
+      0
+    } else {
+      1
+    }
+    mut state.instructions.push(
+      Call { callee: Direct(symbol), arguments: place, results, pad: None, fast: None },
+    )
+    match into {
+      Some(register) => if results == 1 {
+        mut state.instructions.push(Copy { into: register, from: Returned(0) })
+      },
+      None => {},
+    }
+    return
+  }
   call(
     mut state,
     callee:    Direct(symbol),
@@ -634,7 +668,7 @@ fn call_named(
 
 /// A call of `routine`, which counts the words of a sum held in place, with its words.
 fn count_held_sum(mut state: SelectionState, routine: String, words: Words) {
-  symbol := symbol_number(table: mut state.symbols, name: symbol_name(routine))
+  symbol := routine_symbol(table: mut state.symbols, routine)
   call(
     mut state,
     callee:    Direct(symbol),
@@ -844,7 +878,7 @@ fn selected_instruction(
       None => return "an integer the part does not hold",
     },
     FunctionAddress(function) => {
-      symbol := symbol_number(table: mut state.symbols, name: symbol_name(function))
+      symbol := routine_symbol(table: mut state.symbols, routine: function)
       mut state.instructions.push(SymbolAddress { into, symbol, addend: 0 })
     },
     WordArithmetic { operator, left, right } => {
@@ -1028,7 +1062,7 @@ fn selected_instruction(
       registers := [value_register(state, value: argument) for argument in arguments]
       all_words := arguments.all(argument -> value_width(state, value: argument) == 1)
       if !(all_words && in_line_access(mut state, name: function, arguments: registers, into)) {
-        symbol := symbol_number(table: mut state.symbols, name: symbol_name(function))
+        symbol := routine_symbol(table: mut state.symbols, routine: function)
         words := [value_words(state, value: argument) for argument in arguments]
         shapes := [shape_of(
           state.value_types.get(argument.value) or Word,
@@ -1101,7 +1135,7 @@ fn selected_instruction(
 /// A call of `strata.drop` with `value` and the address of the routine `release`.
 fn dropped(mut state: SelectionState, value: Register, release: String) {
   routine := fresh(mut state)
-  symbol := symbol_number(table: mut state.symbols, name: symbol_name(release))
+  symbol := routine_symbol(table: mut state.symbols, routine: release)
   mut state.instructions.push(SymbolAddress { into: routine, symbol, addend: 0 })
   counted_call(mut state, name: "strata.drop", arguments: [value, routine], change: CountDown)
 }

@@ -321,6 +321,8 @@ pub type SymbolTable = {
   pub names:   []String,
   pub numbers: Dict[String, u32],
   pub defined: Set[u32],
+  /// The number of the symbol of each routine or C function asked for by its name in the mid-level IR (`routine_symbol`).
+  pub routines: Dict[String, u32],
 }
 
 /// The number of the symbol `name` in `table`, added when it is not there yet.

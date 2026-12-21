@@ -521,29 +521,20 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
   }
   mut moved: []u32 = []
   mut moved_flags: []Bool = [false for _ in 0..size]
-  if backward.len() > 0 {
+  spans := joined_spans(edges: backward)
+  if spans.len() > 0 {
     for number in sighted {
       index := usize(number)
       if across.get(index) or false {
-        mut first := firsts.get(index) or 0
-        mut last := lasts.get(index) or 0
-        mut changed := true
-        while changed {
-          changed = false
-          for (start, end) in backward {
-            if first <= end && start <= last && (start < first || end > last) {
-              first = first.min(start)
-              last = last.max(end)
-              changed = true
-            }
-          }
-        }
-        if first < (firsts.get(index) or 0) {
+        old_first := firsts.get(index) or 0
+        old_last := lasts.get(index) or 0
+        (first, last) := widened_over(spans, first: old_first, last: old_last)
+        if first < old_first {
           mut moved.push(number)
           moved_flags[index] = true
           copied_from[index] = 0
         }
-        if last > (lasts.get(index) or 0) {
+        if last > old_last {
           copied_to[index] = 0
         }
         firsts[index] = first
@@ -628,6 +619,49 @@ fn backward_edge(mut backward: [](usize, usize), starts: []usize, from, to, end:
   if to <= from {
     mut backward.push((starts.get(to) or 0, end))
   }
+}
+
+/// The spans of `edges` joined where they meet (one starting at or before another's end), in order of their starts: no two of them meet.
+fn joined_spans(edges: [](usize, usize)) -> [](usize, usize) {
+  mut joined: [](usize, usize) = []
+  for (start, end) in edges.sorted_by((left, right) -> left.0 < right.0) {
+    match joined.last() {
+      Some((last_start, last_end)) => if start <= last_end {
+        joined[joined.len() - 1] = (last_start, last_end.max(end))
+      } else {
+        mut joined.push((start, end))
+      },
+      None => mut joined.push((start, end)),
+    }
+  }
+  joined
+}
+
+/// The span from `first` to `last` widened over each of `spans` (joined, in order) it meets: what widening over the edges they join until none meets one it does not cover gives.
+fn widened_over(spans: [](usize, usize), first, last: usize) -> (usize, usize) {
+  mut low: usize = 0
+  mut high := spans.len()
+  while low < high {
+    middle := low + (high - low) / 2
+    if (spans.get(middle) or (0, 0)).1 < first {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  mut wide_first := first
+  mut wide_last := last
+  mut at := low
+  while at < spans.len() {
+    (start, end) := spans.get(at) or (0, 0)
+    if start > last {
+      break
+    }
+    wide_first = wide_first.min(start)
+    wide_last = wide_last.max(end)
+    at += 1
+  }
+  (wide_first, wide_last)
 }
 
 /// Widens the interval of `number` to hold the position `at`.
