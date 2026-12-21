@@ -1,0 +1,53 @@
+//! An atom (`None`, or a sum's member with no contents) written in a tuple or record literal where its type is held in several words: the literal holds it in all of them.
+
+use std.io.Console
+
+type Id = { first: u32, second: u32 }
+
+type Shape =
+  | Line { from: s64, to: s64 }
+  | Dot
+
+type Both = { id: Id?, shape: Shape, count: Int }
+
+fn id_text(_id: Id?) -> String {
+  match _id {
+    Some(found) => f"{found.first}/{found.second}",
+    None => "none",
+  }
+}
+
+fn shape_text(_shape: Shape) -> String {
+  match _shape {
+    Line { from, to } => f"line {from} {to}",
+    Dot => "dot",
+  }
+}
+
+fn chosen(yes: Bool) -> (Id?, Int) {
+  if yes {
+    (None, 11)
+  } else {
+    (Some(Id { first: 5, second: 6 }), 12)
+  }
+}
+
+fn main(cap console: Console) {
+  pair: (Id?, Int) = (None, 7)
+  console.print(f"{pair.1}")
+  console.print(f"{id_text(pair.0)} {pair.1}")
+  three: (Int, Id?, Shape, Int) = (1, None, Dot, 8)
+  console.print(f"{three.0} {id_text(three.1)} {shape_text(three.2)} {three.3}")
+  nested: ((Id?, Int), Int) = ((None, 9), 10)
+  console.print(f"{id_text(nested.0.0)} {nested.0.1} {nested.1}")
+  for yes in [true, false] {
+    got := chosen(yes)
+    console.print(f"{id_text(got.0)} {got.1}")
+  }
+  both := Both { id: None, shape: Dot, count: 13 }
+  console.print(f"{id_text(both.id)} {shape_text(both.shape)} {both.count}")
+  pairs: [](Id?, Int) = [(None, 14), (Some(Id { first: 3, second: 4 }), 15)]
+  for item in pairs {
+    console.print(f"{id_text(item.0)} {item.1}")
+  }
+}
