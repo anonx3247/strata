@@ -83,6 +83,7 @@ use typecheck.type_forms.{
   NamedForm,
   ParameterForm,
   RecordForm,
+  SumForm,
   form_of,
   type_for,
 }
@@ -627,7 +628,7 @@ pub fn global_or_made(
   }
 }
 
-/// The member named `name` that the type function applied in `expected` makes in its sum (SPEC.md 6.7): None when `expected` is no made sum or makes no such member.
+/// The member named `name` that the type function applied in `expected` makes in its sum (SPEC.md 6.7), or among `expected`'s members when it is a sum of them, as what a match leaves after its first arms: None when there is no such member.
 pub fn made_member_entry(
   mut state: State,
   position: usize,
@@ -636,16 +637,25 @@ pub fn made_member_entry(
 ) -> Entry? {
   type_here := head(mut state.solver, type_: expected?)
   applied := settled(mut state.solver, type_: type_here)
-  (key, arguments) := match form_of(state.solver.types, type_: applied) {
-    NamedForm { key, arguments } => (key, arguments),
+  members := match form_of(state.solver.types, type_: applied) {
+    NamedForm { key, arguments } => {
+      if member_meaning(state.solver.meanings, key) is Some(_) {
+        return member_named(mut state, members: [applied], name)
+      }
+      apply_type_function(mut state, position, function: key, arguments)
+      match state.solver.meanings.made.get(applied)? {
+        SumShape { members } => members,
+        _ => return None,
+      }
+    },
+    SumForm { members } => members,
     _ => return None,
   }
-  apply_type_function(mut state, position, function: key, arguments)
-  shape := state.solver.meanings.made.get(applied)?
-  members := match shape {
-    SumShape { members } => members,
-    _ => return None,
-  }
+  member_named(mut state, members, name)
+}
+
+/// The made member named `name` among `members`.
+fn member_named(mut state: State, members: []TypeId, name: String) -> Entry? {
   for member in members {
     match form_of(state.solver.types, type_: member) {
       NamedForm { key: member_key, .. } => match member_meaning(
@@ -653,6 +663,7 @@ pub fn made_member_entry(
         key: member_key,
       ) {
         Some(info) => if info.made_in is Some(_) && info.name == name {
+          mut state.names.insert(key: member_key, value: name)
           return Entry { key: member_key, public: true, kind: MemberEntry }
         },
         None => (),

@@ -131,7 +131,12 @@ pub fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
       match binder {
         Some(index) => {
           mut when_true.push(Fact { binder: index, narrowed: found.matched })
-          match without(mut state, whole: typed.type_, matched: found.matched) {
+          match without_covered(
+            mut state,
+            whole:   typed.type_,
+            matched: found.matched,
+            shapes:  [found.shape],
+          ) {
             Some(left) => mut when_false.push(Fact { binder: index, narrowed: left }),
             None => (),
           }
@@ -235,6 +240,31 @@ pub fn local_binder(mut state: State, written: WrittenExpression) -> usize? {
       None => None,
     },
     _ => None,
+  }
+}
+
+/// The type a value has once none of `shapes` matches it, the last of them of a pattern that matches values of type `matched`: None when they leave some values of `matched`, as `Some(Red)` leaves `Some(Green)`.
+fn without_covered(mut state: State, whole, matched: TypeId, shapes: []PatternShape) -> TypeId? {
+  left := without(mut state, whole, matched)?
+  covered := shapes.last() is Some(last) && takes_every_part(shape: last)
+    || uncovered(mut state, arms: shapes, subject: matched) is None
+  if covered {
+    left
+  } else {
+    None
+  }
+}
+
+/// Whether a shape asks nothing of the parts of what it matches.
+fn takes_every_part(shape: PatternShape) -> Bool {
+  match shape {
+    ShapeAny => true,
+    ShapeNode { constructor: MemberConstructor { .. }, parts } => parts.all(
+      part -> part is ShapeAny,
+    ),
+    ShapeNode { .. } => false,
+    ShapeFields { fields } => fields.all(field -> field.shape is ShapeAny),
+    ShapeEither { options } => options.all(option -> takes_every_part(shape: option)),
   }
 }
 
@@ -533,7 +563,7 @@ pub fn matching(
         None
       } else {
         mut rows.push(found.shape)
-        match without(mut state, whole: remaining, matched: found.matched) {
+        match without_covered(mut state, whole: remaining, matched: found.matched, shapes: rows) {
           Some(left) => {
             remaining = left
           },

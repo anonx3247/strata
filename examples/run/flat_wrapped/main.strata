@@ -1,0 +1,27 @@
+//! A tree whose nodes are a record around a sum, held flat: one node per record.
+
+use std.io.Console
+
+/// A weighted node.
+type Node = { weight: Int, form: Shape }
+
+/// What a node is.
+type Shape =
+  | Leaf { value: Int }
+  | Pair { left: Node, right: Node }
+
+/// The weighted sum under the node `id`.
+fn total(tree: Flat[Node, Never], id: u32) -> Int {
+  match tree[id] {
+    Leaf { weight, value } => weight * value,
+    Pair { weight, left, right } => weight * (total(tree, id: left) + total(tree, id: right)),
+  }
+}
+
+fn main(cap console: Console) {
+  mut tree: Flat[Node, Never] = flat.empty()
+  one := mut tree.push(node: Leaf { weight: 2, value: 3 })
+  two := mut tree.push(node: Leaf { weight: 1, value: 4 })
+  pair := mut tree.push(node: Pair { weight: 10, left: one, right: two })
+  console.print(f"{total(tree, id: pair)} {tree.len()}")
+}

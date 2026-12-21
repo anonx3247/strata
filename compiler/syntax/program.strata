@@ -48,7 +48,7 @@ pub type StoreMark = {
   pub files_hash: []u8,
   pub key:        []u8,
   pub from_store: Bool,
-  /// What `check` warns of its members not used (`elaborate.unused_members`), as its entry keeps it.
+  /// What `check` warns of its members not used (`typecheck.unused.unused_members`), as its entry keeps it.
   pub unused: []String = [],
 }
 

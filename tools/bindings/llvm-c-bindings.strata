@@ -389,6 +389,19 @@ pub fn external_global(module: LlvmModule, name: String, type_: LlvmType) -> Llv
   LlvmValue { pointer: llvm_add_global(m: module.pointer, ty: type_.pointer, name) }
 }
 
+/// The changing one-word global `name` of `module`, zero at the start, added when it isn't there: each module of a program that uses it defines it, and the linker keeps one.
+pub fn global_cell(module: LlvmModule, word: LlvmType, name: String) -> LlvmValue {
+  found := llvm_get_named_global(m: module.pointer, name)
+  if found != null_pointer() {
+    return LlvmValue { pointer: found }
+  }
+  global := llvm_add_global(m: module.pointer, ty: word.pointer, name)
+  llvm_set_initializer(global_var: global, constant_val: zeros(word).pointer)
+  llvm_set_linkage(global, linkage: linkage_number(linkage: WeakOdrLinkage))
+  llvm_set_alignment(v: global, bytes: 8)
+  LlvmValue { pointer: global }
+}
+
 /// The function `name` of `module` with the type `type_`, declared when it isn't there.
 pub fn function_named(
   module: LlvmModule,

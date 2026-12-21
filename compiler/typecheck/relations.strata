@@ -43,6 +43,7 @@ use typecheck.type_forms.{
   form_of,
   instantiated,
   is_open,
+  is_settled,
   named_type,
   parts_of,
   type_for,
@@ -630,6 +631,9 @@ pub fn unify(mut _solver: Solver, left, right: TypeId) -> Bool {
   }
   first := head(mut _solver, type_: left)
   second := head(mut _solver, type_: right)
+  if first == second && is_settled(_solver.types, type_: first) {
+    return true
+  }
   first_form := form_of(_solver.types, type_: first)
   second_form := form_of(_solver.types, type_: second)
   match first_form {
@@ -702,8 +706,8 @@ pub fn unify_all(mut _solver: Solver, left, right: []TypeId) -> Bool {
   if left.len() != right.len() {
     return false
   }
-  for (one, other) in left.zip(right) {
-    if !unify(mut _solver, left: one, right: other) {
+  for at in 0..left.len() {
+    if !unify(mut _solver, left: left[at], right: right[at]) {
       return false
     }
   }

@@ -179,14 +179,16 @@ pub type State = {
   pub applications: [](usize, TypeId),
   /// The predicates checked in this definition with nodes still open in them.
   pub open_predicates: []usize,
-  /// The type expected of the value the next statement binds, where the binding is not written.
-  pub bound_type: TypeId?,
+  /// The type of the place a nested assignment at hand gives a value, which the next `0assigned` or `0more` is bound as.
+  pub assigned_type: TypeId?,
   /// Whether each type with no variable and no type parameter carries a duty to close it, by its number: 1 for no, 2 for yes, 0 while not asked.
   pub duties: []u8,
   /// The questions asked about what types hold.
   pub holdings: []Holding,
   /// The impls that take operands of known types, by the method and the types.
   pub operator_choices: Dict[(Id, TypeId, []TypeId), []ImplChoice],
+  /// Whether a refined type has a whole number among its values, by the type and the number.
+  pub allowed: Dict[(TypeId, Int), Bool],
   /// The modules of the keys the definitions refer to.
   pub referenced:      []u32,
   pub written_binders: []usize,
@@ -347,10 +349,11 @@ pub fn state_for(
     region_reads: [],
     applications: [],
     open_predicates: [],
-    bound_type: None,
+    assigned_type: None,
     duties: [],
     holdings: [],
     operator_choices: Dict {},
+    allowed: Dict {},
     referenced: [],
     written_binders: [],
     region_tasks: [],

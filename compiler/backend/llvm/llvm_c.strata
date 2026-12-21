@@ -603,9 +603,6 @@ extern c "LLVMAddFunction" fn llvm_add_function(m: Ptr, name: CString, function_
 /// Obtain a Function value from a Module by its name.
 extern c "LLVMGetNamedFunction" fn llvm_get_named_function(m: Ptr, name: CString) -> Ptr
 
-/// Obtain a global variable from a Module by its name.
-extern c "LLVMGetNamedGlobal" fn llvm_get_named_global(m: Ptr, name: CString) -> Ptr
-
 /// Obtain an integer type from a context with specified bit width.
 extern c "LLVMInt1TypeInContext" fn llvm_int1_type_in_context(_c: Ptr) -> Ptr
 
@@ -670,6 +667,8 @@ extern c "LLVMSetAlignment" fn llvm_set_alignment(v: Ptr, bytes: u32)
 
 /// @defgroup LLVMCoreValueConstantGlobalVariable Global Variables
 extern c "LLVMAddGlobal" fn llvm_add_global(m, ty: Ptr, name: CString) -> Ptr
+
+extern c "LLVMGetNamedGlobal" fn llvm_get_named_global(m: Ptr, name: CString) -> Ptr
 
 extern c "LLVMSetInitializer" fn llvm_set_initializer(global_var, constant_val: Ptr)
 
@@ -1562,6 +1561,7 @@ pub contract LLVM: Capability {
   fn llvm_set_alignment(self, v: Ptr, bytes: u32)
   /// @defgroup LLVMCoreValueConstantGlobalVariable Global Variables
   fn llvm_add_global(self, m, ty: Ptr, name: CString) -> Ptr
+  fn llvm_get_named_global(self, m: Ptr, name: CString) -> Ptr
   fn llvm_set_initializer(self, global_var, constant_val: Ptr)
   fn llvm_set_global_constant(self, global_var: Ptr, is_constant: s32)
   /// Add an attribute to a function.
@@ -1772,6 +1772,9 @@ impl LLVM for LinkedLLVM {
   }
   fn llvm_add_global(self, m, ty: Ptr, name: CString) -> Ptr {
     llvm_add_global(m, ty, name)
+  }
+  fn llvm_get_named_global(self, m: Ptr, name: CString) -> Ptr {
+    llvm_get_named_global(m, name)
   }
   fn llvm_set_initializer(self, global_var, constant_val: Ptr) {
     llvm_set_initializer(global_var, constant_val)

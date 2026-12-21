@@ -143,17 +143,6 @@ fn visit(
 /// reference makes it, and where that is written.
 type FolderEdge = { from: []String, to: []String, module: ModulePath, position: usize }
 
-/// The folder of a module or prefix of the package: a module's file's folder,
-/// or the prefix itself.
-fn folder_of(written: WrittenPackage, path: ModulePath) -> []String {
-  for module in written.modules {
-    if module.path == path {
-      return module.folder
-    }
-  }
-  path.path
-}
-
 /// The paths of modules, and of the folders that hold them.
 fn paths_and_prefixes(known: []ModulePath) -> Set[ModulePath] {
   mut paths: Set[ModulePath] = Set {}
@@ -176,8 +165,12 @@ pub fn folder_cycles(
 ) -> []Problem {
   mut edges: []FolderEdge = []
   folders := paths_and_prefixes(known)
+  mut folder_of: Dict[ModulePath, []String] = Dict {}
+  for module in written.modules {
+    mut folder_of.insert(key: module.path, value: module.folder)
+  }
   for linked in modules {
-    from := folder_of(written, path: linked.path)
+    from := folder_of.get(linked.path) or linked.path.path
     mut targets: [](ModulePath, usize) = []
     for written_ in linked.imports {
       match import_module(known, package: written.name, written: written_) {
@@ -200,10 +193,12 @@ pub fn folder_cycles(
       mut targets.push((referenced, 0))
     }
     for (target, position) in targets {
-      if target.package == written.name && written.modules.any(module -> module.path == target) {
-        to := folder_of(written, path: target)
-        if to != from {
-          mut edges.push(FolderEdge { from, to, module: linked.path, position })
+      if target.package == written.name {
+        match folder_of.get(target) {
+          Some(to) => if to != from {
+            mut edges.push(FolderEdge { from, to, module: linked.path, position })
+          },
+          None => (),
         }
       }
     }

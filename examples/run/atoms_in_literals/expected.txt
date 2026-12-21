@@ -1,0 +1,9 @@
+7
+none 7
+1 none dot 8
+none 9 10
+none 11
+5/6 12
+none dot 13
+none 14
+3/4 15

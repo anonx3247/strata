@@ -1,0 +1,23 @@
+//! Arrays of vectors: each element keeps every lane when the array is made, set, copied and sliced (SPEC.md 12.6, 12.13).
+
+use std.io.Console
+use core.simd.Vector
+
+fn lanes(_vector: Vector[s64, 4]) -> []s64 {
+  [_vector.lane(index) for index in 0..4]
+}
+
+fn main(cap console: Console) {
+  ones: Vector[s64, 4] = splat(1)
+  twos: Vector[s64, 4] = splat(2)
+  mut fixed: [3]Vector[s64, 4] = filled_array(element: ones)
+  before := fixed
+  fixed[1] = twos
+  console.print(f"{lanes(fixed[0])} {lanes(fixed[1])} {lanes(fixed[2])} {lanes(before[1])}")
+  open := [ones, twos, ones, twos].to_array()
+  part := open[1..3]
+  console.print(f"{lanes(open[3])} {lanes(part[0])} {lanes(part[1])}")
+  widest: Vector[s64, 64] = splat(7)
+  wide: [2]Vector[s64, 64] = filled_array(element: widest)
+  console.print(f"{wide[0].lane(63)} {wide[1].lane(0)} {wide[1].lane(63)}")
+}

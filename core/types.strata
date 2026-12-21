@@ -26,8 +26,8 @@ pub type MemberKind =
   | RecordKind { pub fields: []Field }
   /// A member a sum declares with no payload: `Empty`.
   | AtomKind
-  /// A member a sum declares over one type: `Square(f64)`.
-  | WrapperKind
+  /// A member a sum declares over one type, its payload's: `Square(f64)`.
+  | WrapperKind { pub payload: Type }
   /// A type core declares (the numbers, `String`, `Bool`, `List`, `Option`, …): generic code reaches it only through its own impls.
   | BuiltinKind
 
@@ -37,6 +37,14 @@ pub type Field = { pub name: String, pub type_: Type, pub public: Bool }
 impl Field {
   /// The value of this field in `record`, a value of the type it was read from. Read in a `derived impl` over a field of its type parameter, where its result's type is the field's own, bound by the derived contract (SPEC.md 6.6); compiled once per field.
   pub fn get[R, F](self, _record: R) -> F {
+    ?primitive
+  }
+  /// The value of this field in `record`, taken out: the record holds no value there (a zero word) until `set` gives it one. With `set`, a field changed in place, its value held once (`mut rows := f.take(mut r)`, `mut rows.push(row)`, `f.set(mut r, rows)`).
+  pub fn take[R, F](self, mut _record: R) -> F {
+    ?primitive
+  }
+  /// Gives this field of `record` the value `value`, dropping the one it held.
+  pub fn set[R, F](self, mut _record: R, _value: F) {
     ?primitive
   }
 }

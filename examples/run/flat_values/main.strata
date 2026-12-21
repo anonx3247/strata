@@ -1,0 +1,150 @@
+//! A tree whose nodes hold a sum held in place, with counted values in it.
+
+use std.io.Console
+
+/// A written number.
+type Number =
+  | Small(Int)
+  | Large([]u8)
+
+/// A chain of words, its nodes plain words alone.
+type Chain =
+  | End
+  | Link { value: s64, next: Chain }
+  | Wide { a: s64, b: s64, c: s64, next: Chain }
+
+/// The sum of a chain's values.
+fn length(tree: Flat[Chain, Never], id: u32) -> s64 {
+  match tree[id] {
+    End => 0,
+    Link { value, next } => value + length(tree, id: next),
+    Wide { a, b, c, next } => a * b + c + length(tree, id: next),
+  }
+}
+
+/// A chain written as its lists of words and read back.
+fn read_back() -> String {
+  mut tree: Flat[Chain, Never] = empty()
+  mut last: u32 = mut tree.push(node: End)
+  for at in 0..700 {
+    last = mut tree.push(node: Link { value: at, next: last })
+    last = mut tree.push(node: Wide { a: 2, b: at, c: -1, next: last })
+  }
+  columns := tree.columns() or { return "some node is kept" }
+  read: Flat[Chain, Never] ! ColumnsRefused = of_columns(columns)
+  mut again := read except {
+    _ => return "refused",
+  }
+  mut wild := columns
+  wild.nodes[3] = Node { head: 5, payload: 0 }
+  wild_read: Flat[Chain, Never] ! ColumnsRefused = of_columns(columns: wild)
+  refused := match wild_read {
+    Ok(_) => "kept",
+    Err(why) => if why.reason == UnknownKind {
+      f"unknown kind at {why.node}"
+    } else {
+      "other"
+    },
+  }
+  mut later := columns
+  later.nodes[1] = later.nodes[5]
+  later_read: Flat[Chain, Never] ! ColumnsRefused = of_columns(columns: later)
+  pointing := match later_read {
+    Ok(_) => "kept",
+    Err(why) => if why.reason == ChildNotBefore {
+      f"not before at {why.node}"
+    } else {
+      "other"
+    },
+  }
+  again[last] = End
+  f"{length(tree, id: last)} {length(tree: again, id: last)} {length(tree: again, id: last - 1)} {again.len()} {refused} {pointing}"
+}
+
+/// A colour.
+type Mark =
+  | Red
+  | Blue
+
+/// A list of marked numbers.
+type Marks =
+  | NoMark
+  | Marked { mark: Mark, value: s64, next: Marks }
+
+/// Whether a marks tree whose words were overwritten is refused for a tag of no `Mark`.
+fn marks_refused() -> String {
+  mut tree: Flat[Marks, Never] = empty()
+  last: u32 = mut tree.push(node: NoMark)
+  _ := mut tree.push(node: Marked { mark: Blue, value: 1, next: last })
+  mut columns := tree.columns() or { return "some node is kept" }
+  columns.words = [77 for _ in columns.words]
+  read: Flat[Marks, Never] ! ColumnsRefused = of_columns(columns)
+  match read {
+    Ok(_) => "kept",
+    Err(why) => if why.reason == OtherValue {
+      f"other value at {why.node}"
+    } else {
+      "other"
+    },
+  }
+}
+
+/// An expression of numbers.
+type Formula =
+  | Literal { place: u32, number: Number }
+  | Named { name: String, scale: s64 }
+  | Both { first: Formula, second: Formula, wide: s64 }
+
+/// The sum of a formula's numbers.
+fn total(tree: Flat[Formula, Never], id: u32) -> Int {
+  match tree[id] {
+    Literal { number, place } => match number {
+      Small(value) => value + place.to_int(),
+      Large(bytes) => bytes.len().to_int(),
+    },
+    Named { name, scale } => name.byte_len().to_int() * scale.to_int(),
+    Both { first, second, wide } => total(tree, id: first)
+      + total(tree, id: second)
+      + wide.to_int(),
+  }
+}
+
+/// A tree changed while one of its nodes is read: what was read stays.
+fn renamed(tree: Flat[Formula, Never], id: u32) -> String {
+  mut changed := tree
+  match changed[id] {
+    Named { name, .. } => {
+      changed[id] = Named { name: name + name, scale: 0 }
+      for at in 0..2000 {
+        _ := mut changed.push(node: Named { name: f"n{at}", scale: 1 })
+      }
+      match changed[id] {
+        Named { name: after, .. } => f"{name} {after}",
+        _ => "lost",
+      }
+    },
+    _ => "none",
+  }
+}
+
+fn main(cap console: Console) {
+  console.print(read_back())
+  console.print(marks_refused())
+  mut tree: Flat[Formula, Never] = empty()
+  small: u32 = mut tree.push(node: Literal { place: 3, number: Small(2 ** 80) })
+  large: u32 = mut tree.push(node: Literal { place: 4, number: Large([1, 2, 3]) })
+  named: u32 = mut tree.push(node: Named { name: "a name longer than a word", scale: -2 })
+  both: u32 = mut tree.push(node: Both { first: small, second: large, wide: 5 })
+  top: u32 = mut tree.push(node: Both { first: both, second: named, wide: -1 })
+  console.print(f"{total(tree, id: top)}")
+  console.print(renamed(tree, id: named))
+  console.print(
+    f"{total(tree, id: top)} {tree[small] == tree[small]} {tree[small] == tree[large]} {tree[both] == tree[top]}",
+  )
+  former := tree
+  tree[large] = Both { first: small, second: small, wide: 0 }
+  tree[both] = Literal { place: 1, number: Small(1) }
+  console.print(
+    f"{total(tree, id: top)} {total(tree: former, id: top)} {tree.references(id: large)}",
+  )
+}

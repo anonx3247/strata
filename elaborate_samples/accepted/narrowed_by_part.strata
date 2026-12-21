@@ -1,0 +1,20 @@
+//! A pattern that takes only some values of a member leaves the member in the type when it fails (SPEC.md 6.5).
+
+type Colour =
+  | Red
+  | Green
+  | Blue
+
+fn rank(found: Colour?) -> s64 {
+  if found is Some(Red) {
+    return 1
+  }
+  if found is Some(Green) {
+    return 2
+  }
+  match found {
+    Some(Blue) => 3,
+    Some(_) => 0,
+    None => 4,
+  }
+}
