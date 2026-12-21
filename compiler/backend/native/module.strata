@@ -246,7 +246,6 @@ pub fn native_part(part: ModulePlan) -> NativePart {
     mut unwind.push(
       UnwindEntry {
         symbol: routine.symbol,
-        start,
         length,
         encoding: made.unwind_encoding,
         personality: landing.0,
