@@ -146,7 +146,9 @@ pub type Builder = {
   pub result_kind: Kind,
   pub by_hand:     Bool,
   pub lends:       Bool = false,
-  pub uncounted:   Set[usize] = Set {}, // the blocks of an arena's body, which count nothing
+  /// The parameters whose word is a value holding no block (`Routine.plain_parameters`).
+  pub plain_parameters: Set[ValueIndex] = Set {},
+  pub uncounted:        Set[usize] = Set {}, // the blocks of an arena's body, which count nothing
   /// The type of each slot that holds no word.
   pub slot_types: Dict[SlotIndex, ValueType] = Dict {},
   code:           Code,
@@ -1046,6 +1048,7 @@ pub fn finish_code(_builder: Builder) -> Code {
     result_kind: b.result_kind,
     by_hand: b.by_hand,
     lends: b.lends,
+    plain_parameters: b.plain_parameters,
     uncounted: b.uncounted,
   }
   code
