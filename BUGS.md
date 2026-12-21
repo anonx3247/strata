@@ -69,12 +69,10 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **the accepted sample `duties` is refused.** `elaborate_samples/accepted/duties.strata` line 83: "`checksum` keeps its parameter `_buffer` (it stores, sends, returns or moves it): write `move other` to give `other` away", so `the_accepted_samples_elaborate` and `the_round_trip_laws_hold_for_the_accepted_samples` (`strata test compiler accepted --integration`) fail.
   Where: the keeps-its-parameter check in elaborate, or the sample. Source: front-end profiling. Confidence: sure (main 4221d79a6, 2026-12-17).
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.
-  Where: compiler/elaborate/infer.strata, field comprehensions and `made_field_type`. Source: flat-core (#1758). Confidence: sure (seen while writing core/flat.strata, 2026-12-17).
+  Where: compiler/typecheck/records.strata, field comprehensions and `made_field_type`. Source: flat-core (#1758). Confidence: sure (seen while writing core/flat.strata, 2026-12-17).
 
-- [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
-  Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
 - [ ] **globals: the checks SPEC.md 2.3 names are partly built.** Built: parse, print, `main` assigning any global, a `global mut`'s module assigning it, other assignments refused, a `global mut` named in a `spawn` body refused, reads and writes in a one-word cell, start values before `main`, a global allocator (`tensor.device { … }`). Not built: that `main` assigns each global with no start value before a call that may read it, and only once (an unset global reads as the word 0); a start value reading another global; a `global mut` reached by another module through `cap` (section 6.9) or by a function a task calls (section 10.4), and its rules in arenas and freezing (10.4, 10.11); globals wider than a word (refused at build); start values under `strata test` (its entry runs none); the MIR model (`backend.mir.model`) stops at a global's cell.
-  Where: elaborate.infer (`global_assignment`, `mutable_in_task`), backend.lower (`global_starts`, `lower_entry`). Source: grada-globals. Confidence: sure.
+  Where: typecheck (`global_assignment`, `mutable_in_task`), backend.lower (`global_starts`, `lower_entry`). Source: grada-globals. Confidence: sure.
 
 
 - [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
@@ -83,13 +81,27 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
   Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
 
-- [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
-  Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
 ## Printer
 
 - [ ] **the printer drops the type arguments of a generic call whose arguments don't name them.** `match of_columns[Chain, Never](columns) { Ok(tree) => …, Err(_) => … }` (in a module that declares `Chain`) is refused by `strata fmt`: "the printer's text of this package does not check … write the type here: it could not be inferred". `of_columns`'s `T` and `Kept` appear only in its result. The workaround is an annotated binding: `read: Result[Flat[Chain, Never], ColumnsRefused] = of_columns(columns)`.
   Where: the printer, which reprints a call from the elaborated tree without its explicit type arguments. Source: flat-speed (#1899). Confidence: sure (2026-12-21).
+- [ ] **`strata fmt` moves a `//` comment that stands between two definitions.** With a package whose `main.strata` is
+
+  ```strata
+  /// One.
+  pub type One = { pub a: s64, pub b: s64 }
+
+  // A section
+
+  /// Two.
+  pub type Two = { pub a: s64, pub b: s64 }
+
+  fn main() {}
+  ```
+
+  the first `strata fmt FOLDER` puts `// A section` under `/// Two.`, and the second puts it inside the type, after `pub a: s64,`, with the record broken over lines. So `fmt FOLDER --check` refuses what `fmt` just wrote.
+  Where: the parser's attachment of comments, or the printer's place for them (not isolated). Source: type-list-design branch. Confidence: sure (reproduced with a compiler built from origin/main acb039d77, 2026-12-17).
 
 - [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
   Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).

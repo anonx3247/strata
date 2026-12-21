@@ -77,8 +77,8 @@ use syntax.tree.{
 }
 use syntax.tree
 use syntax.program.Package
-use elaborate.purity.pure_functions_and_ref_writers
-use elaborate.world.structural_key
+use typecheck.purity.pure_functions_and_ref_writers
+use typecheck.names.structural_key
 use syntax.walk.{
   size,
   children,
@@ -786,7 +786,7 @@ fn top_interface_size(_top: Definition) -> usize {
   }
 }
 
-/// Where a placed function's parts start. A law's statement is its body; an impl's bodies follow its interface in the order of its methods.
+/// Where a placed function's parts start. A law's statement is its body; an impl's bodies follow its interface: its proofs of laws, then its methods' bodies, each in order.
 fn layout_of(_placed: Placed) -> Layout {
   signature := signature_of(_placed.function) or {
     return Layout { parameter_types: [], parameters: [], result: None, contracts: [], body: None }
@@ -826,7 +826,15 @@ fn layout_of(_placed: Placed) -> Layout {
     _ => {
       mut after := top_interface_size(_placed.top)
       match _placed.top.form {
-        Impl { methods, .. } => {
+        Impl { laws, methods, .. } => {
+          for stated in laws {
+            match stated.proof {
+              Some(proof) => {
+                after += size(ExpressionNode(proof))
+              },
+              None => (),
+            }
+          }
           for method in methods {
             if method.id == _placed.function.id {
               body = Some(after)

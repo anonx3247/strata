@@ -1,0 +1,149 @@
+//! A type as a message writes it.
+
+use interning.table.{NodeId as TypeId}
+use syntax.sugar.{IntegerSpelling, integer_spelled}
+use syntax.tree.{Capability, Id, Mutable, Plain}
+use typecheck.builtin_keys.CoreKeys
+use typecheck.meanings.{Meanings, name_of}
+use typecheck.relations.{arithmetic_value, is_arithmetic}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  Types,
+  ValueForm,
+  form_of,
+}
+
+/// A type's text; `generics` names the type parameters in scope.
+pub fn type_text(types: Types, meanings: Meanings, generics: []String, type_: TypeId) -> String {
+  match form_of(types, type_) {
+    NamedForm { key, arguments } => {
+      core := meanings.core
+      match arguments {
+        [left, right] => if is_arithmetic(core, key) {
+          match (form_of(types, type_: left), form_of(types, type_: right)) {
+            (ValueForm { value: first }, ValueForm { value: second }) => {
+              return match arithmetic_value(core, key, left: first, right: second) {
+                Some(value) => f"{value}",
+                None => f"{first} {symbol_of(core, key)} {second}",
+              }
+            },
+            _ => if may_be_value(types, core, type_: left)
+              && may_be_value(types, core, type_: right) {
+              first_text := operand_text(types, meanings, generics, type_: left)
+              second_text := operand_text(types, meanings, generics, type_: right)
+              return f"{first_text} {symbol_of(core, key)} {second_text}"
+            },
+          }
+        },
+        _ => (),
+      }
+      name := name_of(meanings, key) or "?"
+      if key == core.signed_integer || key == core.unsigned_integer {
+        match arguments {
+          [width] => match form_of(types, type_: width) {
+            ValueForm { value } => if value >= 1 && value <= 128 {
+              return integer_spelled(
+                spelling: IntegerSpelling { signed: key == core.signed_integer, width: value },
+              )
+            },
+            _ => (),
+          },
+          _ => (),
+        }
+      }
+      if arguments.len() == 0 {
+        name
+      } else {
+        f"{name}[{types_text(types, meanings, generics, items: arguments)}]"
+      }
+    },
+    RecordForm { fields, open } => {
+      mut parts: []String = list_with_room(room: fields.len() + 1)
+      for field in fields {
+        mut parts.push(f"{field.name}: {type_text(types, meanings, generics, type_: field.type_)}")
+      }
+      if open {
+        mut parts.push("..")
+      }
+      "{ " + join(parts, separator: ", ") + " }"
+    },
+    TupleForm { elements } => f"({types_text(types, meanings, generics, items: elements)})",
+    SumForm { members } => join(
+      parts:     [type_text(types, meanings, generics, type_: member) for member in members],
+      separator: " | ",
+    ),
+    FunctionForm { parameters, result } => {
+      mut parts: []String = list_with_room(room: parameters.len())
+      for parameter in parameters {
+        mode := match parameter.mode {
+          Plain => "",
+          Mutable => "mut ",
+          Capability => "cap ",
+        }
+        mut parts.push(
+          f"{mode}{parameter.name}: {type_text(types, meanings, generics, type_: parameter.type_)}",
+        )
+      }
+      f"({join(parts, separator: ", ")}) -> {type_text(types, meanings, generics, type_: result)}"
+    },
+    RefinedForm { base, .. } => f"{type_text(types, meanings, generics, type_: base)} where …",
+    GenericForm { index } => generics.get(index) or "Self",
+    ValueForm { value } => f"{value}",
+    AnyValueForm => "_",
+    OpenForm { .. } => "_",
+  }
+}
+
+fn types_text(types: Types, meanings: Meanings, generics: []String, items: []TypeId) -> String {
+  join(
+    parts:     [type_text(types, meanings, generics, type_: item) for item in items],
+    separator: ", ",
+  )
+}
+
+/// The operator a computed value argument is written with (SPEC.md 6.7).
+fn symbol_of(core: CoreKeys, key: Id) -> String {
+  if key == core.add.contract_ {
+    "+"
+  } else if key == core.subtract.contract_ {
+    "-"
+  } else if key == core.multiply.contract_ {
+    "*"
+  } else if key == core.divide.contract_ {
+    "/"
+  } else {
+    "%"
+  }
+}
+
+/// Whether a type argument may be a value (SPEC.md 6.7).
+fn may_be_value(types: Types, core: CoreKeys, type_: TypeId) -> Bool {
+  match form_of(types, type_) {
+    ValueForm { .. } => true,
+    GenericForm { .. } => true,
+    OpenForm { .. } => true,
+    NamedForm { key, arguments } => arguments.len() == 2 && is_arithmetic(core, key),
+    _ => false,
+  }
+}
+
+/// An operand of a computed value argument: in parentheses when it is computed itself.
+fn operand_text(types: Types, meanings: Meanings, generics: []String, type_: TypeId) -> String {
+  text := type_text(types, meanings, generics, type_)
+  match form_of(types, type_) {
+    NamedForm { arguments, .. } => if arguments.len() == 2 && text.contains(" ") {
+      f"({text})"
+    } else {
+      text
+    },
+    _ => text,
+  }
+}

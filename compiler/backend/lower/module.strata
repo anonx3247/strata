@@ -1,5 +1,6 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
+use backend.llvm.spent.spent
 use syntax.tree.numbered_path
 use syntax.tree.{
   Law,
@@ -754,16 +755,16 @@ type Lowering = {
   },
   /// `type_facts` of `types`.
   facts: TypeFacts = TypeFacts { bases: Dict {}, changes: no_facts(), compile_time: no_facts() },
-  /// `concrete` of each closed type read, by its place, while the bindings stay (`closed_read`).
-  read_ids: Dict[u64, NodeId] = Dict {},
   /// `kind_key_of` of each type read from the store, by its place, from the batches merged so far in this attempt.
   kind_keys: Dict[u64, KindKey] = Dict {},
   /// `BatchTypes.field_slots` of the batches merged so far in this attempt.
-  field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  field_slots: Dict[(TypeIdentity, ModulePath), RecordPlaces] = Dict {},
   /// `member_slots` the batches merged so far worked out, as `BatchTypes` keys them.
   member_slots: Dict[(TypeIdentity, Id?), []FieldSlot] = Dict {},
   /// `BatchTypes.member_shapes` of the batches merged so far in this attempt.
   member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
+  /// What the batches before worked out about the stored types.
+  answers: StoredAnswers = StoredAnswers {},
   /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
   batch: BatchTypes = BatchTypes {
     overlay: types_overlay(
@@ -785,7 +786,7 @@ type BatchTypes = {
   /// `kind_key_of` of each type read from the store, by its place.
   kind_keys: Dict[u64, KindKey] = Dict {},
   /// `field_place`'s slots of each concrete record type, by its identity and the module reading it.
-  field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  field_slots: Dict[(TypeIdentity, ModulePath), RecordPlaces] = Dict {},
   /// `member_slots` of each concrete record type, or member of a sum, by its identity and the member.
   member_slots: Dict[(TypeIdentity, Id?), []FieldSlot] = Dict {},
   /// `member_shapes` of each sum type `tag_in` reads a tag of, by its identity.
@@ -802,6 +803,22 @@ type BatchTypes = {
   layout_ids: Dict[NodeId, NodeId] = Dict {},
   /// `kind_key_of_id` of each concrete type id.
   id_kind_keys: Dict[NodeId, KindKey] = Dict {},
+  /// Each concrete type id whose parts were noted (`note_held_in_types`).
+  noted: Set[NodeId] = Set {},
+  /// `machine_type_made` of each type without a place, by its identity.
+  made_machines: Dict[TypeIdentity, ValueType] = Dict {},
+}
+
+/// What batches worked out about types the stored types number, whose ids every batch shares: merged as each batch ends, read by those after it.
+type StoredAnswers = {
+  machine:      Dict[NodeId, ValueType] = Dict {},
+  closed_reads: Dict[u64, NodeId] = Dict {},
+  expressions:  Dict[NodeId, Expression] = Dict {},
+  layout_ids:   Dict[NodeId, NodeId] = Dict {},
+  kind_keys:    Dict[NodeId, KindKey] = Dict {},
+  noted:        Set[NodeId] = Set {},
+  /// `machine_type_made`'s answers.
+  made_machines: Dict[TypeIdentity, ValueType] = Dict {},
 }
 
 /// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
@@ -815,8 +832,7 @@ fn closed_read(mut l: Lowering, type_: Expression) -> NodeId? {
   if place == 0 || l.binds_numbers || type_.form is SelfType {
     return None
   }
-  reads_kept(mut l)
-  match l.read_ids.get(place) {
+  match l.answers.closed_reads.get(place) {
     Some(known) => {
       return known
     },
@@ -824,7 +840,6 @@ fn closed_read(mut l: Lowering, type_: Expression) -> NodeId? {
   }
   match l.batch.closed_reads.get(place) {
     Some(known) => {
-      mut l.read_ids.insert(key: place, value: known)
       return known
     },
     None => {},
@@ -837,12 +852,15 @@ fn closed_read(mut l: Lowering, type_: Expression) -> NodeId? {
   facts := l.facts
   closed := without_names_of(types, overlay: mut l.batch.overlay, facts, type_: read)
   mut l.batch.closed_reads.insert(key: place, value: closed)
-  mut l.read_ids.insert(key: place, value: closed)
   closed
 }
 
 /// A type id as an expression, made once a batch.
 fn type_of_id(mut l: Lowering, id: NodeId) -> Expression {
+  match l.answers.expressions.get(id) {
+    Some(known) => return known,
+    None => {},
+  }
   match l.batch.expressions.get(id) {
     Some(known) => known,
     None => {
@@ -880,6 +898,10 @@ fn id_of_type(mut l: Lowering, type_: Expression) -> NodeId {
 
 /// The id of the concrete type whose layout values of the concrete type `id` take: its underlying type's (`underlying_layout`), else `id`; worked out once a batch.
 fn layout_id(mut l: Lowering, id: NodeId) -> NodeId {
+  match l.answers.layout_ids.get(id) {
+    Some(known) => return known,
+    None => {},
+  }
   match l.batch.layout_ids.get(id) {
     Some(known) => known,
     None => {
@@ -897,16 +919,37 @@ fn layout_id(mut l: Lowering, id: NodeId) -> NodeId {
 /// The machine type a value of `type_` (as the instance being lowered writes it) is held in: a wide integer for a machine integer wider than 64 bits, an aggregate for a record held in place in several words, a word for any other. Read by its id (`machine_type_of`) when what the type is holds whatever the bindings.
 fn machine_type(mut l: Lowering, type_: Expression?) -> ValueType {
   given := type_ or { return machine_type_written(mut l, type_) }
-  if given.place == 0 {
+  if l.binds_numbers {
     return machine_type_written(mut l, type_)
   }
+  if given.place == 0 {
+    return machine_type_made(mut l, type_: given)
+  }
   id := id_of_type(mut l, type_: given)
-  if l.binds_numbers
-    || changes_of(types: l.types, overlay: l.batch.overlay, facts: l.facts, type_: id) {
+  if changes_of(types: l.types, overlay: l.batch.overlay, facts: l.facts, type_: id) {
     machine_type_written(mut l, type_)
   } else {
     machine_type_of(mut l, type_: id)
   }
+}
+
+/// `machine_type` of a type the lowering made, which has no place: kept by its identity when substitution leaves it as it is.
+fn machine_type_made(mut l: Lowering, type_: Expression) -> ValueType {
+  if changes_in_substitution(type_) {
+    return machine_type_written(mut l, type_: type_)
+  }
+  key := identity_of(type_)
+  match l.answers.made_machines.get(key) {
+    Some(known) => return known,
+    None => {},
+  }
+  match l.batch.made_machines.get(key) {
+    Some(known) => return known,
+    None => {},
+  }
+  found := machine_type_written(mut l, type_: type_)
+  mut l.batch.made_machines.insert(key, value: found)
+  found
 }
 
 /// A type read in the definition being walked, with its type parameters put in and the names of refinements at its top replaced by what they refine: made from its id when substitution leaves it as it is (`closed_read`), the read itself when that is its own concrete type.
@@ -952,6 +995,10 @@ fn concrete_written(l: Lowering, type_: Expression) -> Expression {
 
 /// `machine_type` of a concrete type by its id, worked out once a batch.
 fn machine_type_of(mut l: Lowering, type_: NodeId) -> ValueType {
+  match l.answers.machine.get(type_) {
+    Some(known) => return known,
+    None => {},
+  }
   match l.batch.machine.get(type_) {
     Some(known) => known,
     None => {
@@ -1639,6 +1686,10 @@ fn kind_of_id(mut l: Lowering, id: NodeId) -> Kind {
 
 /// `kind_key_of` of a concrete type by its id, worked out once a batch.
 fn kind_key_of_id(mut l: Lowering, id: NodeId) -> KindKey {
+  match l.answers.kind_keys.get(id) {
+    Some(known) => return known,
+    None => {},
+  }
   match l.batch.id_kind_keys.get(id) {
     Some(known) => known,
     None => {
@@ -1751,7 +1802,6 @@ fn reads_kept(mut l: Lowering) {
     l.read_machines = Dict {}
     l.read_compile_times = Dict {}
     l.read_noted = Set {}
-    l.read_ids = Dict {}
     l.read_kinds_version = l.bindings_version
   }
 }
@@ -2690,23 +2740,17 @@ fn own_size_kind(mut l: Lowering, type_: Expression) -> IntegerKind? {
     },
     None => {},
   }
-  plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
-  match vector_value_type(mut l, type_: plain) {
-    Some(vector) => return IntegerKind { width: 64 * words_held(vector), signed: 0 },
-    None => {},
+  match machine_type(mut l, type_: type_) {
+    Vector { lane, lanes } => IntegerKind {
+      width: 64 * words_held(Vector { lane, lanes }),
+      signed: 0,
+    },
+    Aggregate { words } => IntegerKind { width: 64 * words, signed: 0 },
+    _ => narrow_scalar_kind(
+      l,
+      plain: without_names(index: l.index, type_: concrete(mut l, type_: type_)),
+    ),
   }
-  words := inline_words(mut l, type_)
-  if words >= 2 {
-    return IntegerKind { width: 64 * words, signed: 0 }
-  }
-  in_place := sum_in_place(l, type_: plain)
-  if in_place > 0 {
-    return IntegerKind { width: 64 * in_place, signed: 0 }
-  }
-  if pair_option(mut l, type_) is Some(_) {
-    return IntegerKind { width: 128, signed: 0 }
-  }
-  narrow_scalar_kind(l, plain)
 }
 
 /// The bits a record holds a scalar in when narrower than a word (SPEC.md 10.2), as an unsigned or signed integer kind: a machine integer at its width, a `Bool` in 1 bit, an `f32` in 32 and an `f16` or `bf16` in 16 (`float_memory_format`).
@@ -3348,10 +3392,7 @@ fn inline_words(mut l: Lowering, type_: Expression) -> usize {
 
 /// Whether a type is a record held in place in more than one word: its values are aggregates.
 fn in_several_words(mut l: Lowering, type_: Expression) -> Bool {
-  plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
-  held_words(mut l, type_: plain, depth: 0) >= 2
-    || pair_of_plain(mut l, plain) is Some(_)
-    || sum_in_place(l, type_: plain) > 0
+  machine_type(mut l, type_: type_) is Aggregate { .. }
 }
 
 /// `inline_record` for a type as lowering sees it, looking at most `inline_depth` records deep.
@@ -3625,7 +3666,7 @@ fn made_sum_limit() -> usize {
   12
 }
 
-/// The sum a member or an atom is of, or a sum written in place listing only members of one sum, or the type itself.
+/// The sum a member or an atom is of, the sum a `distinct` type is stored as, or a sum written in place listing only members of one sum, or the type itself.
 fn sum_of(l: Lowering, type_: Expression) -> Expression {
   match type_.form {
     SumType { members } => {
@@ -3643,7 +3684,26 @@ fn sum_of(l: Lowering, type_: Expression) -> Expression {
       }
       owner or type_
     },
-    _ => atom_owner(l, type_) or type_,
+    _ => match atom_owner(l, type_) {
+      Some(owner) => owner,
+      None => match distinct_stored_as(l, type_) {
+        Some(under) => sum_of(l, type_: under),
+        None => type_,
+      },
+    },
+  }
+}
+
+/// The type a `distinct` type's values are stored as, when it names another type (SPEC.md 10.2): None for any other type.
+fn distinct_stored_as(l: Lowering, type_: Expression) -> Expression? {
+  key := head_key(type_)?
+  if !is_wrapper(l, type_) {
+    return None
+  }
+  under := payload_type(index: l.index, type_, key)?
+  match under.form {
+    Global { .. } | TypeApplication { .. } => under,
+    _ => None,
   }
 }
 
@@ -4086,6 +4146,7 @@ fn fill_sum_words(mut l: Lowering, types: []Id) {
     }
     l.sum_words = found
     l.made_words = made
+    layouts_forgotten(mut l)
     fill_held(mut l, types)
   }
   mut tags: Dict[Int, usize] = Dict {}
@@ -4102,10 +4163,16 @@ fn fill_sum_words(mut l: Lowering, types: []Id) {
   }
   l.tag_words = tags
   tag_made_members(mut l)
-  l.batch.machine = Dict {}
-  l.batch.field_slots = Dict {}
-  l.batch.member_shapes = Dict {}
-  l.batch.member_slots = Dict {}
+  layouts_forgotten(mut l)
+}
+
+/// Empties each table of answers that read how types are held, for when that changes.
+fn layouts_forgotten(mut l: Lowering) {
+  l.answers = StoredAnswers {}
+  l.batch = BatchTypes { overlay: l.batch.overlay, machine: Dict {} }
+  l.kind_keys = Dict {}
+  l.field_slots = Dict {}
+  l.member_slots = Dict {}
   l.member_shapes = Dict {}
   l.member_slots = Dict {}
   l.field_slots = Dict {}
@@ -4600,6 +4667,22 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
 
 /// `note_held_in_types` of a type read from the stored trees, once a place while the bindings stay.
 fn noted_read(mut l: Lowering, type_: Expression) {
+  match type_.form {
+    Global { .. } => return,
+    _ => {},
+  }
+  match closed_read(mut l, type_) {
+    Some(id) => {
+      if l.answers.noted.contains(id) || l.batch.noted.contains(id) {
+        return
+      }
+      mut l.batch.noted.insert(id)
+      made := type_of_id(mut l, id)
+      note_held_in_types(mut l, type_: made)
+      return
+    },
+    None => {},
+  }
   if type_.place != 0 {
     reads_kept(mut l)
     if l.read_noted.contains(type_.place) {
@@ -7613,30 +7696,37 @@ fn reads_underlying(mut l: Lowering, record: Expression, field: Id) -> Bool {
     )
 }
 
+/// Where a record's fields are held: each field's key and its slot, in the order the record declares them.
+type RecordPlaces = { fields: []Id, slots: []FieldSlot }
+
+/// Where the fields of the concrete record type `subject` are held, worked out once a batch; None for a type that has no fields.
+fn record_places(mut l: Lowering, subject: Expression) -> RecordPlaces? {
+  key := (identity_of(subject), l.module)
+  match l.field_slots.get(key) {
+    Some(known) => return known,
+    None => {},
+  }
+  match l.batch.field_slots.get(key) {
+    Some(known) => return known,
+    None => {},
+  }
+  fields := record_fields(index: l.index, source: l.source, type_: subject)?
+  written := slots_of_fields(mut l, fields)
+  slots := slots_held(mut l, record: subject, slots: written)
+  found := RecordPlaces { fields: [field.id for field in fields], slots }
+  mut l.batch.field_slots.insert(key, value: found)
+  found
+}
+
 fn field_place(mut l: Lowering, record: Expression, field: Id) -> FieldSlot {
   subject := concrete(mut l, type_: record.type_)
   whole := FieldSlot { word: 1, bit: 0, width: 64, signed: false }
-  match record_fields(index: l.index, source: l.source, type_: subject) {
-    Some(fields) => {
-      key := (identity_of(subject), l.module)
-      merged := l.field_slots.get(key)
-      slots := match if merged is Some(_) {
-        merged
-      } else {
-        l.batch.field_slots.get(key)
-      } {
-        Some(known) => known,
-        None => {
-          field_slots_found := slots_of_fields(mut l, fields)
-          found := slots_held(mut l, record: subject, slots: field_slots_found)
-          mut l.batch.field_slots.insert(key, value: found)
-          found
-        },
-      }
+  match record_places(mut l, subject) {
+    Some(places) => {
       mut position: usize = 0
-      for field_ in fields {
-        if field_.id == field {
-          return slots.get(position) or whole
+      for known in places.fields {
+        if known == field {
+          return places.slots.get(position) or whole
         }
         position += 1
       }
@@ -9704,7 +9794,15 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         constant(b: mut f.builder, value: 0)
       } else {
         values := lower_operands(mut l, mut f, expressions: elements)
-        make_block(mut l, mut f, tag: 0, values)
+        types := match without_names(
+          index: l.index,
+          type_: concrete(mut l, type_: expression.type_),
+        ).form {
+          TupleType { elements: declared } => declared,
+          _ => [],
+        }
+        held := all_as_declared(mut l, mut f, values, types)
+        make_block(mut l, mut f, tag: 0, values: held)
       }
     },
     ListLiteral { elements } => {
@@ -11774,7 +11872,10 @@ fn lower_record(
       position += 1
     }
     field_value := match found {
-      Some(operand) => operand,
+      Some(operand) => match types.get(offset - 1) {
+        Some(field_type) => held_as(mut l, mut f, value: operand, declared: field_type),
+        None => operand,
+      },
       None => if first == 1 {
         loaded := load_slot(
           mut f,
@@ -11970,7 +12071,8 @@ fn build_construct(
       Tuple { elements: given } => {
         values := lower_operands(mut l, mut f, expressions: given)
         _ := take(mut l)
-        make_block(mut l, mut f, tag, values)
+        held := all_as_declared(mut l, mut f, values, types: elements)
+        make_block(mut l, mut f, tag, values: held)
       },
       _ => {
         whole := lower_expression(mut l, mut f, expression: value)
@@ -13835,33 +13937,60 @@ fn core_tag(mut l: Lowering, name: String) -> Int {
   0
 }
 
-/// A value given where `declared` is wanted: an atom's tag, as `None` is lowered where its type is its own, paired with a zero word when `declared` is an option held in place (`pair_option`).
+/// A value given where `declared` is wanted: an atom's tag, as `None` is lowered where its type is its own, held as `declared` holds it (`held_as`).
 fn as_declared(
   mut l: Lowering,
   mut f: Frame,
   value: ValueIndex,
   declared: Expression,
 ) -> ValueIndex {
-  if value_type(b: f.builder, value) == Word && is_word_constant(b: f.builder, value) {
-    held := sum_in_place(
-      l,
-      type_: without_names(index: l.index, type_: concrete(mut l, type_: declared)),
-    )
-    if held > 0 {
-      mut parts := [value]
-      while parts.len() < held {
-        mut parts.push(constant(b: mut f.builder, value: 0))
-      }
-      return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
-    }
+  if !is_word_constant(b: f.builder, value) {
+    return value
   }
-  if value_type(b: f.builder, value) != Word
-    || !is_word_constant(b: f.builder, value)
-    || pair_option(mut l, type_: declared) is None {
+  held_as(mut l, mut f, value, declared)
+}
+
+/// A value of the type `declared`, which a literal holds: a word where `declared` is held in several words is an atom's tag, followed by zero words when `declared` is a sum held in place (`sum_in_place`) or an option held in place (`pair_option`).
+fn held_as(mut l: Lowering, mut f: Frame, value: ValueIndex, declared: Expression) -> ValueIndex {
+  if value_type(b: f.builder, value) != Word {
+    return value
+  }
+  held := sum_in_place(
+    l,
+    type_: without_names(index: l.index, type_: concrete(mut l, type_: declared)),
+  )
+  if held > 0 {
+    mut parts := [value]
+    while parts.len() < held {
+      mut parts.push(constant(b: mut f.builder, value: 0))
+    }
+    return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
+  }
+  if pair_option(mut l, type_: declared) is None {
     return value
   }
   zero := constant(b: mut f.builder, value: 0)
   emit_assemble(b: mut f.builder, gives: Aggregate { words: 2 }, parts: [value, zero])
+}
+
+/// `held_as` of each of `values`, the elements of a literal, as the type at its position; a value past the end of `types` as it is.
+fn all_as_declared(
+  mut l: Lowering,
+  mut f: Frame,
+  values: []ValueIndex,
+  types: []Expression,
+) -> []ValueIndex
+  ensures it.len() == values.len() {
+  mut held: []ValueIndex = list_with_room(room: values.len())
+  mut position: usize = 0
+  for value in values {
+    mut held.push(match types.get(position) {
+      Some(declared) => held_as(mut l, mut f, value, declared),
+      None => value,
+    })
+    position += 1
+  }
+  held
 }
 
 fn lower_arguments(mut l: Lowering, mut f: Frame, arguments: []Argument) -> []ValueIndex {
@@ -16601,7 +16730,6 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.read_machines = Dict {}
   l.read_compile_times = Dict {}
   l.read_noted = Set {}
-  l.read_ids = Dict {}
   l.instance = instance.name
   l.lambdas = 0
   l.known = instance.known
@@ -19644,6 +19772,40 @@ fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
   for (key, written) in batch.open_applications.items() {
     mut l.open_applications.insert(key, value: written)
   }
+  stored := l.types.table.nodes.len()
+  for (id, found) in batch.machine.items() {
+    if usize(id.value) < stored {
+      mut l.answers.machine.insert(key: id, value: found)
+    }
+  }
+  for (place, id) in batch.closed_reads.items() {
+    if usize(id.value) < stored {
+      mut l.answers.closed_reads.insert(key: place, value: id)
+    }
+  }
+  for (id, made) in batch.expressions.items() {
+    if usize(id.value) < stored {
+      mut l.answers.expressions.insert(key: id, value: made)
+    }
+  }
+  for (id, layout) in batch.layout_ids.items() {
+    if usize(id.value) < stored && usize(layout.value) < stored {
+      mut l.answers.layout_ids.insert(key: id, value: layout)
+    }
+  }
+  for (key, found) in batch.made_machines.items() {
+    mut l.answers.made_machines.insert(key, value: found)
+  }
+  for id in batch.noted.to_list() {
+    if usize(id.value) < stored {
+      mut l.answers.noted.insert(id)
+    }
+  }
+  for (id, found) in batch.id_kind_keys.items() {
+    if usize(id.value) < stored {
+      mut l.answers.kind_keys.insert(key: id, value: found)
+    }
+  }
 }
 
 /// Moves the kinds and release routines `_l` found into `earlier`.
@@ -19786,6 +19948,7 @@ pub fn lower_program(
   notes_allocations: Bool = false,
 ) -> Program ! []Problem {
   index := made_index or lowering_index(packages)
+  spent("index")
   packages_hash := if release {
     hexadecimal(definitions_hash(packages))
   } else {
@@ -20057,7 +20220,9 @@ fn lowering_attempt(
   options := options_routine(mut l, home)
   allocator_requested(mut l)
   starts := global_starts(mut l)
+  spent("start lowering")
   lower_pending(mut l)
+  spent("lower instances")
   lower_entry(mut l, main: entry, home, options, starts)
   if library is Some(_) {
     misfit := library_misfit(l, boxed, tagged, packages)
@@ -20066,6 +20231,7 @@ fn lowering_attempt(
     }
   }
   if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
+    spent("lowering thrown away")
     return Again {
       boxed: boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),

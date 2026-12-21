@@ -1,0 +1,722 @@
+//! The checks that read a whole package once its definitions are checked (SPEC.md 5.5, 6.1, 6.6, 10.7): what its functions keep, the impls that meet, the private types its `pub` definitions show, and its sums with the same members.
+
+use interning.table.{NodeId as TypeId}
+use syntax.program.{OnlyBuildsValue, Package, PackageModule, Problem}
+use syntax.tree.{Expression, Id}
+use typecheck.keeping.{gives_to_task, keeping_of, keeps, other_holder, reaches_task}
+use typecheck.meanings.{
+  ConditionBound,
+  ConstantMeant,
+  ContractMeant,
+  FunctionMeaning,
+  FunctionMeant,
+  ImplMeaning,
+  Meanings,
+  MemberBound,
+  MemberMeant,
+  NoMeaning,
+  RecordShape,
+  SumBound,
+  SumShape,
+  TypeMeant,
+  apart_head,
+  contract_meaning,
+  function_meaning,
+  meaning_of,
+  name_of,
+  named_parts,
+  type_meaning,
+}
+use typecheck.names.module_text
+use typecheck.opening.Opened
+use typecheck.purity.waiting_functions
+use typecheck.questions.{ValueBinding, computed}
+use typecheck.relations.{Solver, fresh, instance_allowed, mark, resolve, undo, unify}
+use typecheck.state.State
+use typecheck.trivial.{built_text, callable_functions, only_builds}
+use typecheck.type_forms.{NamedForm, OpenForm, Types, ValueForm, form_of, instantiated, parts_of}
+
+/// A module with its definitions checked, and what its state gathered for the package's checks.
+pub type CheckedModule = { pub placed: PackageModule, pub opened: Opened, pub state: State }
+
+/// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), and that give a lambda capturing what can't cross tasks to a parameter its callee gives to a task (SPEC.md 9.6), each as a problem.
+pub fn kept_lends(
+  known: Solver,
+  dependencies: []Package,
+  package_name: String,
+  modules: []CheckedModule,
+) -> []Problem {
+  if modules.all(
+    module -> module.state.owned_lends.len() == 0
+      && module.state.lambda_givens.len() == 0
+      && module.state.owned_takes.len() == 0
+      && module.state.arc_bounds.len() == 0
+      && module.state.arc_givens.len() == 0
+      && module.state.parts_given.len() == 0,
+  ) {
+    return []
+  }
+  own := [module.placed for module in modules]
+  mut keeping := keeping_of(
+    types:    known.types,
+    meanings: known.meanings,
+    packages: dependencies + [Package { name: package_name, modules: own }],
+  )
+  mut problems: []Problem = []
+  for module in modules {
+    for lend in module.state.owned_lends {
+      if keeps(mut keeping, function: lend.callee, parameter: lend.parameter) {
+        mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: lend.position,
+            message: f"`{lend.callee_name}` keeps its parameter `{lend.parameter_name}` (it stores, sends, returns or moves it): write `move {lend.argument}` to give `{lend.argument}` away",
+          },
+        )
+      }
+    }
+    for given in module.state.parts_given {
+      if keeps(mut keeping, function: given.callee, parameter: given.parameter) {
+        held := if given.moved {
+          f"`{given.argument}` is moved into this scope (`scope move`), and nothing may keep a part of it: give `{given.argument}.copy()` (SPEC.md 9.6)"
+        } else {
+          f"`{given.argument}` holds a frozen region's value or a part of one, which can't outlive the region: give `{given.argument}.copy()` (SPEC.md 10.4)"
+        }
+        mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: given.position,
+            message: f"`{given.callee_name}` keeps its parameter `{given.parameter_name}` (it stores, sends, returns or moves it), and {held}",
+          },
+        )
+      }
+    }
+    for taken in module.state.owned_takes {
+      match other_holder(
+        mut keeping,
+        function: taken.definition,
+        taker:    taken.taker,
+        binder:   taken.binder,
+      ) {
+        Some(holder) => mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: taken.position,
+            message: f"`owned({taken.name})` takes a value with one holder, and {holder} holds `{taken.name}`'s too: write `owned({taken.name}.copy())` (SPEC.md 10.7)",
+          },
+        ),
+        None => (),
+      }
+    }
+    for given in module.state.arc_givens {
+      if !keeps(mut keeping, function: given.callee, parameter: given.parameter)
+        && !gives_to_task(mut keeping, function: given.callee, parameter: given.parameter) {
+        mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: given.position,
+            message: f"`{given.callee_name}` neither keeps its parameter `{given.parameter_name}` nor gives it to a task, so this `arc` block's value reaches no task: an `Arc[T]` is counted atomically to be shared between tasks; give a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+          },
+        )
+      }
+    }
+    for bound in module.state.arc_bounds {
+      if !reaches_task(mut keeping, function: bound.definition, binder: bound.binder) {
+        mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: bound.position,
+            message: f"`{bound.name}` is built in an `arc` block, and its value reaches no task: an `Arc[T]` is counted atomically to be shared between tasks; build a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+          },
+        )
+      }
+    }
+    for given in module.state.lambda_givens {
+      if gives_to_task(mut keeping, function: given.callee, parameter: given.parameter) {
+        mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: given.position,
+            message: f"`{given.callee_name}` gives its parameter `{given.parameter_name}` to a task, and this lambda captures a value that can't cross tasks: give it a `.copy()`, a `Frozen[T]`, an `Arc[T]`, a `Mutex` or an actor instead (SPEC.md 9.6)",
+          },
+        )
+      }
+    }
+  }
+  problems
+}
+
+/// The `Mutex` `lock` bodies that call a function that may wait on another task (SPEC.md 10.8), each as a problem.
+pub fn lock_waits(
+  known: Solver,
+  dependencies: []Package,
+  package_name: String,
+  modules: []CheckedModule,
+) -> []Problem {
+  if modules.all(module -> module.state.lock_bodies.len() == 0) {
+    return []
+  }
+  own := [module.placed for module in modules]
+  mut asked: []Id = []
+  for module in modules {
+    for body in module.state.lock_bodies {
+      asked += body.calls
+    }
+  }
+  packages := dependencies + [Package { name: package_name, modules: own }]
+  waiting := waiting_functions(packages, asked)
+  mut problems: []Problem = []
+  for module in modules {
+    for body in module.state.lock_bodies {
+      for called in body.calls {
+        if waiting.contains(called) {
+          mut problems.push(
+            Problem {
+              module: module.placed.path,
+              position: body.position,
+              message: f"{body.form} can't call `{name_of(known.meanings, key: called) or "?"}`, which may wait on another task (it receives, selects, awaits, spawns or locks): it never waits on another task (SPEC.md {body.section})",
+            },
+          )
+          break
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// The problems of a package's impls, names and sums (SPEC.md 5.5, 6.1, 6.6): one impl for a contract and a type, no method of a type's own named as one of a contract it implements, no private type in what is `pub`, no two sums with the same members. With `refuse_builders`, the functions that only build a value too (SPEC.md 6.4).
+pub fn package_problems(
+  mut solver: Solver,
+  modules: []CheckedModule,
+  refuse_builders: Bool,
+) -> []Problem {
+  mut problems := impls_meeting(mut solver, modules)
+  problems += method_name_clashes(mut solver, modules)
+  if !refuse_builders {
+    return problems
+  }
+  for module in modules {
+    problems += builders(meanings: solver.meanings, module)
+  }
+  for module in modules {
+    problems += private_types_shown(solver, module)
+  }
+  problems += private_types_in_methods(solver, modules)
+  problems += same_sums(mut solver, modules)
+  problems
+}
+
+/// The module of the package an impl is in, None for a dependency's.
+fn module_holding(modules: []CheckedModule, implementation: ImplMeaning) -> CheckedModule? {
+  for module in modules {
+    if module.opened.module_id == implementation.key.module_id {
+      return module
+    }
+  }
+  None
+}
+
+/// Where a definition is written in its module.
+fn position_in(module: CheckedModule, id: Id) -> usize {
+  for (written, found) in module.opened.definitions.zip(module.opened.ids) {
+    if found == id {
+      return written.position
+    }
+  }
+  0
+}
+
+/// Two places among the impls that may be for one type.
+type Pair = { left: usize, right: usize }
+
+/// Whether a pair comes before another, by its first place then its second.
+fn comes_before(_left, right: Pair) -> Bool {
+  _left.left < right.left || _left.left == right.left && _left.right < right.right
+}
+
+/// The impls of one contract that apply to one type (SPEC.md 6.6), the later of each two in the package.
+fn impls_meeting(mut solver: Solver, modules: []CheckedModule) -> []Problem {
+  impls := solver.meanings.impls
+  mut pairs: []Pair = []
+  for (right, implementation) in impls.enumerate() {
+    contract_key := implementation.contract_ or continue
+    if module_holding(modules, implementation) is None {
+      continue
+    }
+    group := solver.meanings.impls_of.get(contract_key) or continue
+    others := match apart_head(
+      solver.types,
+      meanings: solver.meanings,
+      target:   implementation.target,
+    ) {
+      Some(key) => (group.apart.get(key) or []) + group.open,
+      None => group.all,
+    }
+    for left in others {
+      if left < right && !derived_kinds_differ(left: impls[left], right: implementation) {
+        mut pairs.push(Pair { left, right })
+      }
+    }
+  }
+  mut problems: []Problem = []
+  for pair in pairs.sorted_by(comes_before) {
+    left := impls[pair.left]
+    right := impls[pair.right]
+    if one_type_takes_both(mut solver, left, right, whole: true) {
+      module := module_holding(modules, implementation: right) or continue
+      mut problems.push(
+        Problem {
+          module: right.module,
+          position: position_in(module, id: right.key),
+          message: f"two impls of `{implemented_name(solver.meanings, implementation: right)}` apply to one type: this one, and one in `{module_text(left.module)}`",
+        },
+      )
+    }
+  }
+  problems
+}
+
+/// Whether some type arguments make two impls' targets one type; with `whole`, their contracts' arguments too, and their `where`s hold together.
+fn one_type_takes_both(mut solver: Solver, left, right: ImplMeaning, whole: Bool) -> Bool {
+  left_instances := member_instances(mut solver, implementation: left)
+  right_instances := member_instances(mut solver, implementation: right)
+  for left_arguments in left_instances {
+    for right_arguments in right_instances {
+      at := mark(mut solver)
+      meeting := heads_meet(mut solver, left, right, left_arguments, right_arguments, whole)
+      undo(mut solver, to: at)
+      if meeting {
+        return true
+      }
+    }
+  }
+  false
+}
+
+/// The type arguments an impl stands for (SPEC.md 6.7): a type parameter bound by a sum takes each of its members, every combination of them, and any other a fresh variable.
+fn member_instances(mut solver: Solver, implementation: ImplMeaning) -> [][]TypeId {
+  mut instances: [][]TypeId = [[]]
+  for index in 0..implementation.generics {
+    mut choices: []TypeId = []
+    for bound in implementation.bounds.get(index) or [] {
+      match bound {
+        MemberBound { members } => if choices.len() == 0 {
+          choices = members
+        },
+        _ => (),
+      }
+    }
+    if choices.len() == 0 {
+      mut choices.push(fresh(mut solver))
+    }
+    mut longer: [][]TypeId = []
+    for instance in instances {
+      for choice in choices {
+        mut longer.push(instance + [choice])
+      }
+    }
+    instances = longer
+  }
+  instances
+}
+
+/// Whether two impls' heads unify with these type arguments, leaving in the solver what that says.
+fn heads_meet(
+  mut solver: Solver,
+  left, right: ImplMeaning,
+  left_arguments, right_arguments: []TypeId,
+  whole: Bool,
+) -> Bool {
+  if whole && left.arguments.len() != right.arguments.len() {
+    return false
+  }
+  if !instances_unify(
+    mut solver,
+    left:  left.target,
+    right: right.target,
+    left_arguments,
+    right_arguments,
+  ) {
+    return false
+  }
+  if !whole {
+    return true
+  }
+  for (argument, other) in left.arguments.zip(right.arguments) {
+    if !instances_unify(mut solver, left: argument, right: other, left_arguments, right_arguments) {
+      return false
+    }
+  }
+  conditions_meet(mut solver, left, right, left_arguments, right_arguments)
+}
+
+/// Whether two types unify, each with its own type arguments in.
+fn instances_unify(
+  mut solver: Solver,
+  left, right: TypeId,
+  left_arguments, right_arguments: []TypeId,
+) -> Bool {
+  first := instantiated(mut solver.types, type_: left, arguments: left_arguments)
+  second := instantiated(mut solver.types, type_: right, arguments: right_arguments)
+  unify(mut solver, left: first, right: second)
+}
+
+/// Whether the `where`s of two impls whose heads unify can hold together (SPEC.md 6.7): tried for every value from 0 to 255 of each value parameter still free; with more than two free, taken to hold together.
+fn conditions_meet(
+  mut solver: Solver,
+  left, right: ImplMeaning,
+  left_arguments, right_arguments: []TypeId,
+) -> Bool {
+  if !instance_allowed(mut solver, bounds: left.bounds, arguments: left_arguments)
+    || !instance_allowed(mut solver, bounds: right.bounds, arguments: right_arguments) {
+    return false
+  }
+  left_conditions := conditions_of(left)
+  right_conditions := conditions_of(right)
+  if left_conditions.len() == 0 && right_conditions.len() == 0 {
+    return true
+  }
+  mut free: []TypeId = []
+  for argument in left_arguments + right_arguments {
+    found := resolve(solver, type_: argument)
+    if form_of(solver.types, type_: found) is (OpenForm { .. }) && !free.contains(found) {
+      mut free.push(found)
+    }
+  }
+  if free.len() > 2 {
+    return true
+  }
+  seconds: usize = if free.len() == 2 {
+    256
+  } else {
+    1
+  }
+  firsts: usize = if free.len() == 0 {
+    1
+  } else {
+    256
+  }
+  for first in 0..firsts {
+    for second in 0..seconds {
+      chosen := [first.to_int(), second.to_int()]
+      left_values := chosen_values(solver, arguments: left_arguments, free, chosen)
+      right_values := chosen_values(solver, arguments: right_arguments, free, chosen)
+      if all_hold(meanings: solver.meanings, conditions: left_conditions, values: left_values)
+        && all_hold(meanings: solver.meanings, conditions: right_conditions, values: right_values) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+/// A `where` on an impl's value parameters, with the binder of each of the impl's type parameters.
+type WhereCondition = { condition: Expression, binders: []usize }
+
+/// An impl's `where`s on its value parameters.
+fn conditions_of(_implementation: ImplMeaning) -> []WhereCondition {
+  mut found: []WhereCondition = []
+  for of_parameter in _implementation.bounds {
+    for bound in of_parameter {
+      match bound {
+        ConditionBound { condition, binders } => mut found.push(
+          WhereCondition { condition, binders },
+        ),
+        _ => (),
+      }
+    }
+  }
+  found
+}
+
+/// The value of each type argument that has one: its own, or the one `chosen` gives it by its place in `free`.
+fn chosen_values(solver: Solver, arguments, free: []TypeId, chosen: []Int) -> []Int? {
+  mut values: []Int? = list_with_room(room: arguments.len())
+  for argument in arguments {
+    found := resolve(solver, type_: argument)
+    mut values.push(match form_of(solver.types, type_: found) {
+      ValueForm { value } => Some(value),
+      _ => {
+        mut given: Int? = None
+        for (place, candidate) in free.enumerate() {
+          if candidate == found {
+            given = chosen.get(place)
+          }
+        }
+        given
+      },
+    })
+  }
+  values
+}
+
+/// Whether none of the conditions computes to false with these values.
+fn all_hold(meanings: Meanings, conditions: []WhereCondition, values: []Int?) -> Bool {
+  for where_ in conditions {
+    mut bindings: []ValueBinding = []
+    for (binder, value) in where_.binders.zip(values) {
+      match value {
+        Some(given) => mut bindings.push(ValueBinding { binder, value: given }),
+        None => (),
+      }
+    }
+    if computed(meanings, expression: where_.condition, it_value: 0, bindings) == Some(0) {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether two `derived impl`s take different kinds, one `T: Sum` and the other `T: Record`, so no type takes both (SPEC.md 6.6).
+fn derived_kinds_differ(left, right: ImplMeaning) -> Bool {
+  left.for_derives && right.for_derives && over_sums(left) != over_sums(right)
+}
+
+fn over_sums(_implementation: ImplMeaning) -> Bool {
+  (_implementation.bounds.get(0) or []).any(bound -> bound is SumBound)
+}
+
+fn implemented_name(_meanings: Meanings, implementation: ImplMeaning) -> String {
+  match implementation.contract_ {
+    Some(key) => name_of(_meanings, key) or "?",
+    None => "?",
+  }
+}
+
+/// A type's own method and a contract's method of one name (SPEC.md 6.7): refused where the second of the two impls is declared.
+fn method_name_clashes(mut solver: Solver, modules: []CheckedModule) -> []Problem {
+  mut problems: []Problem = []
+  impls := solver.meanings.impls
+  mut pairs: []Pair = []
+  for name in solver.meanings.own_methods.keys() {
+    for of_contract in solver.meanings.contract_methods.get(name) or [] {
+      group := solver.meanings.impls_of.get(of_contract.contract_) or continue
+      for own in solver.meanings.own_methods.get(name) or [] {
+        left := impls[own.implementation]
+        others := match apart_head(solver.types, meanings: solver.meanings, target: left.target) {
+          Some(key) => (group.apart.get(key) or []) + group.open,
+          None => group.all,
+        }
+        for right in others {
+          later := if own.implementation < right {
+            impls[right]
+          } else {
+            left
+          }
+          pair := Pair { left: own.implementation, right }
+          if module_holding(modules, implementation: later) is Some(_) && !pairs.contains(pair) {
+            mut pairs.push(pair)
+          }
+        }
+      }
+    }
+  }
+  for pair in pairs.sorted_by(comes_before) {
+    left := impls[pair.left]
+    right := impls[pair.right]
+    if !one_type_takes_both(mut solver, left, right, whole: false) {
+      continue
+    }
+    later := if pair.left < pair.right {
+      right
+    } else {
+      left
+    }
+    module := module_holding(modules, implementation: later) or continue
+    methods := match contract_meaning(solver.meanings, key: right.contract_ or continue) {
+      Some(info) => info.methods,
+      None => right.methods,
+    }
+    for own in left.methods {
+      if methods.any(method -> method.name == own.name) {
+        mut problems.push(
+          Problem {
+            module: later.module,
+            position: position_in(module, id: later.key),
+            message: f"`{own.name}` is both a method of the type's own and a method of `{implemented_name(solver.meanings, implementation: right)}`: rename the type's own",
+          },
+        )
+      }
+    }
+  }
+  problems
+}
+
+/// The functions of a module that only build a value from their parameters (SPEC.md 6.4), in its definitions' order.
+fn builders(meanings: Meanings, module: CheckedModule) -> []Problem {
+  mut problems: []Problem = []
+  for definition in module.placed.module.definitions {
+    for function in callable_functions(definition) {
+      literal := only_builds(meanings, top: definition, function) or continue
+      name := name_of(meanings, key: function.id) or "?"
+      mut problems.push(
+        Problem {
+          module: module.placed.path,
+          position: position_in(module, id: definition.id),
+          message: f"`{name}` only builds a value from its parameters, passed as they are: write `{built_text(meanings, literal)}` where it is called (`fix` does it)",
+          kind: OnlyBuildsValue { function: function.id },
+        },
+      )
+    }
+  }
+  problems
+}
+
+/// The private types the `pub` names of a module show (SPEC.md 5.5).
+fn private_types_shown(solver: Solver, module: CheckedModule) -> []Problem {
+  mut problems: []Problem = []
+  own := module.opened.module_scope.own
+  for (name, entry) in own.items() {
+    if entry.public {
+      shown := types_shown(solver.meanings, key: entry.key)
+      for hidden in private_among(solver, module, shown) {
+        mut problems.push(
+          Problem {
+            module: module.placed.path,
+            position: position_in(module, id: entry.key),
+            message: f"`{hidden}` is used by pub `{name}`; make `{hidden}` pub",
+          },
+        )
+      }
+    }
+  }
+  problems
+}
+
+/// The private types the `pub` methods of types' own impls show.
+fn private_types_in_methods(solver: Solver, modules: []CheckedModule) -> []Problem {
+  mut problems: []Problem = []
+  for implementation in solver.meanings.impls {
+    if implementation.contract_ is Some(_) {
+      continue
+    }
+    module := module_holding(modules, implementation) or continue
+    for method in implementation.methods {
+      info := function_meaning(solver.meanings, key: method.key) or continue
+      if info.public {
+        for hidden in private_among(solver, module, shown: signature_types(info)) {
+          mut problems.push(
+            Problem {
+              module: implementation.module,
+              position: position_in(module, id: implementation.key),
+              message: f"`{hidden}` is used by pub `{method.name}`; make `{hidden}` pub",
+            },
+          )
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// The types a name's interface is written with, the private fields of a record left out.
+fn types_shown(_meanings: Meanings, key: Id) -> []TypeId {
+  match meaning_of(_meanings, key) {
+    FunctionMeant(info) => signature_types(info),
+    ConstantMeant(info) => [info.type_],
+    ContractMeant(info) => {
+      mut shown: []TypeId = []
+      for method in info.methods {
+        match function_meaning(_meanings, key: method.key) {
+          Some(found) => {
+            shown += signature_types(found)
+          },
+          None => (),
+        }
+      }
+      shown
+    },
+    TypeMeant(info) => match info.shape {
+      RecordShape { fields } => {
+        mut shown: []TypeId = []
+        for field in fields {
+          if field.public {
+            mut shown.push(field.type_)
+          }
+        }
+        shown
+      },
+      _ => named_parts(_meanings, key),
+    },
+    MemberMeant(_) => named_parts(_meanings, key),
+    NoMeaning => [],
+  }
+}
+
+fn signature_types(_info: FunctionMeaning) -> []TypeId {
+  [_info.result] + [parameter.type_ for parameter in _info.parameters]
+}
+
+/// The names of a module's private types among those some types name.
+fn private_among(solver: Solver, module: CheckedModule, shown: []TypeId) -> []String {
+  mut found: []Id = []
+  for type_ in shown {
+    named_in(types: solver.types, type_, mut found)
+  }
+  mut hidden: []String = []
+  for key in found {
+    if key.module_id == module.opened.module_id {
+      name := name_of(solver.meanings, key) or "?"
+      entry := module.opened.module_scope.own.get(name) or continue
+      if !entry.public && !hidden.contains(name) {
+        mut hidden.push(name)
+      }
+    }
+  }
+  hidden
+}
+
+/// The keys of the named types in a type.
+fn named_in(types: Types, type_: TypeId, mut found: []Id) {
+  form := form_of(types, type_)
+  match form {
+    NamedForm { key, .. } => if !found.contains(key) {
+      mut found.push(key)
+    },
+    _ => (),
+  }
+  for part in parts_of(form) {
+    named_in(types, type_: part, mut found)
+  }
+}
+
+/// A sum of the package and its members' keys.
+type SumMembers = { key: Id, members: []Id }
+
+/// The sums of the package with the same members (SPEC.md 6.1, R1b).
+fn same_sums(mut solver: Solver, modules: []CheckedModule) -> []Problem {
+  mut problems: []Problem = []
+  mut sums: []SumMembers = []
+  for module in modules {
+    for key in module.opened.ids {
+      info := type_meaning(solver.meanings, key) or continue
+      if !(info.shape is SumShape { .. }) {
+        continue
+      }
+      mut members: []Id = []
+      for member in info.flat or [] {
+        match form_of(solver.types, type_: member) {
+          NamedForm { key: member_key, .. } => if !members.contains(member_key) {
+            mut members.push(member_key)
+          },
+          _ => (),
+        }
+      }
+      for other in sums {
+        if other.members.len() == members.len()
+          && members.all(member -> other.members.contains(member)) {
+          mut problems.push(
+            Problem {
+              module: module.placed.path,
+              position: position_in(module, id: key),
+              message: f"`{info.name}` has the same members as `{name_of(solver.meanings, key: other.key) or "?"}`: two sums of one package are never the same set",
+            },
+          )
+        }
+      }
+      mut sums.push(SumMembers { key, members })
+    }
+  }
+  problems
+}
