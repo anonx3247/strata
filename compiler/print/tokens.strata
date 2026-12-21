@@ -151,7 +151,7 @@ fn would_join(previous: TokenKind, previous_text: String, kind: TokenKind, text:
       return true
     }
     if kind is Punctuation(_) {
-      read := match punctuation_of(source: previous_text + text, position: 0) {
+      read := match punctuation_of(source: (previous_text + text).bytes(), position: 0) {
         Some(mark) => punctuation_text(mark),
         None => "",
       }

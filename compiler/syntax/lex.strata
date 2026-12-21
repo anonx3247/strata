@@ -149,7 +149,7 @@ noalloc fn is_continuation(_byte: u8) -> Bool {
 }
 
 /// Whether a byte at a position, inside the text, is a UTF-8 continuation.
-fn continues_at(source: String, position: usize) -> Bool {
+fn continues_at(source: Source, position: usize) -> Bool {
   match byte_in(source, position) {
     Some(byte) => is_continuation(byte),
     None => false,
@@ -194,10 +194,18 @@ pub fn hex_digit_byte(_value: HexDigit) -> u8 {
   }
 }
 
+/// A text being lexed, with its bytes, which the lexer reads one by one.
+type Source = { text: String, bytes: []u8 }
+
+/// A text with its bytes.
+fn source_of(_text: String) -> Source {
+  Source { text: _text, bytes: _text.bytes() }
+}
+
 /// The tokens of `text`, ending with `End`, or the first error.
 pub fn lex(_text: String) -> []Token ! LexError {
   scan(
-    source:  _text,
+    source:  source_of(_text),
     start:   text_start(_text),
     opening: None,
     laying:  true,
@@ -218,14 +226,14 @@ pub fn lex_lines(_text: String, from, to: usize) -> []Token ! LexError
   } else {
     from
   }
-  scan(source: _text, start, opening: None, laying: true, stop: to)!.tokens
+  scan(source: source_of(_text), start, opening: None, laying: true, stop: to)!.tokens
 }
 
 /// Whether `position` is the start of a line of `text` or its end.
 pub fn starts_a_line(text: String, position: usize) -> Bool {
   position == 0
     || position == text.byte_len()
-    || position < text.byte_len() && byte_is(source: text, position: position - 1, value: 10)
+    || position < text.byte_len() && text.byte_at(position - 1) == 10
 }
 
 /// No token but a newline holds a line break: strings, raw strings,
@@ -255,7 +263,7 @@ law lex_is_layout_of_scan(_text: String)
 /// The tokens of a text before layout drops newlines.
 pub fn scan_text(_source: String) -> Scan ! LexError {
   scan(
-    source:  _source,
+    source:  source_of(_source),
     start:   text_start(_source),
     opening: None,
     laying:  false,
@@ -265,9 +273,10 @@ pub fn scan_text(_source: String) -> Scan ! LexError {
 
 /// Where a text's tokens start: past its byte order mark, if it has one.
 noalloc fn text_start(_source: String) -> usize {
-  if byte_is(source: _source, position: 0, value: 239)
-    && byte_is(source: _source, position: 1, value: 187)
-    && byte_is(source: _source, position: 2, value: 191) {
+  if _source.byte_len() >= 3
+    && _source.byte_at(0) == 239
+    && _source.byte_at(1) == 187
+    && _source.byte_at(2) == 191 {
     3
   } else {
     0
@@ -275,22 +284,22 @@ noalloc fn text_start(_source: String) -> usize {
 }
 
 /// The byte at a position, when it is inside the text.
-noalloc fn byte_in(source: String, position: usize) -> u8?
+noalloc fn byte_in(source: Source, position: usize) -> u8?
   ensures match it {
-    Some(byte) => position < source.byte_len() && byte == source.byte_at(position),
-    None => position >= source.byte_len(),
+    Some(byte) => position < source.bytes.len() && byte == source.bytes[position],
+    None => position >= source.bytes.len(),
   } {
-  if position < source.byte_len() {
-    source.byte_at(position)
+  if position < source.bytes.len() {
+    source.bytes[position]
   } else {
     None
   }
 }
 
 /// Whether the byte at a position is inside the text and has a value.
-noalloc fn byte_is(source: String, position: usize, value: u8) -> Bool
-  ensures it == (position < source.byte_len() && source.byte_at(position) == value) {
-  position < source.byte_len() && source.byte_at(position) == value
+noalloc fn byte_is(source: Source, position: usize, value: u8) -> Bool
+  ensures it == (position < source.bytes.len() && source.bytes[position] == value) {
+  position < source.bytes.len() && source.bytes[position] == value
 }
 
 /// Reads tokens from `start`. With no `opening`, to the end of the
@@ -298,13 +307,13 @@ noalloc fn byte_is(source: String, position: usize, value: u8) -> Bool
 /// the tokens end before the `}` that matches it. When `laying`, the tokens
 /// are laid out as they come (`layout`). Tokens are read only before
 /// `stop`, a line's start or the end of the text.
-fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize) -> Scan ! LexError
+fn scan(source: Source, start: usize, opening: usize?, laying: Bool, stop: usize) -> Scan ! LexError
   ensures laying
     || match it {
       Ok(scanned) => in_order_up_to(tokens: scanned.tokens, count: scanned.tokens.len()),
       Err(_) => true,
     }
-  decreases source.byte_len() - start {
+  decreases source.bytes.len() - start {
   mut tokens: []Token = []
   mut laid := Layout {
     kept: [],
@@ -322,7 +331,7 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
   while position < stop
     invariant position >= start
     invariant laying || in_order_up_to(tokens, count: tokens.len()) && ends_by(tokens, position) {
-    byte := source.byte_at(position)
+    byte := source.bytes[position]
     if byte == 32 || byte == 9 {
       position += 1
       space = true
@@ -357,12 +366,12 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
         mut parts: []FormatPart = []
         mut cursor := position + 2
         mut closed := false
-        while cursor < source.byte_len()
+        while cursor < source.bytes.len()
           invariant cursor >= position + 2 {
           run := read_format_text(source, start: position, position: cursor) except error {
             return within(opening, error)
           }
-          if run.end < cursor || run.end >= source.byte_len() {
+          if run.end < cursor || run.end >= source.bytes.len() {
             return within(opening, error: LexError { position, message: unclosed_string() })
           }
           if run.text != "" {
@@ -378,7 +387,7 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
             start:   run.end + 1,
             opening: run.end,
             laying:  false,
-            stop:    source.byte_len(),
+            stop:    source.bytes.len(),
           )!
           if inner.end <= run.end {
             return LexError { position: run.end, message: "an unclosed interpolation" }
@@ -561,14 +570,14 @@ law in_order_at(tokens: []Token, count, index: usize)
 
 /// Reads an f-string's text from `position` up to its closing quote or its
 /// next interpolation. `start` is the f-string's.
-fn read_format_text(source: String, start, position: usize) -> TextRun ! LexError {
+fn read_format_text(source: Source, start, position: usize) -> TextRun ! LexError {
   mut text := ""
   mut index := position
   mut run := position
-  while index < source.byte_len() {
-    byte := source.byte_at(index)
+  while index < source.bytes.len() {
+    byte := source.bytes[index]
     if byte == 34 || byte == 123 {
-      text += source.slice(from: run, to: index)
+      text += source.text.slice(from: run, to: index)
       return TextRun { text, end: index, closes: byte == 34 }
     }
     if byte == 125 {
@@ -576,7 +585,7 @@ fn read_format_text(source: String, start, position: usize) -> TextRun ! LexErro
     }
     if byte == 92 {
       escape := read_escape(source, position: index)!
-      text += source.slice(from: run, to: index) + character_text(escape.code)
+      text += source.text.slice(from: run, to: index) + character_text(escape.code)
       index += escape.size
       run = index
       continue
@@ -598,8 +607,8 @@ fn read_format_text(source: String, start, position: usize) -> TextRun ! LexErro
 }
 
 /// Reads an escape from its `\`: the code point it stands for and its size.
-fn read_escape(source: String, position: usize) -> Character ! LexError
-  requires position < source.byte_len() {
+fn read_escape(source: Source, position: usize) -> Character ! LexError
+  requires position < source.bytes.len() {
   next := byte_in(source, position: position + 1) or 0
   match simple_escape(next) {
     Some(code) => return Character { code, size: 2 },
@@ -611,8 +620,8 @@ fn read_escape(source: String, position: usize) -> Character ! LexError
   mut code := 0
   mut count := 0
   mut index := position + 3
-  while index >= 0 && index < source.byte_len() && count < 7 {
-    byte := source.byte_at(index)
+  while index >= 0 && index < source.bytes.len() && count < 7 {
+    byte := source.bytes[index]
     if !is_hex_digit(byte) {
       break
     }
@@ -661,8 +670,8 @@ pub fn character_text(_code: Int) -> String {
 
 /// The character at a position under the rules of section 1.1: a CR LF pair
 /// reads as one LF.
-fn read_character(source: String, position: usize) -> Character ! LexError {
-  character := decode(source, position) or {
+fn read_character(source: Source, position: usize) -> Character ! LexError {
+  character := decoded(source, position) or {
     return LexError { position, message: "invalid UTF-8" }
   }
   if character.code == 65279 {
@@ -680,6 +689,11 @@ fn read_character(source: String, position: usize) -> Character ! LexError {
 /// The UTF-8 sequence at a position, decoded; `None` for bytes that are no
 /// UTF-8 sequence.
 pub fn decode(source: String, position: usize) -> Character? {
+  decoded(source: source_of(source), position)
+}
+
+/// `decode` on a text being lexed.
+fn decoded(source: Source, position: usize) -> Character? {
   first_byte := byte_in(source, position)?
   first := Int(first_byte)
   if first < 128 {
@@ -714,7 +728,7 @@ pub fn decode(source: String, position: usize) -> Character? {
 }
 
 /// The six bits a continuation byte at a position adds to a code point.
-fn continuation_value(source: String, position: usize) -> Int {
+fn continuation_value(source: Source, position: usize) -> Int {
   match byte_in(source, position) {
     Some(byte) => Int(byte) - 128,
     None => 0,
@@ -772,7 +786,7 @@ noalloc fn within(opening: usize?, error: LexError) -> LexError {
 /// Reads the token that starts at `position`, which holds no space, no
 /// line end and no f-string. `after_dot` says the token before is the
 /// punctuation `.`.
-fn read_token(source: String, position: usize, after_dot: Bool) -> Read ! LexError {
+fn read_token(source: Source, position: usize, after_dot: Bool) -> Read ! LexError {
   byte := byte_in(source, position) or 0
   match conflict_marker(source, position) {
     Some(marker) => return marker,
@@ -784,7 +798,7 @@ fn read_token(source: String, position: usize, after_dot: Bool) -> Read ! LexErr
   if byte_is(source, position, value: 114) && byte_is(source, position: position + 1, value: 34) {
     return read_raw_string(source, start: position)
   }
-  if position < source.byte_len() && is_word_start(byte) {
+  if position < source.bytes.len() && is_word_start(byte) {
     end := word_end(source, start: position)
     return Read { kind: word_kind(source, start: position, end), end }
   }
@@ -800,7 +814,7 @@ fn read_token(source: String, position: usize, after_dot: Bool) -> Read ! LexErr
       return Read { kind: HoleToken, end }
     }
   }
-  match punctuation_of(source, position) {
+  match punctuation_of(source: source.bytes, position) {
     Some(mark) => return Read {
       kind: Punctuation(mark),
       end: position + punctuation_text(mark).byte_len(),
@@ -815,7 +829,7 @@ fn read_token(source: String, position: usize, after_dot: Bool) -> Read ! LexErr
 /// seven of `<`, `|`, `=` or `>` at the start of a line, then a space and a
 /// label, or for `=` the end of the line (SPEC.md 4.9). The token ends
 /// where the line does.
-fn conflict_marker(source: String, position: usize) -> Read? {
+fn conflict_marker(source: Source, position: usize) -> Read? {
   byte := byte_in(source, position)?
   if byte != 60 && byte != 124 && byte != 61 && byte != 62 {
     return None
@@ -834,7 +848,7 @@ fn conflict_marker(source: String, position: usize) -> Read? {
     return None
   }
   mut end := position + 7
-  while end < source.byte_len()
+  while end < source.bytes.len()
     && !byte_is(source, position: end, value: 10)
     && !byte_is(source, position: end, value: 13) {
     end += 1
@@ -843,20 +857,20 @@ fn conflict_marker(source: String, position: usize) -> Read? {
 }
 
 /// Reads a string literal from its opening quote.
-fn read_string(source: String, start: usize) -> Read ! LexError
-  requires start < source.byte_len() {
+fn read_string(source: Source, start: usize) -> Read ! LexError
+  requires start < source.bytes.len() {
   mut value := ""
   mut position := start + 1
   mut run := position
-  while position < source.byte_len() {
-    byte := source.byte_at(position)
+  while position < source.bytes.len() {
+    byte := source.bytes[position]
     if byte == 34 {
-      value += source.slice(from: run, to: position)
+      value += source.text.slice(from: run, to: position)
       return Read { kind: StringToken(value), end: position + 1 }
     }
     if byte == 92 {
       escape := read_escape(source, position)!
-      value += source.slice(from: run, to: position) + character_text(escape.code)
+      value += source.text.slice(from: run, to: position) + character_text(escape.code)
       position += escape.size
       run = position
       continue
@@ -878,10 +892,10 @@ fn read_string(source: String, start: usize) -> Read ! LexError
 }
 
 /// Reads a raw string from its `r`.
-fn read_raw_string(source: String, start: usize) -> Read ! LexError
-  requires start.to_int() + 1 < source.byte_len().to_int() {
+fn read_raw_string(source: Source, start: usize) -> Read ! LexError
+  requires start.to_int() + 1 < source.bytes.len().to_int() {
   mut position := start + 2
-  while position < source.byte_len() {
+  while position < source.bytes.len() {
     if byte_is(source, position, value: 34) {
       return Read { kind: RawStringToken, end: position + 1 }
     }
@@ -911,7 +925,7 @@ pub noalloc fn is_word_start(_byte: u8) -> Bool {
 }
 
 /// Whether an identifier can start at a position.
-fn starts_word_at(source: String, position: usize) -> Bool {
+fn starts_word_at(source: Source, position: usize) -> Bool {
   match byte_in(source, position) {
     Some(byte) => is_word_start(byte),
     None => false,
@@ -928,10 +942,10 @@ fn is_letter(_byte: u8) -> Bool {
 }
 
 /// The offset after the word that starts at `start`.
-noalloc fn word_end(source: String, start: usize) -> usize
+noalloc fn word_end(source: Source, start: usize) -> usize
   ensures it >= start {
   mut end := start
-  while end < source.byte_len() && is_word_byte(source.byte_at(end)) {
+  while end < source.bytes.len() && is_word_byte(source.bytes[end]) {
     end += 1
   }
   end
@@ -943,7 +957,7 @@ pub noalloc fn is_word_byte(_byte: u8) -> Bool {
 }
 
 /// Whether an identifier can continue at a position.
-fn continues_word_at(source: String, position: usize) -> Bool {
+fn continues_word_at(source: Source, position: usize) -> Bool {
   match byte_in(source, position) {
     Some(byte) => is_word_byte(byte),
     None => false,
@@ -955,19 +969,19 @@ fn is_decimal_digit(_byte: u8) -> Bool {
 }
 
 /// Whether a decimal digit is at a position.
-noalloc fn digit_at(source: String, position: usize) -> Bool
-  ensures !it || position < source.byte_len() {
-  position < source.byte_len() && is_decimal_digit(source.byte_at(position))
+noalloc fn digit_at(source: Source, position: usize) -> Bool
+  ensures !it || position < source.bytes.len() {
+  position < source.bytes.len() && is_decimal_digit(source.bytes[position])
 }
 
 /// The token the word from `start` up to `end` is: the wildcard, a keyword
 /// or an identifier.
-fn word_kind(source: String, start, end: usize) -> TokenKind
+fn word_kind(source: Source, start, end: usize) -> TokenKind
   requires end >= start {
-  if end - start == 1 && source.byte_at(start) == 95 {
+  if end - start == 1 && source.bytes[start] == 95 {
     WildcardToken
   } else {
-    match keyword_of(source, start, end) {
+    match keyword_of(source: source.bytes, start, end) {
       Some(word) => Keyword(word),
       None => Identifier,
     }
@@ -976,13 +990,13 @@ fn word_kind(source: String, start, end: usize) -> TokenKind
 
 /// Whether a text is a keyword.
 pub fn is_keyword(_text: String) -> Bool {
-  keyword_of(source: _text, start: 0, end: _text.byte_len()) != None
+  keyword_of(source: _text.bytes(), start: 0, end: _text.byte_len()) != None
 }
 
 /// Reads a number literal from its first digit. With `integer_only`, the
 /// literal has no fraction and no exponent.
-fn read_number(source: String, start: usize, integer_only: Bool) -> Read ! LexError
-  requires start < source.byte_len() {
+fn read_number(source: Source, start: usize, integer_only: Bool) -> Read ! LexError
+  requires start < source.bytes.len() {
   malformed := LexError { position: start, message: "a malformed number" }
   second := byte_in(source, position: start + 1)
   if byte_is(source, position: start, value: 48) && (second == Some(120) || second == Some(98)) {
@@ -1025,8 +1039,8 @@ fn read_number(source: String, start: usize, integer_only: Bool) -> Read ! LexEr
       }
       if digit_at(source, position: index) {
         mut written := 0
-        while index < source.byte_len() && is_decimal_digit(source.byte_at(index)) {
-          written = written * 10 + (Int(source.byte_at(index)) - 48)
+        while index < source.bytes.len() && is_decimal_digit(source.bytes[index]) {
+          written = written * 10 + (Int(source.bytes[index]) - 48)
           if written > exponent_limit() {
             return malformed
           }
@@ -1073,10 +1087,10 @@ fn read_number(source: String, start: usize, integer_only: Bool) -> Read ! LexEr
 
 /// Reads `digit { [ "_" ] digit }` in a base; no digits when none starts
 /// at `start`.
-fn read_digits(source: String, start: usize, base: Int) -> Digits {
+fn read_digits(source: Source, start: usize, base: Int) -> Digits {
   mut values: []Int = []
   mut position := start
-  while position < source.byte_len() {
+  while position < source.bytes.len() {
     match digit_value(source, position, base) {
       Some(value) => {
         mut values.push(value)
@@ -1096,7 +1110,7 @@ fn read_digits(source: String, start: usize, base: Int) -> Digits {
 
 /// The value of the digit at a position in a base (2, 10 or 16); `None`
 /// for no digit of it.
-fn digit_value(source: String, position: usize, base: Int) -> HexDigit? {
+fn digit_value(source: Source, position: usize, base: Int) -> HexDigit? {
   byte := byte_in(source, position)?
   if !is_hex_digit(byte) {
     return None
@@ -1167,8 +1181,8 @@ noalloc fn exponent_limit() -> Int {
 }
 
 /// Reads a comment of any kind from its `//`, up to the end of its line.
-fn read_comment(source: String, start: usize) -> Read ! LexError
-  requires start.to_int() + 1 < source.byte_len().to_int() {
+fn read_comment(source: Source, start: usize) -> Read ! LexError
+  requires start.to_int() + 1 < source.bytes.len().to_int() {
   is_module_doc := byte_is(source, position: start + 2, value: 33)
   is_doc := byte_is(source, position: start + 2, value: 47)
     && !byte_is(source, position: start + 3, value: 47)
@@ -1177,9 +1191,9 @@ fn read_comment(source: String, start: usize) -> Read ! LexError
   } else {
     start + 2
   }
-  length := source.byte_len()
+  length := source.bytes.len()
   while position < length {
-    byte := source.byte_at(position)
+    byte := source.bytes[position]
     if byte == 10 {
       break
     }
@@ -1508,16 +1522,17 @@ pub law tokens_in_order(_text: String, index: usize)
 
 /// Section 1.11: an identifier is never a keyword.
 pub law identifiers_are_not_keywords(_text: String, start, end: usize)
-  holds end >= start && word_kind(source: _text, start, end) is Identifier
-    ==> keyword_of(source: _text, start, end) == None
+  holds end >= start && word_kind(source: source_of(_text), start, end) is Identifier
+    ==> keyword_of(source: _text.bytes(), start, end) == None
 
 /// The value of a string literal's text; `None` when the text is no string
 /// literal.
 pub fn string_value(_text: String) -> String? {
-  if !byte_is(source: _text, position: 0, value: 34) {
+  source := source_of(_text)
+  if !byte_is(source, position: 0, value: 34) {
     return None
   }
-  match read_string(source: _text, start: 0) {
+  match read_string(source, start: 0) {
     Ok(read) => match read.kind {
       StringToken(value) => if read.end == _text.byte_len() {
         value
@@ -1542,10 +1557,11 @@ pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
 /// The value of an integer literal's text; `None` when the text is no
 /// integer literal.
 pub fn literal_value(_text: String) -> LiteralNumber? {
-  if !digit_at(source: _text, position: 0) {
+  source := source_of(_text)
+  if !digit_at(source, position: 0) {
     return None
   }
-  match read_number(source: _text, start: 0, integer_only: true) {
+  match read_number(source, start: 0, integer_only: true) {
     Ok(read) => match read.kind {
       IntegerToken(number) => if read.end == _text.byte_len() {
         number
@@ -1561,10 +1577,11 @@ pub fn literal_value(_text: String) -> LiteralNumber? {
 /// The token of a decimal literal's text; `None` when the text is no
 /// decimal literal.
 pub fn decimal_value(_text: String) -> TokenKind? {
-  if !digit_at(source: _text, position: 0) {
+  source := source_of(_text)
+  if !digit_at(source, position: 0) {
     return None
   }
-  match read_number(source: _text, start: 0, integer_only: false) {
+  match read_number(source, start: 0, integer_only: false) {
     Ok(read) => match read.kind {
       DecimalToken { .. } => if read.end == _text.byte_len() {
         read.kind
