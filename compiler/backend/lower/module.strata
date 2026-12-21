@@ -688,6 +688,8 @@ type Lowering = {
   tagged: Set[Id],
   /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: `tagged` must hold each (`settle_definitions`).
   needs_tag: Set[Id],
+  /// Whether `settle_definitions` is done: from then on a layout never changes, and a value held in several words where one word is wanted is boxed at that place (`word_box`).
+  settled: Bool = false,
   /// The layouts of the functions of each top-level definition, by the definition's key: made for the whole index before the waves (`fill_tables`), then only read.
   layouts: Dict[Id, []FunctionLayout] = Dict {},
   /// The type functions applied under each top-level definition (`open_applications_in`), by the definition's key: from the batches merged so far.
@@ -3590,7 +3592,7 @@ fn fill_tables(mut l: Lowering) {
   l.type_keys = types
 }
 
-/// Holds in blocks (`tagged`, `boxed`) what the program's definitions note (`note_definitions`), before any instance reads a layout. A record a newly held block changes the layout of is noted when an instance reads it (`settled_late`).
+/// Holds in blocks (`tagged`, `boxed`) what the program's definitions note (`note_definitions`), before any instance reads a layout. An instance's type argument held in several words where a generic of core wants one word is boxed at that place (`word_box`), so the layouts never change after.
 fn settle_definitions(mut l: Lowering) {
   note_definitions(mut l)
   more_tagged := l.needs_tag.difference(l.tagged)
@@ -3608,6 +3610,7 @@ fn settle_definitions(mut l: Lowering) {
   l.types_seen = Set {}
   layouts_forgotten(mut l)
   l.batch = BatchTypes { overlay: types_overlay(types: l.types), machine: Dict {} }
+  l.settled = true
 }
 
 /// Notes the records and options held in blocks by what the definitions say: a sum of no type parameters (`note_sum_shapes`), the types a record of no type parameters or a function of none holds (`note_held_in_types`), a record crossing to C (`note_crossing`), a record of a contract held as a value (`contracts_held_as_values`), a task's or an allocator block's value (`note_bodies`).
@@ -4782,6 +4785,9 @@ fn atoms_only(mut l: Lowering, type_: Expression) -> Bool {
 
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
+  if l.settled {
+    return
+  }
   plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
   if sum_in_place(l, type_: plain) > 0 {
     match head_key(sum_of(l, type_: plain)) {
@@ -10594,6 +10600,8 @@ fn member_value(mut l: Lowering, mut f: Frame, expression: Expression, key: Id) 
       member := Expression { type_: result, form: Construct { named: key, value: payload } }
       next := l.next
       built := lower_construct(mut l, f: mut inner, expression: member, named: key, value: payload)
+      result_kind := inner.builder.result_kind
+      set_kind(b: mut inner.builder, value: built, kind: result_kind)
       l.next = next
       finish_frame(mut l, f: mut inner, value: built)
       return_frame(mut l, f: mut inner)
@@ -12649,7 +12657,10 @@ fn lower_call(
           unreachable_here(mut f)
         } else {
           match l.count_operations.get(definition) {
-            Some(operation) => lower_count_operation(mut l, mut f, name: operation, arguments),
+            Some(operation) => {
+              result := concrete(mut l, type_: expression.type_)
+              lower_count_operation(mut l, mut f, name: operation, arguments, result)
+            },
             None => match in_place_write(mut l, f, key: definition, arguments) {
               Some(write) => lower_function_call(
                 mut l,
@@ -12766,8 +12777,15 @@ fn lower_call(
             _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
           }
           if name == "copy_routine_of" {
-            kind := kind_of(mut l, given: subject)
+            boxed := if in_several_words(mut l, type_: subject) {
+              word_box(type_: subject)
+            } else {
+              subject
+            }
+            kind := kind_of(mut l, given: boxed)
             copy_address(mut l, mut f, kind)
+          } else if name == "word_of" && in_several_words(mut l, type_: subject) {
+            boxed_word(mut l, mut f, subject, value: values.get(0) or ValueIndex(0))
           } else if name == "reaches_word" {
             match kind_of(mut l, given: subject) {
               Counted { release } => {
@@ -12894,7 +12912,12 @@ fn lower_call(
               Some(made) => made,
               None => match result_machine {
                 Aggregate { words } => if name == "value_of" {
-                  first_word_of(mut f, words, word: values.get(0) or ValueIndex(0))
+                  word := values.get(0) or ValueIndex(0)
+                  if is_word_constant(b: f.builder, value: word) {
+                    first_word_of(mut f, words, word)
+                  } else {
+                    unboxed_word(mut l, mut f, type_: expression.type_, word, owned: false)
+                  }
                 } else {
                   lower_primitive(mut l, mut f, name, values)
                 },
@@ -13926,6 +13949,40 @@ fn jit_module(path: ModulePath) -> Bool {
     || path.package == "core" && path.path == ["allocator"]
 }
 
+/// The type a value held in several words is boxed as where it must be one word (`word_of`, `copy_routine_of`): a tuple of one element, a block of its words with release, copy and walk routines of its own.
+fn word_box(type_: Expression) -> Expression {
+  Expression { type_: None, form: TupleType { elements: [type_] } }
+}
+
+/// `word_of` a value held in several words: a new block holding its words (`word_box`), let go of where the routine's block ends.
+fn boxed_word(mut l: Lowering, mut f: Frame, subject: Expression, value: ValueIndex) -> ValueIndex {
+  box := make_block(mut l, mut f, tag: 0, values: [value])
+  set_kind(b: mut f.builder, value: box, kind: kind_of(mut l, given: word_box(type_: subject)))
+  box
+}
+
+/// The value of type `type_`, held in several words, that the block at `word` holds (`boxed_word`): lent by the block, or with `owned` taken out of it, the block let go of.
+fn unboxed_word(
+  mut l: Lowering,
+  mut f: Frame,
+  type_: Expression?,
+  word: ValueIndex,
+  owned: Bool,
+) -> ValueIndex {
+  subject := concrete(mut l, type_: type_ or Some(unknown_type()))
+  machine := machine_type(mut l, type_: subject)
+  box := if owned {
+    taken := emit_take(b: mut f.builder, gives: Word, value: word)
+    set_kind(b: mut f.builder, value: taken, kind: kind_of(mut l, given: word_box(type_: subject)))
+    taken
+  } else {
+    word
+  }
+  loaded := emit_load(b: mut f.builder, gives: machine, address: box, offset: 1)
+  set_kind(b: mut f.builder, value: loaded, kind: kind_of(mut l, given: subject))
+  loaded
+}
+
 /// `value_of` a word at a type held in `words` words: the word, then zeros, so the value of 0 (an item taken out of its list, `taken_out`) holds nothing in any word.
 fn first_word_of(mut f: Frame, words: usize, word: ValueIndex) -> ValueIndex {
   zero := constant(b: mut f.builder, value: 0)
@@ -14246,6 +14303,7 @@ fn lower_count_operation(
   mut f: Frame,
   name: String,
   arguments: []Argument,
+  result: Expression,
 ) -> ValueIndex {
   mut value := ValueIndex(0)
   for argument in arguments {
@@ -14295,6 +14353,8 @@ fn lower_count_operation(
       mut f.lent_types.push(concrete(mut l, type_: argument.value.type_))
     }
     emit_same(b: mut f.builder, gives: Word, value)
+  } else if name == "owned_of" && in_several_words(mut l, type_: result) {
+    unboxed_word(mut l, mut f, type_: result, word: value, owned: true)
   } else if name == "held_once" {
     routine := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
     emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [value])
@@ -16654,12 +16714,17 @@ fn lower_for(
       next: taken,
     )
     received := foreign_call(mut l, mut f, symbol: "strata_channel_received", arguments: [])
-    value := emit_take(b: mut f.builder, gives: Word, value: received)
     item_type := without_names(
       index: l.index,
       type_: type_arguments(subject).get(0) or unknown_type(),
     )
-    _ := typed(mut l, mut f, value, type_: item_type)
+    value := if in_several_words(mut l, type_: item_type) {
+      unboxed_word(mut l, mut f, type_: item_type, word: received, owned: true)
+    } else {
+      word := emit_take(b: mut f.builder, gives: Word, value: received)
+      _ := typed(mut l, mut f, value: word, type_: item_type)
+      word
+    }
     item_slot := kept(mut f, value)
     bind_pattern(mut l, mut f, slot: item_slot, pattern, start)
     mut f.loops.push(Loop { continue_to: again, break_to: ended, regions: f.regions.len() })
@@ -20484,21 +20549,6 @@ fn lower_indexed(
       return misfit
     }
   }
-  if settled_late(l) {
-    spent("lowering again")
-    return lower_indexed(
-      index,
-      packages,
-      packages_hash,
-      left_out,
-      checks_invariants,
-      debug,
-      notes_allocations,
-      boxed:  boxed.union(l.confused),
-      tagged: tagged.union(l.needs_tag),
-      library,
-    )
-  }
   if l.problems.len() > 0 {
     return l.problems
   }
@@ -20509,11 +20559,6 @@ fn lower_indexed(
   program := lowered_program(mut l, entry: "strata$entry")
   kept_until_exit(l)
   program
-}
-
-/// Whether an instance found a record or an option held in a block that `settle_definitions` did not hold so, as a type argument a generic function holds in one word. The code lowered before read it held otherwise: lowering starts again, with it held in a block from the start.
-fn settled_late(l: Lowering) -> Bool {
-  l.confused.difference(l.boxed).len() > 0 || l.needs_tag.difference(l.tagged).len() > 0
 }
 
 /// The problem lowering against a library gives (`mismatch_prefix`) when `l` needs a layout or a tag of core's or std's that the library, lowered with `boxed` and `tagged`, did not settle on; none when the program fits it.
@@ -20786,16 +20831,6 @@ fn lower_library_indexed(
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   allocator_requested(mut l)
   lower_pending(mut l)
-  if settled_late(l) {
-    return lower_library_indexed(
-      index,
-      packages,
-      left_out,
-      boxed:  boxed.union(l.confused),
-      tagged: tagged.union(l.needs_tag),
-      left_aside,
-    )
-  }
   if l.problems.len() > 0 {
     failed := failed_roots(problems: l.problems)
     if failed.difference(left_aside).len() > 0 {
@@ -21103,18 +21138,6 @@ fn lower_tests_indexed(
     if misfit.len() > 0 {
       return misfit
     }
-  }
-  if settled_late(l) {
-    return lower_tests_indexed(
-      index,
-      packages,
-      filter,
-      integration_,
-      located,
-      boxed:  boxed.union(l.confused),
-      tagged: tagged.union(l.needs_tag),
-      library,
-    )
   }
   if l.problems.len() > 0 {
     return l.problems
