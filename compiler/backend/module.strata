@@ -1045,6 +1045,7 @@ fn native_link(
     cap disk,
     cap process,
   )!
+  spent("runtime object")
   count := plan.parts.max(1)
   paths: []String = [f"{output}.part{position}.o" for position in 0..count]
   shared_plan: Arc[BuildPlan] = arc {
@@ -1060,6 +1061,7 @@ fn native_link(
     }
     await handles
   }
+  spent("native parts")
   mut left: Set[String] = Set {}
   mut report: []String = []
   for part in built {
@@ -1107,6 +1109,7 @@ fn native_link(
       return problem
     }
   }
+  spent("routines left for LLVM")
   linked_executable(
     objects: paths + fallbacks + [runtime],
     libraries,
@@ -1115,6 +1118,7 @@ fn native_link(
     cap disk,
     cap process,
   )!
+  spent("link")
   for path in paths + fallbacks {
     _ := disk.remove(path)
   }
