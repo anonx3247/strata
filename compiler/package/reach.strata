@@ -1,0 +1,176 @@
+//! The modules a selected run of `verify` can read (SPEC.md 8.1), decoded from the store and no others. A top-level definition is reached when it may hold a selected definition, is core's, or is named by the code of one reached (`reach_facts`); a contract is reached with each impl of it, and an impl with its contract. The modules decoded are core's, those of packages read whole, and those holding a definition reached.
+
+use syntax.program.Package
+use package.tree_store.{all_decoded, with_modules_decoded, pending_facts}
+use package.reach_facts.{PackedFacts, module_facts, packed_facts}
+
+/// `packages` with the modules a run of `verify` that selects `selector` can read decoded (the module docs); every module when the program's own package was read whole (not from the store). `None` when a part does not read back.
+pub fn decoded_for(packages: []Package, selector: String) -> ([]Package)? {
+  own := packages.last() or { return packages }
+  if own.pending is None {
+    return all_decoded(packages)
+  }
+  mut places: Dict[u32, (usize, usize)] = Dict {}
+  mut implementers: Dict[u64, []u64] = Dict {}
+  mut wanted: Set[u32] = Set {}
+  mut waiting: []u64 = []
+  for at in 0..packages.len() {
+    package := packages[at]
+    for index in 0..package.modules.len() {
+      placed := package.modules[index]
+      mut places.insert(key: placed.module_id, value: (at, index))
+      match package.pending {
+        Some(entry) => {
+          for (top, contract_key) in entry.implementing.get(index) or [] {
+            longer := (implementers.get(contract_key) or [])
+              + [node(module_id: placed.module_id, top)]
+            mut implementers.insert(key: contract_key, value: longer)
+          }
+        },
+        None => {
+          mut wanted.insert(placed.module_id)
+          facts := module_facts(module: placed.module)
+          for top in 0..facts.tops.len() {
+            match facts.tops[top].implements {
+              Some(key) => {
+                contract_key := u64(key.module_id) * 4294967296 + u64(key.id)
+                longer := (implementers.get(contract_key) or [])
+                  + [node(module_id: placed.module_id, top)]
+                mut implementers.insert(key: contract_key, value: longer)
+              },
+              None => (),
+            }
+          }
+        },
+      }
+      core_or_selected := package.name == "core"
+        || package.name == own.name
+          && may_hold_selected(
+            selector,
+            module: placed.path.path,
+            names:  match package.pending {
+              Some(entry) => entry.own_names.get(index) or [],
+              None => [],
+            },
+          )
+      if core_or_selected {
+        mut wanted.insert(placed.module_id)
+        for top in 0..top_count(package, index) {
+          mut waiting.push(node(module_id: placed.module_id, top))
+        }
+      }
+    }
+  }
+  mut facts: Dict[u32, PackedFacts] = Dict {}
+  mut reached: Set[u64] = Set {}
+  while waiting.len() > 0 {
+    at_node := mut waiting.pop() or break
+    if reached.contains(at_node) {
+      continue
+    }
+    mut reached.insert(at_node)
+    module_id := u32(at_node / 4294967296) except continue
+    top := usize(at_node % 4294967296)
+    mut wanted.insert(module_id)
+    known := facts_of(packages, places, module_id, mut facts)?
+    found := known.tops.get(top) or continue
+    mut next := found.refers
+    match found.implements {
+      Some(contract_key) => mut next.push(contract_key),
+      None => (),
+    }
+    for key in next {
+      key_module := u32(key / 4294967296) except continue
+      if !places.contains(key_module) {
+        continue
+      }
+      owner_facts := facts_of(packages, places, module_id: key_module, mut facts)?
+      match owner_facts.owners.get(key) {
+        Some(owner) => mut waiting.push(node(module_id: key_module, top: owner)),
+        None => (),
+      }
+    }
+    if found.contract_ {
+      for implementer in implementers.get(found.id) or [] {
+        mut waiting.push(implementer)
+      }
+    }
+  }
+  mut made: []Package = []
+  for package in packages {
+    mut chosen: Set[u32] = Set {}
+    for placed in package.modules {
+      if wanted.contains(placed.module_id) {
+        mut chosen.insert(placed.module_id)
+      }
+    }
+    mut made.push(with_modules_decoded(package, wanted: chosen)?)
+  }
+  made
+}
+
+/// A top-level definition, by its module's number and its place there, packed as a key is (`codec.packed_key`).
+fn node(module_id: u32, top: usize) -> u64 {
+  u64(module_id) * 4294967296 + u64(top)
+}
+
+/// The count of top-level definitions of the module at `index` of `package`: its tree's when decoded, else its entry's facts'.
+fn top_count(package: Package, index: usize) -> usize {
+  match package.pending {
+    Some(entry) => match pending_facts(entry, module_id: package.modules[index].module_id, index) {
+      Some(found) => found.tops.len(),
+      None => 0,
+    },
+    None => package.modules[index].module.definitions.len(),
+  }
+}
+
+/// The facts of the module numbered `module_id`, read once and kept in `facts`: from its entry, else from its tree; `None` when they do not read back.
+fn facts_of(
+  packages: []Package,
+  places: Dict[u32, (usize, usize)],
+  module_id: u32,
+  mut facts: Dict[u32, PackedFacts],
+) -> PackedFacts? {
+  match facts.get(module_id) {
+    Some(known) => return known,
+    None => (),
+  }
+  (at, index) := places.get(module_id)?
+  package := packages[at]
+  found := match package.pending {
+    Some(entry) => pending_facts(entry, module_id, index)?,
+    None => packed_facts(facts: module_facts(module: package.modules[index].module)),
+  }
+  mut facts.insert(key: module_id, value: found)
+  found
+}
+
+/// Whether the module at `module` may hold a definition whose shown name (`module.name`, or `module.impl#N.name`) `selector` selects (`command.verify.wanted_by`): its path and the selector's text meet at a segment's end, or one of its names ends as the selector does.
+pub fn may_hold_selected(selector: String, module: []String, names: [](String, u64)) -> Bool {
+  text := if selector.ends_with(".*") {
+    selector.slice(from: 0, to: selector.byte_len() - 2)
+  } else {
+    selector
+  }
+  path := join(parts: module, separator: ".")
+  if (path + ".").starts_with(text + ".") || text.starts_with(path + ".") {
+    return true
+  }
+  if selector.ends_with(".*") {
+    return false
+  }
+  last := last_segment(text, separator: ".")
+  names.any(each -> last_segment(each.0, separator: "/") == last)
+}
+
+/// A module selector selects inside the module it names.
+law module_selector_reaches_its_module(module: []String, names: [](String, u64))
+  requires module.len() > 0
+  holds may_hold_selected(selector: join(parts: module, separator: ".") + ".*", module, names)
+
+/// The text after the last `separator`, the whole text when it has none.
+fn last_segment(_text, separator: String) -> String {
+  parts := _text.split(separator)
+  parts.last() or _text
+}

@@ -4,11 +4,15 @@
 
 use backend.mir.fields.fields_taken
 use parallel.spread.spread
+use bytes.sha256.{sha256, hexadecimal}
+use bytes.word_hash.bytes_hash
+use syntax.codec.{TreeEncode, TreeDecode, TreeReader, TreeDecodeError, encoded, kept_reader}
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.slot_flow.{
   copy_row,
+  word_at,
   SlotRows,
   empty_rows,
   add_slot,
@@ -22,6 +26,9 @@ use backend.mir.parts.{routine_typed_after_counting, spread_code}
 use backend.mir.control.simplified_code
 use backend.mir.unwinding.{routine_cleanups, program_unwinds, Unwinds}
 use backend.mir.{
+  set_first,
+  KeptEntry,
+  KeptPlace,
   CountedWord,
   Whole,
   BlockIndex,
@@ -148,6 +155,7 @@ use backend.mir.{
   callee_at,
   constant_at,
   DupOpcode,
+  TakeOutOpcode,
   end_first_of,
   JumpEnding,
   BranchEnding,
@@ -529,6 +537,7 @@ pub fn counted_program(
   _program: Program,
   library: Dict[String, LibraryRoutine] = Dict {},
   finishes: Bool = false,
+  kept: KeptCounting = KeptCounting {},
 ) -> Program {
   counted_with(
     _program,
@@ -536,8 +545,17 @@ pub fn counted_program(
       results: with_library_results(results: result_kinds(_program), library),
       library,
       finishes,
+      kept,
     },
   )
+}
+
+/// What a build may take from the counting an earlier build kept: `key`, the hash of what counting reads besides the program (the compiler, the build's settings); `entries`, where each kept counted routine is in `files`, the files read, by its key (`counted_key`). With `checks`, a kept routine is counted again all the same, and a difference is a problem.
+pub type KeptCounting = {
+  pub key:     String = "",
+  pub entries: Dict[String, KeptPlace] = Dict {},
+  pub files:   [][]u8 = [],
+  pub checks:  Bool = false,
 }
 
 /// What counting a program takes besides the program: the result kinds of the routines it calls, those of a library it calls, and whether each routine is finished too.
@@ -545,6 +563,7 @@ type CountingContext = {
   results:  Dict[String, Kind],
   library:  Dict[String, LibraryRoutine],
   finishes: Bool,
+  kept:     KeptCounting = KeptCounting {},
 }
 
 /// A counted routine without the `Dup`s that only pass a value along (`without_passed_along`), with its aggregates' counts spread over their words (`routine_counts_spread`) and its control simplified (`simplified_routine`). The pairs go after counting: the balance `counts_balance` checks is of each value's own holders, which a pair's removal leaves to the block's first holder.
@@ -555,7 +574,13 @@ pub fn finished_routine(parts: Dict[String, []CountedWord], routine: Routine) ->
 /// `finished_routine` on the flat form.
 pub fn finished_code(parts: Dict[String, []CountedWord], code: Code) -> Code {
   simplified_code(
-    code: fields_taken(code: spread_code(parts, code: without_passed_along(code), spreads: true)),
+    code: fields_taken(
+      code: spread_code(
+        parts,
+        code:    without_idle_pairs(code: without_passed_along(code)),
+        spreads: true,
+      ),
+    ),
   )
 }
 
@@ -605,6 +630,36 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     unwinds: program_unwinds(program: _program),
     prepared: prepared_all,
   }
+  if context.kept.key != "" {
+    keeping_counting := KeptCountingRun {
+      counting,
+      kept: context.kept,
+      facts: facts_hash(counting, key: context.kept.key),
+      texts: _program.texts,
+      integers: _program.integers,
+      text_numbers: first_places(_program.texts),
+      integer_numbers: first_places(_program.integers),
+    }
+    found: []CountedOrKept = spread(
+      context: keeping_counting,
+      items:   _program.functions,
+      work:    counted_or_kept,
+    )
+    mut functions: []Code = list_with_room(room: found.len())
+    mut kept_counted: []KeptEntry = []
+    mut differing: []String = []
+    for item in found {
+      mut functions.push(item.code)
+      match item.entry {
+        Some(entry) => mut kept_counted.push(entry),
+        None => {},
+      }
+      if item.differs {
+        mut differing.push(item.code.header.name)
+      }
+    }
+    return Program { ..._program, functions, kept_counted, kept_differing: differing }
+  }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
     externs: _program.externs,
@@ -617,6 +672,231 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     supervised_bodies: _program.supervised_bodies,
     every_task_supervised: _program.every_task_supervised,
   }
+}
+
+/// Counting with a kept counting at hand: `facts`, the hash of what counting any routine reads of the whole program (`facts_hash`).
+type KeptCountingRun = {
+  counting:        Counting,
+  kept:            KeptCounting,
+  facts:           String,
+  texts:           []String,
+  integers:        []Int,
+  text_numbers:    Dict[String, usize],
+  integer_numbers: Dict[Int, usize],
+}
+
+/// A routine counted or taken kept: its key's entry when it was counted here, or taken (`KeptEntry.place`); `differs` when it was taken and counting it again in `checks` gave another routine.
+type CountedOrKept = { code: Code, entry: KeptEntry?, differs: Bool }
+
+/// `counted_at`, or the routine an earlier build counted from the same routine and the same facts. A routine is kept with its texts and integers numbered in the order it reads them (`localized`), so that a text or an integer another routine adds changes no other routine's key.
+fn counted_or_kept(running: KeptCountingRun, position: usize, function: Code) -> CountedOrKept {
+  (local, addresses) := localized(code: function, addresses: Addresses {})
+  contents := encoded(
+    value: ReadContents {
+      texts: [running.texts.get(text) or "" for text in addresses.texts],
+      integers: [running.integers.get(integer) or 0 for integer in addresses.integers],
+    },
+  )
+  key := running.facts.slice(from: 0, to: 32)
+    + hexadecimal(bytes_hash(contents))
+    + f"{local.hash()}"
+  shard := key.slice(from: 32, to: 34)
+  match running.kept.entries.get(key) {
+    Some(place) => match kept_counted_of(running, place, addresses) {
+      Some(code) => {
+        if !running.kept.checks {
+          return CountedOrKept {
+            code,
+            entry: KeptEntry { module: shard, key, bytes: [], place: place },
+            differs: false,
+          }
+        }
+        fresh := counted_at(counting: running.counting, position, function)
+        return CountedOrKept {
+          code: fresh,
+          entry: KeptEntry { module: shard, key, bytes: [], place: place },
+          differs: encoded(value: fresh) != encoded(value: code),
+        }
+      },
+      None => {},
+    },
+    None => {},
+  }
+  code := counted_at(counting: running.counting, position, function)
+  (counted_local, counted_addresses) := localized(code, addresses)
+  CountedOrKept {
+    code,
+    entry: KeptEntry {
+      module: shard,
+      key,
+      bytes: encoded(
+        value: KeptCounted {
+          code: counted_local,
+          texts: [running.texts.get(text) or "" for text in counted_addresses.texts],
+          integers: [running.integers.get(integer) or 0 for integer in counted_addresses.integers],
+        },
+      ),
+    },
+    differs: false,
+  }
+}
+
+/// A routine as kept: its code with its texts and integers numbered in the order it reads them, and those texts and integers.
+derive TreeEncode, TreeDecode for
+type KeptCounted = { code: Code, texts: []String, integers: []Int }
+
+/// The texts and integers a routine reads, in the order it reads them.
+derive TreeEncode for
+type ReadContents = { texts: []String, integers: []Int }
+
+/// The program's text or integer at each place in a routine's own numbering, in that order.
+type Addresses = { texts: []usize = [], integers: []usize = [] }
+
+/// `code` with each text and integer it reads numbered by its place in `addresses`, a new one added at its end; and the addresses so extended.
+fn localized(code: Code, addresses: Addresses) -> (Code, Addresses) {
+  mut local := code
+  mut texts := addresses.texts
+  mut integers := addresses.integers
+  mut text_places := first_places(texts)
+  mut integer_places := first_places(integers)
+  for at in 0..code.opcodes.len() {
+    match opcode_at(code, at) {
+      TextAddressOpcode => {
+        text := first_of(code, at)
+        place := match text_places.get(text) {
+          Some(found) => found,
+          None => {
+            mut text_places.insert(key: text, value: texts.len())
+            mut texts.push(text)
+            texts.len() - 1
+          },
+        }
+        set_first(code: mut local, at, value: place)
+      },
+      IntegerAddressOpcode => {
+        integer := first_of(code, at)
+        place := match integer_places.get(integer) {
+          Some(found) => found,
+          None => {
+            mut integer_places.insert(key: integer, value: integers.len())
+            mut integers.push(integer)
+            integers.len() - 1
+          },
+        }
+        set_first(code: mut local, at, value: place)
+      },
+      _ => {},
+    }
+  }
+  (local, Addresses { texts, integers })
+}
+
+/// The place of each item in `items`, its first where it is there more than once.
+fn first_places[T](_items: []T) -> Dict[T, usize] {
+  mut places: Dict[T, usize] = Dict {}
+  for at in 0.._items.len() {
+    if places.get(_items[at]) is None {
+      mut places.insert(key: _items[at], value: at)
+    }
+  }
+  places
+}
+
+/// The counted routine kept at `place`, its texts and integers numbered as the program's: by `addresses`, the routine's own, else by their contents. None when its bytes do not read back as one, or it reads a text or an integer the program does not hold.
+fn kept_counted_of(running: KeptCountingRun, place: KeptPlace, addresses: Addresses) -> Code? {
+  mut reader := kept_reader(bytes: running.kept.files.get(place.file)?)
+  reader.at = place.at
+  kept := decoded_kept(mut reader) except { return None }
+  if reader.at != place.at + place.length {
+    return None
+  }
+  mut code := kept.code
+  for at in 0..code.opcodes.len() {
+    match opcode_at(code: kept.code, at) {
+      TextAddressOpcode => {
+        local := first_of(code: kept.code, at)
+        text := match addresses.texts.get(local) {
+          Some(found) => found,
+          None => running.text_numbers.get(kept.texts.get(local)?)?,
+        }
+        set_first(mut code, at, value: text)
+      },
+      IntegerAddressOpcode => {
+        local := first_of(code: kept.code, at)
+        integer := match addresses.integers.get(local) {
+          Some(found) => found,
+          None => running.integer_numbers.get(kept.integers.get(local)?)?,
+        }
+        set_first(mut code, at, value: integer)
+      },
+      _ => {},
+    }
+  }
+  code
+}
+
+/// A kept routine read by its impl.
+fn decoded_kept(mut reader: TreeReader) -> KeptCounted ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// A routine read by its impl.
+fn decoded_code(mut reader: TreeReader) -> Code ! TreeDecodeError {
+  Code.decode(mut reader)
+}
+
+/// What counting reads of the whole program, written in a fixed order.
+derive TreeEncode for
+type CountingFacts = {
+  results:               []NamedKind,
+  keeping:               []NamedKept,
+  parts:                 []NamedParts,
+  finishes:              Bool,
+  foreign:               []String,
+  stopping:              []String,
+  cancelling:            []String,
+  calm:                  []String,
+  uncancelled:           []String,
+  reached_by_supervised: []String,
+}
+
+/// A routine's result kind, by its name.
+derive TreeEncode for
+type NamedKind = { name: String, kind: Kind }
+
+/// The parameters a routine keeps, by its name.
+derive TreeEncode for
+type NamedKept = { name: String, kept: []usize }
+
+/// An aggregate's counted words, by its release's name.
+derive TreeEncode for
+type NamedParts = { name: String, words: []CountedWord }
+
+/// The hash of `key` and of what counting any routine reads of the whole program: the result kinds, the kept parameters, the counted words of aggregates, what calls may unwind, and whether routines are finished.
+fn facts_hash(counting: Counting, key: String) -> String {
+  unwinds := counting.unwinds
+  facts := CountingFacts {
+    results: [NamedKind { name, kind } for (name, kind) in counting.results.items()].sorted_by(
+      (left, right) -> left.name < right.name,
+    ),
+    keeping: [NamedKept {
+      name,
+      kept: [index.value for index in kept.to_list()].sorted(),
+    } for (name, kept) in counting.keeping.items()].sorted_by(
+      (left, right) -> left.name < right.name,
+    ),
+    parts: [NamedParts { name, words } for (name, words) in counting.parts.items()].sorted_by(
+      (left, right) -> left.name < right.name,
+    ),
+    finishes: counting.finishes,
+    foreign: unwinds.foreign.to_list().sorted(),
+    stopping: unwinds.stopping.to_list().sorted(),
+    cancelling: unwinds.cancelling.to_list().sorted(),
+    calm: unwinds.calm.to_list().sorted(),
+    uncancelled: unwinds.uncancelled.to_list().sorted(),
+    reached_by_supervised: unwinds.reached_by_supervised.to_list().sorted(),
+  }
+  hexadecimal(sha256((key + "\n").bytes() + encoded(value: facts)))
 }
 
 /// What counting a routine takes from the whole program: its routines' result kinds, and the parameters each keeps.
@@ -1426,7 +1706,7 @@ fn kind_edges(code: Code, never: []Bool) -> []usize {
 }
 
 /// The counted slots only lent a word the caller holds for the whole routine (`lasting`): no address of theirs is taken, no `SwapSlot` writes them, and every value written to them is lasting. They hold no count. A routine that lets a value go by hand (a `Release`) has none.
-/// A value is lasting when it is a counted parameter the routine does not keep, a read of a lent slot, a value seen as another type from a lasting one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word, as a parameter of no counted kind is (`plain_with_parameters`). Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
+/// A value is lasting when it is a counted parameter the routine does not keep, a parameter the routine's header gives as a plain word (`plain_parameters`), a read of a lent slot or of an uncounted slot no address is taken of, no `SwapSlot` writes and only lasting values and plain words (`never`) are written to, a value seen as another type from a lasting one or moved from one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word, as a parameter of no counted kind is (`plain_with_parameters`). Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
 /// The greatest such set of slots: every slot first taken as lent, and a slot written with a value not lasting dropped, until none is; each value written to a slot left is then lasting, the slot's first word (0) too.
 fn lent_slots(
   kept: Set[ValueIndex],
@@ -1436,28 +1716,26 @@ fn lent_slots(
   never: []Bool,
   code: Code,
 ) -> IndexSet[SlotIndex] {
-  mut refused: []Bool = list_with_room(room: code.header.slots)
-  for slot in 0..code.header.slots {
-    mut refused.push(!slots.contains(SlotIndex(slot)))
-  }
+  mut addressed := filled_list(count: code.header.slots, item: false)
   for block_at in 0..block_count(code) {
     for at in instructions_of(code, block: block_at) {
-      match opcode_at(code, at) {
-        SlotAddressOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          mut refused.put(index: slot.value, item: true)
-        },
-        SwapSlotOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          mut refused.put(index: slot.value, item: true)
-        },
-        _ => {},
+      opcode := opcode_at(code, at)
+      if opcode == SlotAddressOpcode || opcode == SwapSlotOpcode {
+        mut addressed.put(index: first_of(code, at), item: true)
       }
     }
+  }
+  mut refused: []Bool = list_with_room(room: code.header.slots)
+  for slot in 0..code.header.slots {
+    mut refused.push(!slots.contains(SlotIndex(slot)) || addressed.item(slot))
   }
   mut lent: []Bool = list_with_room(room: code.header.slots)
   for slot in 0..code.header.slots {
     mut lent.push(!refused.item(slot))
+  }
+  mut plain_lent: []Bool = list_with_room(room: code.header.slots)
+  for slot in 0..code.header.slots {
+    mut plain_lent.push(!slots.contains(SlotIndex(slot)) && !addressed.item(slot))
   }
   if !lent.contains(true) {
     return index_set()
@@ -1472,8 +1750,9 @@ fn lent_slots(
   mut borrowed := filled_list(count: value_count(code), item: false)
   for value in 0..code.header.parameters.len() {
     if value < borrowed.len()
-      && !kept.contains(ValueIndex(value))
-      && values.contains(ValueIndex(value)) {
+      && (!kept.contains(ValueIndex(value)) && values.contains(ValueIndex(value))
+        || code.header.plain_parameters.contains(ValueIndex(value))
+          && !values.contains(ValueIndex(value))) {
       mut borrowed.put(index: value, item: true)
     }
   }
@@ -1488,9 +1767,9 @@ fn lent_slots(
         grows: Bool = match opcode_at(code, at) {
           ReadSlotOpcode => {
             slot := SlotIndex(first_of(code, at))
-            lent.item(slot.value)
+            lent.item(slot.value) || plain_lent.item(slot.value)
           },
-          SameOpcode => {
+          SameOpcode | MoveOpcode => {
             value := ValueIndex(first_of(code, at))
             flagged(lasting, value)
           },
@@ -1513,6 +1792,10 @@ fn lent_slots(
             value := ValueIndex(second_of(code, at))
             if lent.item(slot.value) && !flagged(lasting, value) {
               mut lent.put(index: slot.value, item: false)
+              changed = true
+            }
+            if plain_lent.item(slot.value) && !flagged(lasting, value) && !flagged(never, value) {
+              mut plain_lent.put(index: slot.value, item: false)
               changed = true
             }
             false
@@ -1955,11 +2238,17 @@ fn followed(facts: Facts, slot: SlotIndex) -> Bool {
 }
 
 /// The blocks each block of a routine goes to.
-fn block_successors(code: Code) -> [][]usize {
-  [[successor_at(code, block, position) for position in 0..successor_count(
-    code,
-    block,
-  )] for block in 0..block_count(code)]
+fn block_successors(code: Code) -> [][]usize
+  ensures it.len() == block_count(code) {
+  count := block_count(code)
+  mut targets: [][]usize = []
+  for block in 0..count
+    invariant targets.len() == block {
+    mut targets.push(
+      [successor_at(code, block, position) for position in 0..successor_count(code, block)],
+    )
+  }
+  targets
 }
 
 /// The followed slots that may hold a value where each block starts, and those live where each block ends.
@@ -1977,8 +2266,18 @@ fn slot_flow(facts: Facts, code: Code) -> SlotFlow {
   mut writes := empty_rows(count, slots)
   mut set_rows := empty_rows(count, slots)
   mut cleared := empty_rows(count, slots)
-  for row in 0..count {
-    for at in instructions_of(code, block: row) {
+  width := reads.width
+  words := reads.words.len()
+  for row in 0..count
+    invariant reads.width == width
+      && writes.width == width
+      && reads.words.len() == words
+      && writes.words.len() == words {
+    for at in instructions_of(code, block: row)
+      invariant reads.width == width
+        && writes.width == width
+        && reads.words.len() == words
+        && writes.words.len() == words {
       opcode := opcode_at(code, at)
       if opcode == ReadSlotOpcode || opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
         slot := SlotIndex(first_of(code, at))
@@ -2002,12 +2301,18 @@ fn slot_flow(facts: Facts, code: Code) -> SlotFlow {
   }
   live := live_rows(successors: targets, reads, writes)
   mut afters := empty_rows(count, slots)
-  for block in 0..count {
-    for target in targets.item(block) {
+  for block in 0..count
+    invariant afters.width == live.width && afters.words.len() == live.words.len() {
+    for target in targets.item(block)
+      invariant afters.width == live.width && afters.words.len() == live.words.len() {
       if target < count {
-        for word in 0..live.width {
-          at := block * live.width + word
-          joined := afters.words.item(at) | live.words.item(target * live.width + word)
+        for word in 0..live.width
+          invariant afters.width == live.width && afters.words.len() == live.words.len() {
+          at := word_at(words: afters.words.len(), count, width: afters.width, row: block, word)
+          joined := afters.words.item(at)
+            | live.words.item(
+              word_at(words: live.words.len(), count, width: live.width, row: target, word),
+            )
           mut afters.words.put(index: at, item: joined)
         }
       }
@@ -2027,7 +2332,11 @@ fn set_held(mut held: SlotRows, slot: usize, now: Bool) {
 }
 
 /// Notes that block `row` last wrote `slot` a value it holds (`held`), or one it doesn't.
-fn note_written(mut set_rows, cleared: SlotRows, row, slot: usize, held: Bool) {
+fn note_written(mut set_rows, cleared: SlotRows, row, slot: usize, held: Bool)
+  ensures set_rows.width == old set_rows.width
+    && set_rows.words.len() == old set_rows.words.len()
+    && cleared.width == old cleared.width
+    && cleared.words.len() == old cleared.words.len() {
   if held {
     add_slot(mut set_rows, row, slot)
     remove_slot(mut cleared, row, slot)
@@ -3442,6 +3751,143 @@ fn without_passed_along(code: Code) -> Code {
   }
   result.header.cleanups = cleanups_without(cleanups: code.header.cleanups, holders)
   result
+}
+
+/// `code` without its idle pairs (`idle_pair_drop`): each `Dup` or `TakeOut` whose holder is let go by a `Drop` of the same word later in its block, with nothing between but drops of other words and instructions that only work on words, and the word only moved between them, before any of those drops. Without the pair the word's count is one less between its two instructions and the same elsewhere: the word was held where the pair's holder read it, nothing between lets a holder go before the first drop between, and nothing between reads the word after that drop, so no instruction reads the word once it may be let go of.
+fn without_idle_pairs(code: Code) -> Code {
+  mut addressed: Set[usize] = Set {}
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if opcode_at(code, at) == SlotAddressOpcode {
+        mut addressed.insert(first_of(code, at))
+      }
+    }
+  }
+  mut removed: Set[usize] = Set {}
+  mut touched: []usize = []
+  for block in 0..block_count(code) {
+    before := removed.len()
+    idle_pairs_in(code, block, addressed, mut removed)
+    if removed.len() > before {
+      mut touched.push(block)
+    }
+  }
+  if removed.len() == 0 {
+    return code
+  }
+  mut result := code
+  for block in touched {
+    written := result.opcodes.len()
+    for at in instructions_of(code, block) {
+      if !removed.contains(at) {
+        repeated_instruction(code: mut result, at)
+      }
+    }
+    moved_block(code: mut result, block, start: written)
+  }
+  result
+}
+
+/// Adds to `removed` the instructions of the idle pairs of `block` (`without_idle_pairs`). A value's word is followed through `Move`, `Same` and the block's own slot writes and reads, of a slot whose address the routine never takes (one written through its address holds a word no slot write names): `word_of` gives, for each value the block defines, the first value of its word.
+fn idle_pairs_in(code: Code, block: usize, addressed: Set[usize], mut removed: Set[usize]) {
+  mut word_of: Dict[usize, usize] = Dict {}
+  mut slot_word: Dict[usize, usize] = Dict {}
+  mut holders: []usize = []
+  for at in instructions_of(code, block) {
+    opcode := opcode_at(code, at)
+    value := defines_at(code, at).value
+    if opcode == MoveOpcode || opcode == SameOpcode {
+      moved := first_word(word_of, value: first_of(code, at))
+      mut word_of.insert(key: value, value: moved)
+    } else if opcode == ReadSlotOpcode && !addressed.contains(first_of(code, at)) {
+      match slot_word.get(first_of(code, at)) {
+        Some(word) => mut word_of.insert(key: value, value: word),
+        None => {},
+      }
+    } else if opcode == SwapSlotOpcode && !addressed.contains(first_of(code, at)) {
+      match slot_word.get(first_of(code, at)) {
+        Some(word) => mut word_of.insert(key: value, value: word),
+        None => {},
+      }
+      written := first_word(word_of, value: second_of(code, at))
+      mut slot_word.insert(key: first_of(code, at), value: written)
+    } else if opcode == WriteSlotOpcode && !addressed.contains(first_of(code, at)) {
+      written := first_word(word_of, value: second_of(code, at))
+      mut slot_word.insert(key: first_of(code, at), value: written)
+    } else if opcode == DupOpcode || opcode == TakeOutOpcode {
+      mut holders.push(at)
+    }
+  }
+  for holder in holders {
+    word := first_word(word_of, value: first_of(code, at: holder))
+    match idle_pair_drop(code, block, holder, word, word_of, removed) {
+      Some(drop) => {
+        mut removed.insert(holder)
+        mut removed.insert(drop)
+      },
+      None => {},
+    }
+  }
+}
+
+/// The first value of the word `value` holds, as `word_of` follows it: the value itself when nothing earlier gives its word.
+noalloc fn first_word(word_of: Dict[usize, usize], value: usize) -> usize {
+  word_of.get(value) or value
+}
+
+/// The `Drop` that makes an idle pair with the holder at `holder` of `word` (`without_idle_pairs`): the first `Drop` of the word after it in `block` not already `removed`, when every instruction between is a `Drop` of another word or works only on words (`only_on_words`), and none reads the word but, after a `Dup` and before any `Drop` between, by moving it (`moves_only`). Before that `Drop` nothing between lets a holder go, so the word is held as it was where the pair's holder read it, by a holder other than the pair's.
+fn idle_pair_drop(
+  code: Code,
+  block, holder, word: usize,
+  word_of: Dict[usize, usize],
+  removed: Set[usize],
+) -> usize? {
+  mut dropped := false
+  for at in holder + 1..code.block_end.item(block) {
+    opcode := opcode_at(code, at)
+    if removed.contains(at) {
+      continue
+    }
+    if opcode == DropOpcode && first_word(word_of, value: first_of(code, at)) == word {
+      return at
+    }
+    if opcode == DropOpcode {
+      dropped = true
+      continue
+    }
+    if !only_on_words(opcode) {
+      return None
+    }
+    for position in 0..read_count(code, at) {
+      if first_word(word_of, value: read_at(code, at, position).value) == word
+        && (dropped || !moves_only(opcode) || opcode_at(code, at: holder) == TakeOutOpcode) {
+        return None
+      }
+    }
+  }
+  None
+}
+
+/// Whether an instruction only moves a word between values and slots.
+noalloc fn moves_only(opcode: Opcode) -> Bool {
+  opcode == WriteSlotOpcode
+    || opcode == SwapSlotOpcode
+    || opcode == MoveOpcode
+    || opcode == SameOpcode
+}
+
+/// Whether an instruction only makes, moves or compares words: it changes no count, writes no block and calls nothing.
+noalloc fn only_on_words(opcode: Opcode) -> Bool {
+  opcode == IntegerConstantOpcode
+    || opcode == CompareOpcode
+    || opcode == WordArithmeticOpcode
+    || opcode == BitWordOpcode
+    || opcode == ExtractWordOpcode
+    || opcode == ReadSlotOpcode
+    || opcode == WriteSlotOpcode
+    || opcode == SwapSlotOpcode
+    || opcode == MoveOpcode
+    || opcode == SameOpcode
 }
 
 /// Whether the `Dup` at `at` of `block` is followed in its block by a `WriteSlot` of the value it copies.

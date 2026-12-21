@@ -5,6 +5,8 @@ use std.fs.Files
 use std.process.Process
 use syntax.program.{Package, Problem, Report, Unplaced, without_place}
 use backend.mir.{
+  KeptEntry,
+  KeptPlace,
   Program,
   Routine,
   CallNamed,
@@ -28,7 +30,7 @@ use backend.lower.{
   library_mismatch,
   every_check,
 }
-use backend.mir.count.{counted_program, library_misuse, finished_code}
+use backend.mir.count.{counted_program, library_misuse, finished_code, KeptCounting}
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.lent.{lent_copies, values_counting_moved}
 use backend.mir.library.{
@@ -68,6 +70,8 @@ use backend.llvm.link.{
 }
 use bytes.word_hash.bytes_hash
 use stored.index.Index
+use syntax.codec.{TreeWriter, put_number, put_bytes}
+use bytes.read_count
 use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8); `lowering_done` is answered once the program is lowered; `index` is `lowering_index(packages)` when given. Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
@@ -124,6 +128,14 @@ pub fn build_llvm(
     },
     None => {},
   }
+  kept := kept_cache(
+    settings: [
+      f"invariants {checks_invariants} release {release} debug {debug} allocations {notes_allocations}",
+    ]
+      + left_out.to_list().sorted(),
+    cap disk,
+    cap process,
+  )
   lowered := match lower_program(
     packages,
     left_out,
@@ -148,6 +160,7 @@ pub fn build_llvm(
     None => {},
   }
   finished := write_and_link(
+    kept_counting: kept,
     lowered,
     runtime_path,
     output,
@@ -166,6 +179,136 @@ pub fn build_llvm(
     None => {},
   }
   Ok(Some(finished))
+}
+
+/// The counting kept by earlier builds that a build may take (`KeptCounting`), and the file each part of it is kept in, by two digits of its routines' keys.
+type KeptCache = { counting: KeptCounting, files: Dict[String, String] }
+
+/// The counting kept in `~/.cache/strata/counted/`: 256 files, each named by the hash of the compiler's identity, `settings` and two digits of its routines' keys. Nothing is kept without `HOME`, or with `$STRATA_STORE=off`. `$STRATA_CHECK_KEPT` counts each kept routine again and compares.
+fn kept_cache(settings: []String, cap disk: Files, cap process: Process) -> KeptCache {
+  nothing := KeptCache { counting: KeptCounting {}, files: Dict {} }
+  if process.variable("STRATA_STORE") == Some("off") {
+    return nothing
+  }
+  home := process.variable("HOME") or { return nothing }
+  folder := home + "/.cache/strata/counted"
+  _ := disk.make_folder(home + "/.cache")
+  _ := disk.make_folder(home + "/.cache/strata")
+  _ := disk.make_folder(folder)
+  key := join(parts: [f"{program_identity()}"] + settings, separator: "\n")
+  mut entries: Dict[String, KeptPlace] = Dict {}
+  mut read: [][]u8 = []
+  mut files: Dict[String, String] = Dict {}
+  digits := "0123456789abcdef"
+  for high in 0..16 {
+    for low in 0..16 {
+      shard := digits.slice(from: high, to: high + 1) + digits.slice(from: low, to: low + 1)
+      file := folder + "/" + hexadecimal(sha256((key + "\n" + shard).bytes()))
+      mut files.insert(key: shard, value: file)
+      match disk.read_bytes(file) {
+        Ok(bytes) => {
+          if kept_file_read(mut entries, bytes, file: read.len()) {
+            mut read.push(bytes)
+          }
+        },
+        Err(_) => {},
+      }
+    }
+  }
+  KeptCache {
+    counting: KeptCounting {
+      key: hexadecimal(sha256(key.bytes())),
+      entries,
+      files: read,
+      checks: process.variable("STRATA_CHECK_KEPT") != None,
+    },
+    files,
+  }
+}
+
+/// The bytes of a file of kept routines, `entries`, those taken from a file read found in `files`: for each routine, its key's length and bytes, then its bytes' length and bytes.
+fn kept_file_bytes(entries: []KeptEntry, files: [][]u8) -> []u8 {
+  mut room: usize = 0
+  for entry in entries {
+    room += entry.key.byte_len()
+      + 20
+      + match entry.place {
+        Some(place) => place.length,
+        None => entry.bytes.len(),
+      }
+  }
+  mut writer := TreeWriter {
+    out: list_with_room(room),
+    own_module: 4294967295,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+  }
+  for entry in entries {
+    bytes := match entry.place {
+      Some(place) => match files.get(place.file) {
+        Some(file) => file.slice(from: place.at, to: place.at + place.length),
+        None => continue,
+      },
+      None => entry.bytes,
+    }
+    put_number(mut writer, value: u64(entry.key.byte_len()))
+    put_bytes(mut writer, bytes: entry.key.bytes())
+    put_number(mut writer, value: u64(bytes.len()))
+    put_bytes(mut writer, bytes)
+  }
+  writer.out
+}
+
+/// Where each routine a file of kept routines holds is (`kept_file_bytes`), the file being `files[file]`, put in `entries` by its key; false when the bytes are not such a file.
+fn kept_file_read(mut entries: Dict[String, KeptPlace], bytes: []u8, file: usize) -> Bool {
+  mut at: usize = 0
+  while at < bytes.len() {
+    key_length := read_count(bytes, at) except { return false }
+    if key_length.value > bytes.len() - key_length.next {
+      return false
+    }
+    key_end := key_length.next + key_length.value
+    key := text_of_bytes(bytes.slice(from: key_length.next, to: key_end)) except { return false }
+    length := read_count(bytes, at: key_end) except { return false }
+    if length.value > bytes.len() - length.next {
+      return false
+    }
+    at = length.next + length.value
+    mut entries.insert(key, value: KeptPlace { file, at: length.next, length: length.value })
+  }
+  true
+}
+
+/// Writes the routines `found` kept, each part in its file, where some of them were not read from there.
+fn write_kept(files: Dict[String, String], read: [][]u8, found: []KeptEntry, cap disk: Files) {
+  sorted := found.sorted_by((left, right) -> left.module < right.module)
+  mut start: usize = 0
+  while start < sorted.len() {
+    module := sorted[start].module
+    mut end := start
+    mut changed := false
+    while end < sorted.len() && sorted[end].module == module {
+      if sorted[end].place is None {
+        changed = true
+      }
+      end += 1
+    }
+    match files.get(module) {
+      Some(file) => if changed {
+        partial := file + ".partial"
+        contents := kept_file_bytes(entries: sorted.slice(from: start, to: end), files: read)
+        match disk.write_bytes(path: partial, contents) {
+          Ok(_) => {
+            _ := disk.rename(from: partial, to: file)
+          },
+          Err(_) => {},
+        }
+      },
+      None => {},
+    }
+    start = end
+  }
 }
 
 /// The key of a build of `packages` as `build_llvm` makes it: the SHA-256, in hexadecimal, of every package's store key (`definitions_hash` when read from no store), the running compiler's identity, the runtime's sources, the linker's settings and the options; "" when the runtime cannot be read.
@@ -695,6 +838,7 @@ fn made_library(
 
 /// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole, its alike routines, shared bodies and panic blocks merged); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. A dev build without `emits_llvm` goes through the native backend instead (its code unoptimized, whatever `optimizes_code` and `hot_functions` say), unless `STRATA_BACKEND` is `llvm`. Gives the finished program.
 fn write_and_link(
+  kept_counting: KeptCache = KeptCache { counting: KeptCounting {}, files: Dict {} },
   lowered: Program,
   runtime_path, output: String,
   task_stack: Int = 0,
@@ -707,7 +851,15 @@ fn write_and_link(
   cap disk: Files,
   cap process: Process,
 ) -> Program ! []Report {
-  counted := finished_program(lowered, checks_mir) except problems { return problems }
+  counted := finished_program(lowered, checks_mir, kept: kept_counting.counting) except problems {
+    return problems
+  }
+  write_kept(
+    files: kept_counting.files,
+    read:  kept_counting.counting.files,
+    found: counted.kept_counted,
+    cap disk,
+  )
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
@@ -795,6 +947,7 @@ fn finished_program(
   lowered: Program,
   library: Dict[String, LibraryRoutine] = Dict {},
   checks_mir: Bool = false,
+  kept: KeptCounting = KeptCounting {},
 ) -> Program ! []Report {
   finished := if checks_mir {
     counted := counted_program(
@@ -817,7 +970,13 @@ fn finished_program(
       lent_copies(program: self_tail_calls_looped(program: lowered)),
       library,
       finishes: true,
+      kept,
     )
+  }
+  if finished.kept_differing.len() > 0 {
+    return [Unplaced {
+      message: f"backend: the kept counting of {name} differs from counting it again",
+    } for name in finished.kept_differing]
   }
   counting_moved := values_counting_moved(program: finished)
   if counting_moved.len() > 0 {
