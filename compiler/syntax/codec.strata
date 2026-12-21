@@ -77,6 +77,13 @@ pub fn put_number(mut writer: TreeWriter, value: u64) {
 
 /// Reads a whole number.
 pub fn take_number(mut reader: TreeReader) -> u64 ! TreeDecodeError {
+  match reader.bytes.get(reader.at) {
+    Some(byte) => if byte < 128 {
+      reader.at += 1
+      return u64(byte)
+    },
+    None => return EndOfBytes,
+  }
   read := read_unsigned(bytes: reader.bytes, at: reader.at) except { return EndOfBytes }
   reader.at = read.next
   read.value
@@ -341,6 +348,18 @@ impl TreeDecode for Int {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     negative := take_number(mut reader)! == 1
     count := take_number(mut reader)!
+    if count == 0 {
+      return Ok(0)
+    }
+    if count == 1 {
+      read := take_number(mut reader)!
+      limb := Int(read)
+      return if negative {
+        Ok(-limb)
+      } else {
+        Ok(limb)
+      }
+    }
     mut magnitude := 0
     mut scale := 1
     for _ in 0..count {
