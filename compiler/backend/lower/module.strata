@@ -1385,6 +1385,7 @@ fn in_block(shape: MemberShape) -> Bool {
     && (shape.held is InBlock
       || shape.held is InWideBlock
       || shape.held is InAggregateBlock
+      || shape.held is InVectorBlock
       || shape.held is AsPointer)
 }
 
@@ -2528,7 +2529,9 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     return ListItem { width: Whole, bit_width: 1, signed: false }
   }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
-    Some(kind) => if kind.width >= 64 {
+    Some(kind) => if kind.width > 64 {
+      ListItem { width: Whole, bit_width: 128, signed: false }
+    } else if kind.width == 64 {
       ListItem { width: Whole, bit_width: 64, signed: false }
     } else if kind.width == 8 || kind.width == 16 || kind.width == 32 {
       ListItem {
@@ -2874,6 +2877,26 @@ fn lone_element_wrapper(mut l: Lowering, elements: []Expression) -> Wrapper {
   }
 }
 
+/// The element `index`, of the type `type_`, of the tuple `tuple` whose value is `base`: a `simd` vector read whole, in its own type, any other element by its slot.
+fn load_element(
+  mut l: Lowering,
+  mut f: Frame,
+  base: ValueIndex,
+  tuple: Expression,
+  index: usize,
+  type_: Expression?,
+) -> ValueIndex {
+  slot := element_slot(mut l, tuple, position: index)
+  held := machine_type(mut l, type_)
+  match held {
+    Vector { .. } => if !is_aggregate(value_type(b: f.builder, value: base)) {
+      return emit_load(b: mut f.builder, gives: held, address: base, offset: slot.word)
+    },
+    _ => {},
+  }
+  load_slot(mut f, address: base, slot)
+}
+
 /// The slot of the element at `position` of the tuple `tuple`.
 fn element_slot(mut l: Lowering, tuple: Expression, position: usize) -> FieldSlot {
   elements := match without_names(index: l.index, type_: concrete(mut l, type_: tuple.type_)).form {
@@ -3216,6 +3239,8 @@ type Wrapper =
   | InWideBlock
   /// In a block: the tag, then a value held in place in `words` words, as an option held in place (`pair_option`).
   | InAggregateBlock { words: usize }
+  /// In a block: the tag, then a `simd` vector in the words its lanes take, read back whole as `held`.
+  | InVectorBlock { held: ValueType }
   /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
   | InWord { signed: Bool }
   /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
@@ -3243,6 +3268,9 @@ fn wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper {
     match machine_type(mut l, type_: payload) {
       Aggregate { words } => {
         return InAggregateBlock { words }
+      },
+      Vector { .. } => {
+        return InVectorBlock { held: machine_type(mut l, type_: payload) }
       },
       _ => {},
     }
@@ -3948,6 +3976,9 @@ fn sum_definition_words(mut l: Lowering, key: Id) -> usize {
           needs_block = needs_block
             || payload.form is RecordType { .. }
             || word_wrapper_of(mut l, member: id, payload) is InBlock
+          if counted_fields(mut l, payload) > counted_limit() {
+            return 0
+          }
           if words > widest {
             widest = words
           }
@@ -3981,6 +4012,28 @@ fn member_words(mut l: Lowering, payload: Expression) -> usize {
       0
     },
   }
+}
+
+/// How many counted words a member's contents hold in its block: those of its record's fields, else of the one value it wraps.
+fn counted_fields(mut l: Lowering, payload: Expression) -> usize {
+  match payload.form {
+    RecordType { fields, .. } => counted_among(mut l, types: [field.type_ for field in fields]),
+    _ => counted_among(mut l, types: [payload]),
+  }
+}
+
+/// How many counted words values of `types` hold, each held in place or one word.
+fn counted_among(mut l: Lowering, types: []Expression) -> usize {
+  mut counted: usize = 0
+  for type_ in types {
+    plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
+    if held_words(mut l, type_: plain, depth: 0) > 0 {
+      counted += counted_held(mut l, type_: plain, depth: 0)
+    } else if !plain_scalar(mut l, type_: plain, depth: 0) && counted_word(mut l, type_: plain) {
+      counted += 1
+    }
+  }
+  counted
 }
 
 /// Whether a member of a sum held in place may hold a value of a type in its words: not a wide integer, a vector, nor a sum held in place.
@@ -4171,8 +4224,6 @@ fn layouts_forgotten(mut l: Lowering) {
   l.answers = StoredAnswers {}
   l.batch = BatchTypes { overlay: l.batch.overlay, machine: Dict {} }
   l.kind_keys = Dict {}
-  l.field_slots = Dict {}
-  l.member_slots = Dict {}
   l.member_shapes = Dict {}
   l.member_slots = Dict {}
   l.field_slots = Dict {}
@@ -4180,7 +4231,7 @@ fn layouts_forgotten(mut l: Lowering) {
 
 /// The most counted words a record held in place holds: each copy of it counts each of them, where a block is counted once.
 fn counted_limit() -> usize {
-  4
+  1
 }
 
 /// Whether a value of a type is one word that may be the address of a counted block, which a record held in place can hold: a text, an `Int`, a list, a record or tuple held in a block, a sum, a function. Not a channel's end, whose count is the runtime's, nor a type parameter.
@@ -4947,6 +4998,7 @@ fn wrap(mut l: Lowering, mut f: Frame, tag: Int, value: ValueIndex, held: Wrappe
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWideBlock => make_block(mut l, mut f, tag, values: [value]),
     InAggregateBlock { .. } => make_block(mut l, mut f, tag, values: [value]),
+    InVectorBlock { .. } => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
       high := constant(b: mut f.builder, value: 32)
       raised := emit_word_arithmetic(
@@ -4984,6 +5036,12 @@ fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
     InPair => emit_extract_word(b: mut f.builder, gives: Word, aggregate: whole, word: 1),
     InBlock => emit_load(b: mut f.builder, gives: Word, address: whole, offset: 1),
     InWideBlock => emit_load(b: mut f.builder, gives: Wide, address: whole, offset: 1),
+    InVectorBlock { held: vector } => emit_load(
+      b:       mut f.builder,
+      gives:   vector,
+      address: whole,
+      offset:  1,
+    ),
     InAggregateBlock { words } => emit_load(
       b:       mut f.builder,
       gives:   Aggregate { words },
@@ -7620,7 +7678,7 @@ fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
     },
     TupleElement { tuple, index } => {
       base := read_place(mut l, mut f, place: tuple)
-      load_slot(mut f, address: base, slot: element_slot(mut l, tuple, position: index))
+      load_element(mut l, mut f, base, tuple, index, type_: place.type_)
     },
     _ => {
       report(mut l, message: "a place that is not a variable, a field or an element")
@@ -9852,7 +9910,7 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
     },
     TupleElement { tuple, index } => {
       base := lower_expression(mut l, mut f, expression: tuple)
-      load_slot(mut f, address: base, slot: element_slot(mut l, tuple, position: index))
+      load_element(mut l, mut f, base, tuple, index, type_: expression.type_)
     },
     Block { statements, result } => {
       outer := f.open_block

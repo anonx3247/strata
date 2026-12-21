@@ -1,3 +1,35 @@
+# Unboxed values: where things stand (read this first; older notes follow)
+
+## PRs and branches
+- #1880, branch `sums-tag-switch`, worktree `/Users/neosapien/dev/strata-sumswitch`: sums of a program (no type parameter) held in their own words, up to 6 (`sum_limit`). At ec3964bd0: full bootstrap before its last merge of main, `check.sh check examples` 190 ok. Cold builds against main 88572c632: blocks 155.7 M to 169.2 M, instructions even (271-274 G both).
+- `generic-sums`, worktree `/Users/neosapien/dev/strata-gensums`, stacked on it: sums a type function makes (Flat's `View`) held in place; small wrapped integers no longer keep a sum in blocks. No bootstrap or check.sh yet.
+- `flat-view-trial`, worktree `/Users/neosapien/dev/strata-flatview`: generic-sums merged with `flat-expressions` (#1853), with two fixes to the inline list read. Benches in `target/fb`, run by `target/ub/f.sh` (not committed): Flat makes no block per read or push and runs about 1.9 times boxed's instructions.
+
+## How it works
+- `fill_sum_words` decides before lowering. `sum_words`: by definition. `made_words`: by a made sum's first member. `tag_words`: by member tag, what construction reads. A sum in place in one round and not in the next (one that reaches itself) is `refused`: in blocks for good, so the rounds end. `settle_made_sums` does the same for sums made while lowering.
+- `sum_of` gives the owner with its type arguments (`Index.made_owners` for a made member). `definition_words(owner)` is the one question; `sum_in_place` adds `Option[S]` of such a sum.
+- `parts_of` reads a made sum's written members: the applied type's own payload is that same sum, and following it never ends.
+- `sum_words_copied` and `sum_words_walked` copy and walk a sum where it lies, by its tag. `captured_kinds` gives the kind of each captured word. Landing pads call `strata$sum_drop:` and `strata$sum_dup:`.
+- `AddressVariable.held` is the width of a `mut` parameter. `lower_dynamic_instance` sets its parameters' machine types.
+
+## What still boxes in the whole program, so restarts lowering
+`note_tagged` callers: a whole record listed in a sum (`sum_kind`), a contract value's subjects (`lower_dynamic_instance`), a crossing to C (`note_crossing`), a type argument of a core generic other than list, buffer, dict and set (`note_parts`), and one-word routines given an aggregate (`boxes_aggregate`: `copy_address`, `release_address` of a task's or an arena's result). `confused` holds the options. Lower-once needs all of them empty.
+Idea for the one-word places, not tried: box the value there as a tuple of one element, whose release, copy and walk routines exist.
+
+## Counted-word limit: 1 (`counted_limit`, records and each member of a sum)
+Cold builds of main's compiler, 3 runs each. Limits 4, 3, 2, 1: 273, 269, 268, 251 G (medians); 155.1, 152.8, 140.0, 137.5 M blocks. 0 does not build: `noalloc` functions then make blocks. `Expression` holds two counted words, so it is a block again and `Option[Expression]` its pointer: item 1 below is now worth little, measure its sites first.
+
+## Next
+1. `Option[R]` and `Some[R]` of a record held in place: the pair (`InPair`, `pair_payload`) with more words, `None` writing zeros, so its counted words are fixed (`aggregate_words` one word further on). `Option[Expression]` makes about 5 M blocks, but `Expression` has the field `type_: Expression?`: a field whose type reaches its own record must be boxed where it is stored (approved by the coordinator).
+2. `Result` and other generic sums: a member's type (`Ok[T]`) doesn't give its sum's width, so a value must be widened where it meets its declared type (`as_declared`).
+3. Lower-once.
+
+## Traps
+- An agent's scratch folders get deleted: keep files in the worktree's `target/ub`.
+- `tools/bootstrap.sh` needs `target/stage1` to 3 to be folders.
+- `strata fmt compiler` takes minutes.
+- Caches that depend on layout are emptied at the end of `fill_sum_words`. Branch `lower-type-sheet` (agent a79214d) adds more to empty: `l.answers`, `l.batch.made_machines`, `l.batch.noted`, `l.batch.layout_ids`, `l.batch.id_kind_keys`.
+
 # Unboxed values: sums and tuples of a few words held in place
 
 Goal: no block for a small value with a payload. Records of up to 8 words are already held in place (SPEC 10.2, `held_words`, MIR `Aggregate`, both backends pass up to 8 words in registers). What is still a block: a sum member with contents (`Ok(x)`, `Some(x)` of a counted or multi-word payload, `Register { .. }`, `Operand`), a tuple, and every record the program holds somewhere that boxes it (a list item, a sum listing it as a member, a generic parameter). The native backend's measurements put the count operations and allocations of these at the main cost of native-built code.
