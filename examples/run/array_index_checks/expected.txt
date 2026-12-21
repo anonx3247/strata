@@ -1,3 +1,4 @@
 30 20 10
 panic: a `requires` of `at` is false
+  in array_index_checks:main.picked<core:numbers>$view0,
   in array_index_checks:main.main
