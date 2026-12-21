@@ -1,5 +1,6 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
+use parallel.spread.spread
 use backend.mir.slot_flow.{
   SlotRows,
   empty_rows,
@@ -1601,20 +1602,26 @@ fn settled_routine(code: Code, signatures: Dict[String, Signature]) -> Code {
   settled
 }
 
+/// `settled_routine` of the routine at `position`, for `spread`.
+fn settled_at(signatures: Dict[String, Signature], position: usize, code: Code) -> Code {
+  settled_routine(code, signatures)
+}
+
 /// A program whose routines are settled (`settled_routine`) until no routine's result changes.
 pub fn settle_types(program: Program) -> Program {
   mut current := program
   mut changed := true
   while changed {
     signatures := signatures_of(current)
-    mut functions: []Code = []
+    functions: []Code = spread(context: signatures, items: current.functions, work: settled_at)
     changed = false
-    for function in current.functions {
-      settled := settled_routine(code: function, signatures)
-      if settled.header.result != function.header.result {
-        changed = true
+    for (position, function) in current.functions.enumerate() {
+      match functions.get(position) {
+        Some(settled) => if settled.header.result != function.header.result {
+          changed = true
+        },
+        None => {},
       }
-      mut functions.push(settled)
     }
     current.functions = functions
   }

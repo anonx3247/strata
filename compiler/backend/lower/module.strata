@@ -332,6 +332,9 @@ use backend.mir.builder.{
   emit_write_slot,
 }
 use backend.mir.count.counted_program
+use parallel.spread.spread
+use backend.mir.graph.cyclic_nodes
+use backend.mir.slot_flow.grouped
 use backend.mir.parts.{sum_prefix, sum_dup_name, sum_drop_name}
 use backend.mir.under.{UNDER_BEGIN, UNDER_END}
 use backend.mir.library.{LibraryFacts, library_externs}
@@ -3570,6 +3573,8 @@ fn placed_fields(l: Lowering, top: Definition) -> Dict[Id, PlacedType] {
 /// Fills the tables lowering reads for the whole program before its waves: `held_words` of each type definition written bare at each depth, deepest first so that each depth reads the one below it, and the layouts of each top-level definition with functions.
 fn fill_tables(mut l: Lowering) {
   mut types: []Id = []
+  mut tops: []Definition = []
+  mut laid_out: Set[Id] = Set {}
   for (key, entry) in l.index.entries.items() {
     match entry {
       TypeEntry { module, definition, .. } => {
@@ -3577,17 +3582,26 @@ fn fill_tables(mut l: Lowering) {
         note_type_definition(mut l, key, module, definition)
       },
       FunctionEntry { home } | ContractMethodEntry { home, .. } | ConstantEntry { home } | ForeignEntry { home, .. } => {
-        top := home.top.id
-        if l.layouts.get(top) is None {
-          mut l.layouts.insert(key: top, value: function_layouts(home.top))
+        if l.layouts.get(home.top.id) is None && !laid_out.contains(home.top.id) {
+          mut laid_out.insert(home.top.id)
+          mut tops.push(home.top)
         }
       },
       _ => {},
     }
   }
+  layouts: [][]FunctionLayout = spread(context: (), items: tops, work: layouts_at)
+  for (position, top) in tops.enumerate() {
+    mut l.layouts.insert(key: top.id, value: layouts.get(position) or [])
+  }
   fill_held(mut l, types)
   fill_sum_words(mut l, types)
   l.type_keys = types
+}
+
+/// `function_layouts` of a top-level definition, for `spread`.
+fn layouts_at(nothing: (), position: usize, top: Definition) -> []FunctionLayout {
+  function_layouts(top)
 }
 
 /// Holds in blocks (`tagged`, `boxed`) what the program's definitions note (`note_definitions`), before any instance reads a layout. A record a newly held block changes the layout of is noted when an instance reads it (`settled_late`).
@@ -3671,16 +3685,28 @@ fn note_definitions(mut l: Lowering) {
   note_bodies(mut l, functions)
 }
 
-/// Notes each record or sum held in place with a counted word that a body gives as a task's value (a `spawn`'s, a `race` arm's) or as an allocator block's value (`arc { … }`, an arena's): the runtime holds such a value in one word (`boxes_aggregate`).
+/// Notes each record or sum held in place with a counted word that a body gives as a task's value (a `spawn`'s, a `race` arm's) or as an allocator block's value (`arc { … }`, an arena's): the runtime holds such a value in one word (`boxes_aggregate`). The bodies are walked apart (`one_word_values`), the last function's first, each function's values in the order of the walk.
 fn note_bodies(mut l: Lowering, functions: []Home) {
   mut walked: Set[Id] = Set {}
-  mut pending: []Node = []
+  mut tops: []Definition = []
   for home in functions {
     if !walked.contains(home.top.id) {
       mut walked.insert(home.top.id)
-      mut pending.push(DefinitionNode(home.top))
+      mut tops.push(home.top)
     }
   }
+  found: [][]Expression = spread(context: (), items: tops, work: one_word_values)
+  for values in found.reversed() {
+    for type_ in values {
+      note_one_word(mut l, type_)
+    }
+  }
+}
+
+/// The types of the values a definition's body gives as a task's value (a `spawn` not supervised, a `race` arm not supervised) or an allocator block's value, in the order of a walk from its last child.
+fn one_word_values(nothing: (), position: usize, top: Definition) -> []Expression {
+  mut values: []Expression = []
+  mut pending: []Node = [DefinitionNode(top)]
   loop {
     node := mut pending.pop() or break
     match node {
@@ -3688,21 +3714,21 @@ fn note_bodies(mut l: Lowering, functions: []Home) {
         Spawn { supervised_, .. } => if !supervised_ {
           match expression.type_ {
             Some(task) => match type_arguments(task).get(0) {
-              Some(result) => note_one_word(mut l, type_: result),
+              Some(result) => mut values.push(result),
               None => {},
             },
             None => {},
           }
         },
         Allocated { .. } => match expression.type_ {
-          Some(value) => note_one_word(mut l, type_: value),
+          Some(value) => mut values.push(value),
           None => {},
         },
         _ => {},
       },
       RaceArmNode(arm) => if !arm.supervised_ {
         match arm.task.type_ {
-          Some(result) => note_one_word(mut l, type_: result),
+          Some(result) => mut values.push(result),
           None => {},
         }
       },
@@ -3710,6 +3736,7 @@ fn note_bodies(mut l: Lowering, functions: []Home) {
     }
     push_children(node, into: mut pending)
   }
+  values
 }
 
 /// Notes a type whose values the runtime holds in one word when it is held in place in several words with a counted word, as `boxes_aggregate` does.
@@ -11377,120 +11404,62 @@ fn spawns_task(routine: Code) -> Bool {
   false
 }
 
-/// The routines that lie on a cycle of the call graph: a strongly connected component of more than one node, or a node that calls itself (Tarjan's algorithm, iterative). Two stand-in nodes make it conservative: `@address`, which every routine that calls through an address calls, and which calls every routine whose address is taken; and `@release`, which every routine may call (a drop added later may run a release of an `Owned`), and which calls each such release.
+/// The routines that lie on a cycle of the call graph: a strongly connected component of more than one node, or a node that calls itself (`cyclic_nodes`). Two stand-in nodes make it conservative: `@address`, which every routine that calls through an address calls, and which calls every routine whose address is taken; and `@release`, which every routine may call (a drop added later may run a release of an `Owned`), and which calls each such release. Routines are numbered in their order, the stand-ins after them.
 fn on_call_cycles(routines: []Code, releases: Set[String]) -> Set[String] {
-  mut successors: Dict[String, []String] = Dict {}
-  for routine in routines {
-    mut successors.insert(key: routine.header.name, value: [])
+  mut numbers: Dict[String, usize] = Dict {}
+  for (position, routine) in routines.enumerate() {
+    mut numbers.insert(key: routine.header.name, value: position)
   }
-  mut addressed: []String = []
-  mut taken: Set[String] = Set {}
-  for routine in routines {
-    mut next: []String = []
+  address := routines.len()
+  release := address + 1
+  mut edges: [](usize, usize) = []
+  mut taken := filled_list(count: routines.len(), item: false)
+  for (position, routine) in routines.enumerate() {
+    caller := numbers.get(routine.header.name) or position
     for block in 0..block_count(code: routine) {
       for at in instructions_of(code: routine, block) {
         match opcode_at(code: routine, at) {
-          CallNamedOpcode => {
-            function := name_at(code: routine, number: first_of(code: routine, at))
-            if successors.contains(function) {
-              mut next.push(function)
-            }
+          CallNamedOpcode => match numbers.get(
+            name_at(code: routine, number: first_of(code: routine, at)),
+          ) {
+            Some(callee) => mut edges.push((caller, callee)),
+            None => {},
           },
-          CallAddressOpcode => mut next.push("@address"),
-          FunctionAddressOpcode => {
-            function := name_at(code: routine, number: first_of(code: routine, at))
-            if successors.contains(function) && !taken.contains(function) {
-              mut taken.insert(function)
-              mut addressed.push(function)
-            }
+          CallAddressOpcode => mut edges.push((caller, address)),
+          FunctionAddressOpcode => match numbers.get(
+            name_at(code: routine, number: first_of(code: routine, at)),
+          ) {
+            Some(function) => if !taken.item(function) {
+              taken[function] = true
+              mut edges.push((address, function))
+            },
+            None => {},
           },
           _ => {},
         }
       }
     }
     if releases.len() > 0 {
-      mut next.push("@release")
+      mut edges.push((caller, release))
     }
-    mut successors.insert(key: routine.header.name, value: next)
   }
-  mut released: []String = []
   for name in releases {
-    if successors.contains(name) {
-      mut released.push(name)
+    match numbers.get(name) {
+      Some(released) => mut edges.push((release, released)),
+      None => {},
     }
   }
-  mut successors.insert(key: "@address", value: addressed)
-  mut successors.insert(key: "@release", value: released)
-  mut order: Dict[String, usize] = Dict {}
-  mut low: Dict[String, usize] = Dict {}
-  mut stack: []String = []
-  mut on_stack: Dict[String, Bool] = Dict {}
-  mut cyclic: Set[String] = Set {}
-  mut counter: usize = 0
-  for start in successors.keys() {
-    if order.contains(start) {
-      continue
-    }
-    mut path := [start]
-    mut positions: []usize = [0]
-    mut order.insert(key: start, value: counter)
-    mut low.insert(key: start, value: counter)
-    counter += 1
-    mut stack.push(start)
-    mut on_stack.insert(key: start, value: true)
-    while path.len() > 0 {
-      node := mut path.pop() or break
-      position := mut positions.pop() or break
-      next := successors.get(node) or []
-      if position < next.len() {
-        callee := next[position]
-        mut path.push(node)
-        mut positions.push(position + 1)
-        if callee == node {
-          mut cyclic.insert(node)
-        }
-        if !order.contains(callee) {
-          mut order.insert(key: callee, value: counter)
-          mut low.insert(key: callee, value: counter)
-          counter += 1
-          mut stack.push(callee)
-          mut on_stack.insert(key: callee, value: true)
-          mut path.push(callee)
-          mut positions.push(0)
-        } else if on_stack.get(callee) or false {
-          reached := order.get(callee) or 0
-          if reached < (low.get(node) or 0) {
-            mut low.insert(key: node, value: reached)
-          }
-        }
-      } else {
-        node_low := low.get(node) or 0
-        match path.last() {
-          Some(parent) => if node_low < (low.get(parent) or 0) {
-            mut low.insert(key: parent, value: node_low)
-          },
-          None => {},
-        }
-        if node_low == (order.get(node) or 0) {
-          mut component: []String = []
-          loop {
-            member := mut stack.pop() or break
-            mut on_stack.insert(key: member, value: false)
-            mut component.push(member)
-            if member == node {
-              break
-            }
-          }
-          if component.len() > 1 {
-            for member in component {
-              mut cyclic.insert(member)
-            }
-          }
-        }
-      }
+  cyclic := cyclic_nodes(
+    successors: grouped(count: release + 1, pairs: edges),
+    among:      filled_list(count: release + 1, item: true),
+  )
+  mut found: Set[String] = Set {}
+  for (position, routine) in routines.enumerate() {
+    if cyclic.item(position) {
+      mut found.insert(routine.header.name)
     }
   }
-  cyclic
+  found
 }
 
 /// Asks for the routines of core's page allocator that the C runtime calls by their C names (the backend's `exported_symbol`), which no Strata code calls; with `notes_allocations`, also core's count of allocation sites, which lowered code calls by its C name.

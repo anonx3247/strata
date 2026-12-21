@@ -15,21 +15,34 @@ use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members, module_at}
 use stored.identity.identity_of
 use stored.evaluate.{Evaluated, made_type_once, is_type_function_value, Unevaluated}
-use syntax.tree.{TypeDefinition, path_of}
+use syntax.tree.{TypeDefinition, path_of, Module}
+use parallel.spread.spread
 
 /// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
 pub fn with_made_types(index: Index) -> Index {
   if !has_type_functions(index) {
     return index
   }
+  found: [][]Expression = spread(
+    context: index,
+    items:   index.modules.values(),
+    work:    module_applications,
+  )
   mut pending: []Expression = []
-  for module in index.modules.values() {
-    for definition in module.definitions {
-      applications_in(index, node: DefinitionNode(definition), found: mut pending)
-    }
+  for applications in found {
+    mut pending.append(applications)
   }
   mut unmade: []Unmade = []
   made_from(index, applications: pending, mut unmade)
+}
+
+/// The applications in a module's definitions (`applications_in`), in their order, for `spread`.
+fn module_applications(index: Index, position: usize, module: Module) -> []Expression {
+  mut found: []Expression = []
+  for definition in module.definitions {
+    applications_in(index, node: DefinitionNode(definition), mut found)
+  }
+  found
 }
 
 /// An application whose type function could not make its type, and why.

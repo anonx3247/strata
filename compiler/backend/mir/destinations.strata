@@ -1,5 +1,6 @@
 //! Results built where they go (SPEC.md 10.3, destinations): an allocation whose block reaches an arena's value is made in the arena's outer heap and put on the arena's placed list, so the arena's end walks it in place instead of copying it. A call whose result reaches the value goes to the callee's placed copy, whose allocations reaching its result are placed the same way; every other call goes to the routine as it is, which allocates plainly. Routines no arena reaches are left as they are.
 
+use parallel.spread.spread
 use backend.mir.{
   first_of,
   Program,
@@ -91,6 +92,11 @@ fn result_flows(name: String, mut flows: Flows) -> []Bool {
 /// The values of a routine that reach its result or an arena's value, and the slots that hold one.
 type Reaching = { values: IndexSet[ValueIndex], slots: IndexSet[SlotIndex] }
 
+/// `has_arena_code` of the routine at `position`, for `spread`.
+fn arena_code_at(nothing: (), position: usize, code: Code) -> Bool {
+  has_arena_code(code)
+}
+
 /// The program with each arena's value-building allocations made by `strata_allocate_result`, and the placed copies of the result builders its value reaches through calls.
 pub fn destinations_placed(program: Program) -> Program {
   if !program.externs.any(external -> external.name == ALLOCATOR_END) {
@@ -99,9 +105,10 @@ pub fn destinations_placed(program: Program) -> Program {
   mut by_name: Dict[String, Code] = Dict {}
   mut arenas: []usize = []
   mut position: usize = 0
+  arena_code: []Bool = spread(context: (), items: program.functions, work: arena_code_at)
   for code in program.functions {
     mut by_name.insert(key: code.header.name, value: code)
-    if placeable(routine: code.header) && has_arena_code(code) {
+    if placeable(routine: code.header) && (arena_code.get(position) or false) {
       mut arenas.push(position)
     }
     position += 1
