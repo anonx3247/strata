@@ -1,7 +1,6 @@
 //! A run's names for the tree codec (`syntax.codec`): each module's path and each top-level definition's name path, so a module's keys are written by name and read back renumbered into another run.
 
 use syntax.tree.{Expression, Module, ModulePath, put_types_first, take_types_first}
-use syntax.walk.without_places
 use syntax.program.{Package, PackageModule}
 use syntax.codec.{
   TreeDecode,
@@ -159,14 +158,14 @@ fn decoded_tree(mut reader: TreeReader) -> Module ! TreeDecodeError {
   TreeDecode.decode(mut reader)
 }
 
-/// A module of a run reads back from its bytes as itself, up to where the store put its types (`without_places`).
+/// A module of a run reads back from its bytes as itself.
 pub law tree_round_trip(names: RunNames, placed: PackageModule)
-  holds match decoded_module(
+  holds match decoded_module_types(
     names,
     module_id: placed.module_id,
     bytes:     encoded_module(names: names.written, placed),
   ) {
-    Ok(read) => without_places(module: read) == without_places(module: placed.module),
+    Ok((read, types)) => read == placed.module && types == placed.types,
     Err(_) => false,
   }
   by ?proof_of_tree_round_trip

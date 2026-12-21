@@ -25,7 +25,7 @@ use syntax.lex.{lex, line_column}
 use parse.parse_module
 use syntax.written.WrittenModule
 use typecheck.packages.check_package
-use storage.renumber.{kept_ids, renumbered}
+use storage.renumber.{kept_ids, renumbered, renumbered_types}
 use storage.store.PackageFiles
 use parallel.spread.spread
 use std.fs.Files
@@ -330,6 +330,7 @@ pub fn settled_package(
       PackageModule {
         ...member,
         module: renumbered(path: member.path, module: member.module, maps),
+        types:  renumbered_types(path: member.path, types: member.types, maps),
       },
     )
   }

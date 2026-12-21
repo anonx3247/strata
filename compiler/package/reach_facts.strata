@@ -1,6 +1,6 @@
 //! What finding the definitions a run of `verify` reads needs of a module, kept in its store entry next to its tree so the tree need not be decoded for it: each top-level definition's key, the keys its code refers to, whether it is a contract, and the contract an impl implements; and the top-level definition each key of the module is declared under.
 
-use syntax.tree.{Module, Definition, Id, Impl, Contract}
+use syntax.tree.{Module, Definition, Expression, Id, Impl, Contract}
 use syntax.walk.{Node, DefinitionNode, children, push_children}
 use syntax.codec.{
   TreeWriter,
@@ -22,8 +22,8 @@ pub type TopFacts = { pub id: Id, pub refers: []Id, pub contract_: Bool, pub imp
 pub type ModuleFacts = { pub owners: Dict[Id, usize], pub tops: []TopFacts }
 
 /// `ModuleFacts` of `module`.
-pub fn module_facts(module: Module) -> ModuleFacts {
-  table := id_table(module.definitions)
+pub fn module_facts(module: Module, types: []Expression) -> ModuleFacts {
+  table := id_table(module.definitions, types)
   mut top_at: Dict[usize, usize] = Dict {}
   for index in 0..module.definitions.len() {
     match table.positions.get(module.definitions[index].id) {

@@ -151,7 +151,7 @@ pub fn entry_bytes(package: Package, key: []u8, names: WrittenNames, unused: []S
       put_text(mut writer, text: name)
       put_number(mut writer, value: id)
     }
-    facts := module_facts(module: placed.module)
+    facts := module_facts(module: placed.module, types: placed.types)
     put_implementing(
       mut writer,
       facts,

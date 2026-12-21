@@ -2,6 +2,7 @@
 
 use syntax.tree
 use syntax.tree.{
+  type_tree,
   Module,
   ModulePath,
   Id,
@@ -58,7 +59,13 @@ pub fn lines_of(packages: []Package, stored: Package, name: String) -> []String 
   for module in stored.modules {
     for definition in module.module.definitions {
       if module.module.names.get(definition.id) == Some(name) {
-        return definition_lines(names, path: module.path, module: module.module, definition)
+        return definition_lines(
+          names,
+          path:  module.path,
+          module: module.module,
+          types: module.types,
+          definition,
+        )
       }
     }
   }
@@ -85,6 +92,7 @@ pub fn definition_lines(
   names: Dict[Id, String],
   path: ModulePath,
   module: Module,
+  types: []Expression,
   definition: Definition,
 ) -> []String {
   mut lines: []String = []
@@ -92,8 +100,8 @@ pub fn definition_lines(
   for node in nodes(definition) {
     what := match node {
       DefinitionNode(inner) => definition_text(names, module: path, definition: inner),
-      ExpressionNode(expression) => f"{expression_text(names, expression)} : {typed_text(names, typed: expression.type_)}",
-      PatternNode(pattern) => f"{pattern_text(names, pattern)} : {typed_text(names, typed: pattern.type_)}",
+      ExpressionNode(expression) => f"{expression_text(names, expression)} : {typed_text(names, typed: type_tree(types, place: expression.type_))}",
+      PatternNode(pattern) => f"{pattern_text(names, pattern)} : {typed_text(names, typed: type_tree(types, place: pattern.type_))}",
       StatementNode(statement) => statement_text(statement),
       ParameterNode(parameter) => match parameter.id {
         Some(id) => f"Parameter {key_text(names, key: id)}",

@@ -4,6 +4,7 @@
 use syntax.tree.{
   Definition,
   Expression,
+  TypeIndex,
   Pattern,
   Statement,
   Parameter,
@@ -14,7 +15,6 @@ use syntax.tree.{
   RaceArm,
   Clause,
   Id,
-  Module,
   Target,
   Static,
   Bound,
@@ -65,7 +65,6 @@ use syntax.walk.{
   SelectArmNode,
   RaceArmNode,
   ClauseNode,
-  without_places,
 }
 use syntax.flat.{FlatDefinition, flatten}
 use syntax.codec.{
@@ -369,10 +368,12 @@ pub fn take_node_payload(
   if class <= 2 {
     reader.form_place = Some(usize(kind - first_kind_of(class)))
   }
-  type_: Expression? = if placed == 0 {
+  type_: TypeIndex? = if placed == 0 {
     None
+  } else if usize(placed - 1) < types.len() {
+    Some(TypeIndex(placed - 1))
   } else {
-    Some(types.get(usize(placed - 1)) or { return UnknownType })
+    return UnknownType
   }
   if class == 0 {
     word := take_word(mut reader)!
@@ -383,7 +384,7 @@ pub fn take_node_payload(
   }
   if class == 1 {
     form: ExpressionForm = taken(mut reader)!
-    return ExpressionNode(Expression { type_, form, place: 0 })
+    return ExpressionNode(Expression { type_, form })
   }
   if class == 2 {
     form: PatternForm = taken(mut reader)!
@@ -1234,12 +1235,12 @@ let EMPTY_DEFINITION: Definition = Definition {
   id: Id { module_id: 0, id: 0 },
   public: false,
   form: Constant {
-    type_: Expression { type_: None, form: SelfType, place: 0 },
-    value: Expression { type_: None, form: SelfType, place: 0 },
+    type_: Expression { type_: None, form: SelfType },
+    value: Expression { type_: None, form: SelfType },
   },
 }
 
-/// Whether `types` hold each node's type at its place in `flat.types`, as its module's types do once its places are settled (`syntax.places`).
+/// Whether each node's entry of `flat.types` is its own type's place plus 1 (0 for none), each place within `types`.
 pub fn types_at_places(flat: FlatDefinition, types: []Expression) -> Bool {
   ?hole
 }
@@ -1250,31 +1251,17 @@ pub fn payloads_of(flat: FlatDefinition, writer: PayloadWriter) -> FlatDefinitio
   with_payloads(flat, writer: mut written)
 }
 
-/// A definition's flat form read back with its boxes is the definition, up to where its types are kept: `unflattened` undoes `with_payloads`.
+/// A definition's flat form read back with its boxes is the definition, and `unflattened` undoes `with_payloads`.
 law unflatten_round_trip(flat: FlatDefinition, writer: PayloadWriter, types: []Expression)
   requires types_at_places(flat, types) && usize(flat.own_node) < flat.nodes.len()
   holds match unflattened(flat: payloads_of(flat, writer), types) {
     Ok(read) => match (read.nodes.get(usize(read.own_node)), flat.nodes.get(usize(flat.own_node))) {
-      (Some(DefinitionNode(rebuilt)), Some(DefinitionNode(original))) => without_places(
-        module: Module { ...EMPTY_MODULE, definitions: [rebuilt] },
-      )
-        == without_places(module: Module { ...EMPTY_MODULE, definitions: [original] }),
+      (Some(DefinitionNode(rebuilt)), Some(DefinitionNode(original))) => rebuilt == original,
       _ => false,
     },
     Err(_) => false,
   }
   by ?hole
-
-/// A module of no definitions, names, docs or comments.
-let EMPTY_MODULE: Module = Module {
-  doc: [],
-  imports: [],
-  definitions: [],
-  names: Dict {},
-  local_names: Dict {},
-  docs: Dict {},
-  comments: Dict {},
-}
 
 /// a call through a type parameter's bound reads back from its words
 test a_call_through_a_bound_reads_back {
