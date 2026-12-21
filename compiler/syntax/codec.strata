@@ -23,8 +23,6 @@ pub type TreeWriter = {
   pub key_places: Dict[u64, u64] = Dict {},
   /// Each key of another module written so far, packed, in the order first written.
   pub keys_written: []u64 = [],
-  /// Whether the types of expressions and patterns are left out (`put_type` writes none): for comparing trees that may differ only in what types they note.
-  pub leaves_out_types: Bool = false,
   /// Whether a text written before is written again as its place among those written (`put_text`), for bytes that hold the same texts often.
   pub shares_texts: Bool = false,
   /// The place of each text written so far, when `shares_texts`.
@@ -567,15 +565,14 @@ derived impl[T: Sum] TreeDecode for T {
   }
 }
 
-/// A value written with the keys by their numbers, which a build with the same interfaces gives the same.
-pub fn encoded[T: TreeEncode](leaves_out_types: Bool = false, value: T) -> []u8 {
+/// A value written alone: keys by their numbers, a text written again by its place (`shares_texts`).
+pub fn encoded[T: TreeEncode](value: T) -> []u8 {
   mut writer := TreeWriter {
     out: [],
     own_module: 4294967295,
     module_paths: [],
     key_names: Dict {},
     types: Dict {},
-    leaves_out_types,
     shares_texts: true,
   }
   value.encode(mut writer)

@@ -369,26 +369,6 @@ fn unnamed_label(own: Own, definition: Definition) -> Hash {
   }
 }
 
-/// The hash of the program's interfaces: each module's path and number, then the interface hash of each of its definitions (`interface_hash`), package by package and module by module. Two programs with this hash equal number their modules and definitions the same, and differ at most in their bodies.
-pub fn interfaces_hash(packages: []Package) -> Hash {
-  table := modules_of(packages)
-  names := key_names(packages)
-  mut hash := word_hash()
-  for package in packages {
-    for placed in package.modules {
-      take_text(
-        mut hash,
-        text: f"{placed.module_id} {package.name}:{join(parts: placed.path.path, separator: ".")}",
-      )
-      own := Own { path: placed.path, module_id: placed.module_id, table, names }
-      for definition in placed.module.definitions {
-        take_hash(mut hash, taken: interface_hash(own, definition))
-      }
-    }
-  }
-  finished(hash)
-}
-
 /// The hash over `definition_hashes(packages)`, in their order: what `core.build.definitions_hash` gives a program built from `packages`.
 pub fn definitions_hash(packages: []Package) -> Hash {
   mut hash := word_hash()

@@ -6,7 +6,7 @@ use backend.mir.fields.fields_taken
 use parallel.spread.spread
 use bytes.sha256.{sha256, hexadecimal}
 use bytes.word_hash.bytes_hash
-use syntax.codec.{TreeEncode, TreeReader, TreeDecodeError, encoded, kept_reader}
+use syntax.codec.{TreeEncode, TreeDecode, TreeReader, TreeDecodeError, encoded, kept_reader}
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
@@ -25,6 +25,7 @@ use backend.mir.parts.{routine_typed_after_counting, spread_code}
 use backend.mir.control.simplified_code
 use backend.mir.unwinding.{routine_cleanups, program_unwinds, Unwinds}
 use backend.mir.{
+  set_first,
   KeptEntry,
   KeptPlace,
   CountedWord,
@@ -626,6 +627,10 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
       counting,
       kept: context.kept,
       facts: facts_hash(counting, key: context.kept.key),
+      texts: _program.texts,
+      integers: _program.integers,
+      text_numbers: first_places(_program.texts),
+      integer_numbers: first_places(_program.integers),
     }
     found: []CountedOrKept = spread(
       context: keeping_counting,
@@ -662,17 +667,34 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
 }
 
 /// Counting with a kept counting at hand: `facts`, the hash of what counting any routine reads of the whole program (`facts_hash`).
-type KeptCountingRun = { counting: Counting, kept: KeptCounting, facts: String }
+type KeptCountingRun = {
+  counting:        Counting,
+  kept:            KeptCounting,
+  facts:           String,
+  texts:           []String,
+  integers:        []Int,
+  text_numbers:    Dict[String, usize],
+  integer_numbers: Dict[Int, usize],
+}
 
 /// A routine counted or taken kept: its key's entry when it was counted here, or taken (`KeptEntry.place`); `differs` when it was taken and counting it again in `checks` gave another routine.
 type CountedOrKept = { code: Code, entry: KeptEntry?, differs: Bool }
 
-/// `counted_at`, or the routine an earlier build counted from the same routine and the same facts.
+/// `counted_at`, or the routine an earlier build counted from the same routine and the same facts. A routine is kept with its texts and integers numbered in the order it reads them (`localized`), so that a text or an integer another routine adds changes no other routine's key.
 fn counted_or_kept(running: KeptCountingRun, position: usize, function: Code) -> CountedOrKept {
-  key := running.facts.slice(from: 0, to: 32) + hexadecimal(bytes_hash(encoded(value: function)))
+  (local, addresses) := localized(code: function, addresses: Addresses {})
+  contents := encoded(
+    value: ReadContents {
+      texts: [running.texts.get(text) or "" for text in addresses.texts],
+      integers: [running.integers.get(integer) or 0 for integer in addresses.integers],
+    },
+  )
+  key := running.facts.slice(from: 0, to: 32)
+    + hexadecimal(bytes_hash(contents))
+    + f"{local.hash()}"
   shard := key.slice(from: 32, to: 34)
   match running.kept.entries.get(key) {
-    Some(place) => match kept_counted_of(files: running.kept.files, place) {
+    Some(place) => match kept_counted_of(running, place, addresses) {
       Some(code) => {
         if !running.kept.checks {
           return CountedOrKept {
@@ -693,22 +715,121 @@ fn counted_or_kept(running: KeptCountingRun, position: usize, function: Code) ->
     None => {},
   }
   code := counted_at(counting: running.counting, position, function)
+  (counted_local, counted_addresses) := localized(code, addresses)
   CountedOrKept {
     code,
-    entry: KeptEntry { module: shard, key, bytes: encoded(value: code) },
+    entry: KeptEntry {
+      module: shard,
+      key,
+      bytes: encoded(
+        value: KeptCounted {
+          code: counted_local,
+          texts: [running.texts.get(text) or "" for text in counted_addresses.texts],
+          integers: [running.integers.get(integer) or 0 for integer in counted_addresses.integers],
+        },
+      ),
+    },
     differs: false,
   }
 }
 
-/// The counted routine kept at `place`; None when its bytes do not read back as one.
-fn kept_counted_of(files: [][]u8, place: KeptPlace) -> Code? {
-  mut reader := kept_reader(bytes: files.get(place.file)?)
+/// A routine as kept: its code with its texts and integers numbered in the order it reads them, and those texts and integers.
+derive TreeEncode, TreeDecode for
+type KeptCounted = { code: Code, texts: []String, integers: []Int }
+
+/// The texts and integers a routine reads, in the order it reads them.
+derive TreeEncode for
+type ReadContents = { texts: []String, integers: []Int }
+
+/// The program's text or integer at each place in a routine's own numbering, in that order.
+type Addresses = { texts: []usize = [], integers: []usize = [] }
+
+/// `code` with each text and integer it reads numbered by its place in `addresses`, a new one added at its end; and the addresses so extended.
+fn localized(code: Code, addresses: Addresses) -> (Code, Addresses) {
+  mut local := code
+  mut texts := addresses.texts
+  mut integers := addresses.integers
+  mut text_places := first_places(texts)
+  mut integer_places := first_places(integers)
+  for at in 0..code.opcodes.len() {
+    match opcode_at(code, at) {
+      TextAddressOpcode => {
+        text := first_of(code, at)
+        place := match text_places.get(text) {
+          Some(found) => found,
+          None => {
+            mut text_places.insert(key: text, value: texts.len())
+            mut texts.push(text)
+            texts.len() - 1
+          },
+        }
+        set_first(code: mut local, at, value: place)
+      },
+      IntegerAddressOpcode => {
+        integer := first_of(code, at)
+        place := match integer_places.get(integer) {
+          Some(found) => found,
+          None => {
+            mut integer_places.insert(key: integer, value: integers.len())
+            mut integers.push(integer)
+            integers.len() - 1
+          },
+        }
+        set_first(code: mut local, at, value: place)
+      },
+      _ => {},
+    }
+  }
+  (local, Addresses { texts, integers })
+}
+
+/// The place of each item in `items`, its first where it is there more than once.
+fn first_places[T](_items: []T) -> Dict[T, usize] {
+  mut places: Dict[T, usize] = Dict {}
+  for at in 0.._items.len() {
+    if places.get(_items[at]) is None {
+      mut places.insert(key: _items[at], value: at)
+    }
+  }
+  places
+}
+
+/// The counted routine kept at `place`, its texts and integers numbered as the program's: by `addresses`, the routine's own, else by their contents. None when its bytes do not read back as one, or it reads a text or an integer the program does not hold.
+fn kept_counted_of(running: KeptCountingRun, place: KeptPlace, addresses: Addresses) -> Code? {
+  mut reader := kept_reader(bytes: running.kept.files.get(place.file)?)
   reader.at = place.at
-  code := decoded_code(mut reader) except { return None }
+  kept := decoded_kept(mut reader) except { return None }
   if reader.at != place.at + place.length {
     return None
   }
+  mut code := kept.code
+  for at in 0..code.opcodes.len() {
+    match opcode_at(code: kept.code, at) {
+      TextAddressOpcode => {
+        local := first_of(code: kept.code, at)
+        text := match addresses.texts.get(local) {
+          Some(found) => found,
+          None => running.text_numbers.get(kept.texts.get(local)?)?,
+        }
+        set_first(mut code, at, value: text)
+      },
+      IntegerAddressOpcode => {
+        local := first_of(code: kept.code, at)
+        integer := match addresses.integers.get(local) {
+          Some(found) => found,
+          None => running.integer_numbers.get(kept.integers.get(local)?)?,
+        }
+        set_first(mut code, at, value: integer)
+      },
+      _ => {},
+    }
+  }
   code
+}
+
+/// A kept routine read by its impl.
+fn decoded_kept(mut reader: TreeReader) -> KeptCounted ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
 }
 
 /// A routine read by its impl.

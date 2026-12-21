@@ -1,6 +1,5 @@
 //! Types as keys: a canonical form of a type, whose built-in equality is `same_type` within one build.
 
-use syntax.codec.{TreeEncode, TreeDecode}
 use syntax.tree.{
   Id,
   NodeIndex,
@@ -19,8 +18,7 @@ use syntax.tree.{
 }
 
 /// A type as the key of a dict or a set: its canonical form, which drops what `same_type` ignores (refinements, field defaults, spans), so the built-in `==` on two is `same_type` on their types.
-pub derive TreeEncode, TreeDecode for
-type TypeIdentity =
+pub type TypeIdentity =
   | NamedType { pub key: Id }
   | AppliedType { pub generic: TypeIdentity, pub arguments: []TypeIdentity }
   | TupleIdentity { pub elements: []TypeIdentity }
@@ -33,8 +31,7 @@ type TypeIdentity =
   | UnknownType
 
 /// A record type's field in a `TypeIdentity`: its id and its type's identity.
-pub derive TreeEncode, TreeDecode for
-type FieldIdentity = { pub id: Id, pub type_: TypeIdentity }
+pub type FieldIdentity = { pub id: Id, pub type_: TypeIdentity }
 
 law identity_is_same_type(first, second: Expression)
   holds (identity_of(first) == identity_of(second)) == same_type(first, second)

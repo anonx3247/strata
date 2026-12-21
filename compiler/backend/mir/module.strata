@@ -495,7 +495,7 @@ pub type Code = {
 }
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
-/// A lowered instance as the cache keeps it: its module's path as text, its key, and its bytes, or where they are in the files read (`place`) when it was taken from there.
+/// A counted routine as the cache keeps it: the file it belongs in (`module`), its key, and its bytes, or where they are in the files read (`place`) when it was taken from there.
 pub type KeptEntry = {
   pub module: String,
   pub key:    String,
@@ -508,8 +508,6 @@ pub type KeptPlace = { pub file: usize, pub at: usize, pub length: usize }
 
 pub type Program = {
   pub functions: []Code,
-  /// The instances lowering kept, by their module's path and their key (`backend.lower.KeptLowering`), for the cache to write.
-  pub kept_lowered: []KeptEntry = [],
   /// The routines counting kept, by their key, in files named by two digits of it (`KeptEntry.module`): what the cache keeps for the next build.
   pub kept_counted: []KeptEntry = [],
   /// The routines a kept counting gave otherwise than counting them again (`KeptCounting.checks`).

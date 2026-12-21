@@ -1,6 +1,5 @@
 //! Evaluation while compiling (SPEC.md 6.7, 7.7): a constant's value computed from its stored expression, then written back as a literal that lowering builds in place of the expression.
 
-use syntax.codec.{TreeEncode, TreeDecode}
 use syntax.tree.{
   Modules,
   TypeParameter,
@@ -135,11 +134,9 @@ use stored.types.{
 }
 
 /// A value computed while compiling, with the type of the expression that made it.
-pub derive TreeEncode, TreeDecode for
-type Value = { pub type_: Expression, pub form: ValueForm }
+pub type Value = { pub type_: Expression, pub form: ValueForm }
 
-pub derive TreeEncode, TreeDecode for
-type ValueForm =
+pub type ValueForm =
   | IntegerValue(Int)
   | TextValue(String)
   /// An atom: `true`, `None`, a member with no payload.
@@ -155,8 +152,7 @@ type ValueForm =
   | LambdaValue { pub lambda: Expression, pub start: usize, pub captured: Dict[usize, Value] }
 
 /// A record value's field.
-pub derive TreeEncode, TreeDecode for
-type FieldOfValue = { pub field: Id, pub value: Value }
+pub type FieldOfValue = { pub field: Id, pub value: Value }
 
 /// Why an expression has no value while compiling.
 pub type Unevaluated =

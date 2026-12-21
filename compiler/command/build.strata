@@ -200,7 +200,6 @@ fn build_through_llvm(
     emits_llvm:     options.flags.contains("--emit-llvm"),
     lowering_done:  lowered,
     index,
-    sources: loaded.files,
     cap disk,
     cap process,
   ) {

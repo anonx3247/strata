@@ -131,19 +131,7 @@ use stored.build_types.{
 }
 use interning.table.{NodeId, empty_table, no_facts}
 use storage.hashes.definitions_hash
-use bytes.sha256.{hexadecimal, sha256}
-use bytes.read_count
-use syntax.codec.{
-  TreeEncode,
-  TreeDecode,
-  TreeWriter,
-  TreeReader,
-  TreeDecodeError,
-  encoded,
-  kept_reader,
-  put_number,
-  put_bytes,
-}
+use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
 use syntax.walk.{
   Node,
@@ -159,8 +147,6 @@ use syntax.walk.{
   DefinitionNode,
 }
 use backend.mir.{
-  KeptEntry,
-  KeptPlace,
   ValueIndex,
   SlotIndex,
   BlockIndex,
@@ -571,7 +557,6 @@ type LoopedBlocks = { first: usize, past: usize }
 /// A narrow field lent to a callee that changes it: the callee changes `slot`, whose value goes back to the field after the call.
 type LentField = { place: Expression, slot: SlotIndex }
 
-derive TreeEncode, TreeDecode for
 type InstanceKind =
   | FunctionInstance
   /// A function for the calls that proved its `requires` and its parameters' refinements: it checks neither on entry.
@@ -609,7 +594,6 @@ type InstanceKind =
   | WalkInstance { subject: Expression, walk: Walk }
 
 /// What a generated walk over the blocks a value holds does at each block (`lower_walk_instance`).
-derive TreeEncode, TreeDecode for
 type Walk =
   /// Takes an arena's input out of counting until the arena's end (SPEC.md 10.3), by core's `arena_input_block`.
   | InputWalk
@@ -647,12 +631,6 @@ type WriteBack = { place: Expression, slot: SlotIndex }
 /// The state of lowering a program, and of the definition being walked: its module, its id, the next node's index, and what its type parameters are.
 type Lowering = {
   index: Index,
-  /// Whether lowering the instance read more than its own definition and the program's interfaces: it evaluated code while compiling, made a type a type function makes, or read the hash of every definition.
-  reads_bodies: Bool = false,
-  /// The instances lowered by an earlier build that this one may take as they are (`KeptLowering`).
-  kept: KeptLowering = KeptLowering {},
-  /// The kept instances this build lowered or took, by their module's path and their key: what the cache keeps for the next build.
-  kept_found: []KeptEntry = [],
   /// `core.build.definitions_hash`: the hash of the packages lowered, core first, in hexadecimal.
   packages_hash: String,
   routines:      []Code,
@@ -1029,7 +1007,6 @@ fn machine_type_of(mut l: Lowering, type_: NodeId) -> ValueType {
 }
 
 /// One answer of `takes_view`, by its key.
-derive TreeEncode, TreeDecode for
 type ViewFound = { key: String, taken: Bool }
 
 /// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
@@ -1051,8 +1028,6 @@ type InstanceLowered = {
   needs_tag: Set[Id],
   /// What `takes_view` found while lowering it.
   view_found: []ViewFound,
-  /// The instance as the cache keeps it, when it may be kept.
-  kept: KeptEntry? = None,
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -8734,7 +8709,6 @@ fn folded(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? 
     return None
   }
   start := l.next
-  l.reads_bodies = true
   value := evaluate_known(index: l.index, known: known_now(l), expression, start) except {
     return None
   }
@@ -8755,7 +8729,6 @@ fn folded(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? 
 fn known_value(mut l: Lowering, expression: Expression, what: String) -> KnownValue? {
   start := l.next
   skip(mut l, node: ExpressionNode(expression))
-  l.reads_bodies = true
   match evaluate_known(index: l.index, known: known_now(l), expression, start) {
     Ok(value) => value,
     Err(reason) => {
@@ -8827,7 +8800,6 @@ fn lower_known_match(
     return None
   }
   start := l.next
-  l.reads_bodies = true
   value := evaluate_known(index: l.index, known: known_now(l), expression: subject, start) except {
     return None
   }
@@ -10057,7 +10029,6 @@ fn lower_unrolled_for(
   saved_bindings := l.bindings
   after := new_block(mut f.builder)
   for item in items {
-    l.reads_bodies = true
     match matched_known(index: l.index, known: known_now(l), pattern, start, value: item) {
       Ok(Some(locals)) => {
         entered := entered_known(outer: saved, locals)
@@ -13974,7 +13945,6 @@ fn lower_primitive(
 ) -> ValueIndex {
   first := values.get(0) or ValueIndex(0)
   if name == "definitions_hash" {
-    l.reads_bodies = true
     hash := l.packages_hash
     return text_address(mut l, mut f, text: hash)
   }
@@ -17703,7 +17673,6 @@ fn make_applied(mut l: Lowering, written: []Expression) {
     return
   }
   mut unmade: []Unmade = []
-  l.reads_bodies = true
   l.index = made_from(index: l.index, applications: pending, mut unmade)
   report_unmade(mut l, unmade)
 }
@@ -17717,7 +17686,6 @@ fn made_if_missing(mut l: Lowering, type_: Expression) {
     return
   }
   mut unmade: []Unmade = []
-  l.reads_bodies = true
   l.index = made_from(index: l.index, applications: [type_], mut unmade)
   settle_made_sums(mut l)
   tag_made_members(mut l)
@@ -18514,7 +18482,6 @@ fn lower_constant_instance(mut l: Lowering, instance: Instance) {
     Constant { value, .. } => {
       f.builder.result_kind = kind_read(mut l, type_: value.type_)
       l.next = constant_value_start(instance.home.top)
-      l.reads_bodies = true
       built := match evaluate_constant(index: l.index, home: instance.home) {
         Ok(written) => {
           l.next = 0
@@ -20235,38 +20202,10 @@ fn lower_apart(
   mut carried: BatchTypes,
   index: Index,
 ) -> (InstanceLowered, Index) {
-  entry_key := kept_key(l: context, instance)
-  taken := match entry_key {
-    Some(key) => match context.kept.entries.get(key) {
-      Some(place) => kept_lowered_of(
-        index,
-        entry: KeptEntry {
-          module: module_text(instance.home.module),
-          key,
-          bytes: [],
-          place: place,
-        },
-        files: context.kept.files,
-        name:  instance.name,
-      ),
-      None => None,
-    },
-    None => None,
-  }
-  if taken is Some(found) && !context.kept.checks {
-    return (found, index)
-  }
-  mut l := Lowering { ...context, index, reads_bodies: false, batch: carried }
-  batch_noted := l.batch.noted
-  if entry_key is Some(_) {
-    kept_apart(mut l)
-  }
+  mut l := Lowering { ...context, index, batch: carried }
   lower_instance(mut l, instance)
-  if entry_key is Some(_) {
-    l.batch.noted = l.batch.noted.union(batch_noted)
-  }
   carried = l.batch
-  mut lowered := InstanceLowered {
+  lowered := InstanceLowered {
     name: instance.name,
     routines: l.routines,
     texts: l.texts,
@@ -20280,264 +20219,11 @@ fn lower_apart(
     needs_tag: l.needs_tag,
     view_found: l.view_found,
   }
-  match entry_key {
-    Some(key) => if !l.reads_bodies {
-      bytes := kept_bytes(lowered)
-      lowered.kept = Some(KeptEntry { module: module_text(instance.home.module), key, bytes })
-      match taken {
-        Some(found) => match found.kept {
-          Some(_) => if kept_bytes(lowered: found, leaves_out_types: true)
-            != kept_bytes(lowered, leaves_out_types: true) {
-            report(
-              mut l,
-              message: f"the kept lowering of {instance.name} differs from lowering it again",
-            )
-            lowered.problems = l.problems
-          },
-          None => {},
-        },
-        None => {},
-      }
-    },
-    None => {},
-  }
   (lowered, l.index)
-}
-
-/// Forgets what was noted before this instance, so that what lowering it adds does not hang on what was lowered before it: an instance kept is lowered the same in any build.
-fn kept_apart(mut l: Lowering) {
-  l.types_seen = Set {}
-  l.read_noted = Set {}
-  l.earlier = Earlier { kinds: Dict {}, released: Dict {} }
-  l.answers.noted = Set {}
-  l.batch.noted = Set {}
-}
-
-/// What a build may take from the lowering an earlier build kept (SPEC.md 4.5): `key`, the hash of what every instance's lowering reads but its own module (the compiler, the build's settings and the program's interfaces); `modules`, the hash of each module's text by its path (`module_text`); `entries`, where each kept instance is in `files`, the files read, by its key (`kept_key`). With `checks`, a kept instance is lowered again all the same, and a difference is a problem.
-pub type KeptLowering = {
-  pub key:     String = "",
-  pub modules: Dict[String, String] = Dict {},
-  pub entries: Dict[String, KeptPlace] = Dict {},
-  pub files:   [][]u8 = [],
-  pub checks:  Bool = false,
-}
-
-/// A kept instance: its module's path, its key and its bytes (`kept_bytes`).
-/// An instance as kept: its home by its module's path, its definition's key and its method; a definition lowering made (of no module) is kept whole.
-derive TreeEncode, TreeDecode for
-type KeptInstance = {
-  name:      String,
-  module:    ModulePath,
-  top:       Id,
-  made_top:  Definition?,
-  method:    usize,
-  arguments: []Expression,
-  kind:      InstanceKind,
-  known:     []KeptKnown,
-  views:     []usize,
-}
-
-/// A value an instance knows for a parameter, as kept.
-derive TreeEncode, TreeDecode for
-type KeptKnown = { parameter: usize, value: KnownValue }
-
-/// A kind lowering found for a type, as kept.
-derive TreeEncode, TreeDecode for
-type KeptKind = { identity: TypeIdentity, kind: Kind }
-
-/// A release lowering made for a type, as kept.
-derive TreeEncode, TreeDecode for
-type KeptRelease = { name: String, release: Expression }
-
-/// What a kept instance adds to the program, as `InstanceLowered` holds it, the instances it asks for kept as `KeptInstance`s.
-derive TreeEncode, TreeDecode for
-type KeptLowered = {
-  routines:   []Code,
-  texts:      []String,
-  integers:   []Int,
-  foreign:    []ForeignFunction,
-  pending:    []KeptInstance,
-  problems:   []Problem,
-  kinds:      []KeptKind,
-  released:   []KeptRelease,
-  confused:   []String,
-  needs_tag:  []Id,
-  view_found: []ViewFound,
-}
-
-/// The key an instance is kept by: of `l.kept.key`, its module's text and the instance; None when nothing is kept or its module's text is not known.
-fn kept_key(l: Lowering, instance: Instance) -> String? {
-  if l.kept.key == "" {
-    return None
-  }
-  module := l.kept.modules.get(module_text(instance.home.module))?
-  written := encoded(leaves_out_types: true, value: kept_instance(instance))
-  hexadecimal(sha256((l.kept.key + "\n" + module + "\n").bytes() + written))
-}
-
-/// An instance as kept.
-fn kept_instance(instance: Instance) -> KeptInstance {
-  KeptInstance {
-    name: instance.name,
-    module: instance.home.module,
-    top: instance.home.top.id,
-    made_top: if instance.home.top.id.module_id == NO_MODULE {
-      instance.home.top
-    } else {
-      None
-    },
-    method: instance.home.method,
-    arguments: instance.arguments,
-    kind: instance.kind,
-    known: [KeptKnown {
-      parameter,
-      value,
-    } for (parameter, value) in instance.known.items()].sorted_by(
-      (left, right) -> left.parameter < right.parameter,
-    ),
-    views: instance.views.to_list().sorted(),
-  }
-}
-
-/// The bytes a lowered instance is kept as; with `leaves_out_types`, for comparing.
-fn kept_bytes(lowered: InstanceLowered, leaves_out_types: Bool = false) -> []u8 {
-  encoded(
-    leaves_out_types,
-    value: KeptLowered {
-      routines: lowered.routines,
-      texts: lowered.texts,
-      integers: lowered.integers,
-      foreign: lowered.foreign,
-      pending: [kept_instance(instance) for instance in lowered.pending],
-      problems: lowered.problems,
-      kinds: [KeptKind { identity, kind } for (identity, kind) in lowered.kinds.items()].sorted_by(
-        (left, right) -> hexadecimal(encoded(value: left.identity))
-          < hexadecimal(encoded(value: right.identity)),
-      ),
-      released: [KeptRelease {
-        name,
-        release,
-      } for (name, release) in lowered.released.items()].sorted_by(
-        (left, right) -> left.name < right.name,
-      ),
-      confused: lowered.confused.to_list().sorted(),
-      needs_tag: lowered.needs_tag.to_list().sorted_by(
-        (left, right) -> left.module_id < right.module_id
-          || left.module_id == right.module_id && left.id < right.id,
-      ),
-      view_found: lowered.view_found,
-    },
-  )
-}
-
-/// The instance `name` read back from its kept entry, its homes found in `index`; None when the bytes do not read back or a home is gone.
-fn kept_lowered_of(
-  index: Index,
-  entry: KeptEntry,
-  files: [][]u8,
-  name: String,
-) -> InstanceLowered? {
-  place := entry.place?
-  mut reader := kept_reader(bytes: files.get(place.file)?)
-  reader.at = place.at
-  kept := decoded_kept_lowered(mut reader) except { return None }
-  if reader.at != place.at + place.length {
-    return None
-  }
-  mut pending: []Instance = list_with_room(room: kept.pending.len())
-  for item in kept.pending {
-    mut pending.push(instance_of_kept(index, kept: item)?)
-  }
-  InstanceLowered {
-    name,
-    routines: kept.routines,
-    texts: kept.texts,
-    integers: kept.integers,
-    foreign: kept.foreign,
-    pending,
-    problems: kept.problems,
-    kinds: Dict { item.identity: item.kind for item in kept.kinds },
-    released: Dict { item.name: item.release for item in kept.released },
-    confused: set(kept.confused),
-    needs_tag: set(kept.needs_tag),
-    view_found: kept.view_found,
-    kept: entry,
-  }
-}
-
-/// The instance a kept one names, its definition found in `index`.
-fn instance_of_kept(index: Index, kept: KeptInstance) -> Instance? {
-  source := module_at(index, path: kept.module)?
-  top := match kept.made_top {
-    Some(made) => made,
-    None => source.definitions.find(definition -> definition.id == kept.top)?,
-  }
-  Instance {
-    name: kept.name,
-    home: Home { module: kept.module, top, method: kept.method },
-    arguments: kept.arguments,
-    kind: kept.kind,
-    known: Dict { item.parameter: item.value for item in kept.known },
-    views: set(kept.views),
-  }
-}
-
-/// A kept instance read by its derived impl.
-fn decoded_kept_lowered(mut reader: TreeReader) -> KeptLowered ! TreeDecodeError {
-  TreeDecode.decode(mut reader)
-}
-
-/// The bytes of a module's file of kept instances, `entries`, those taken from a file read found in `files`: for each instance, its key's length and bytes, then its bytes' length and bytes.
-pub fn kept_file_bytes(entries: []KeptEntry, files: [][]u8) -> []u8 {
-  mut writer := TreeWriter {
-    out: [],
-    own_module: 4294967295,
-    module_paths: [],
-    key_names: Dict {},
-    types: Dict {},
-  }
-  for entry in entries {
-    bytes := match entry.place {
-      Some(place) => match files.get(place.file) {
-        Some(file) => file.slice(from: place.at, to: place.at + place.length),
-        None => continue,
-      },
-      None => entry.bytes,
-    }
-    put_number(mut writer, value: u64(entry.key.byte_len()))
-    put_bytes(mut writer, bytes: entry.key.bytes())
-    put_number(mut writer, value: u64(bytes.len()))
-    put_bytes(mut writer, bytes)
-  }
-  writer.out
-}
-
-/// Where each instance a module's file of kept instances holds is (`kept_file_bytes`), the file being `files[file]`, put in `entries` by its key; false when the bytes are not such a file.
-pub fn kept_file_read(mut entries: Dict[String, KeptPlace], bytes: []u8, file: usize) -> Bool {
-  mut at: usize = 0
-  while at < bytes.len() {
-    key_length := read_count(bytes, at) except { return false }
-    if key_length.value > bytes.len() - key_length.next {
-      return false
-    }
-    key_end := key_length.next + key_length.value
-    key := text_of_bytes(bytes.slice(from: key_length.next, to: key_end)) except { return false }
-    length := read_count(bytes, at: key_end) except { return false }
-    if length.value > bytes.len() - length.next {
-      return false
-    }
-    at = length.next + length.value
-    mut entries.insert(key, value: KeptPlace { file, at: length.next, length: length.value })
-  }
-  true
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
-  match lowered.kept {
-    Some(entry) => mut l.kept_found.push(entry),
-    None => {},
-  }
   mut texts: []usize = list_with_room(room: lowered.texts.len())
   for text in lowered.texts {
     mut texts.push(text_number(mut l, text))
@@ -20615,7 +20301,6 @@ pub fn lower_program(
   library: LibraryFacts? = None,
   made_index: Index? = None,
   notes_allocations: Bool = false,
-  kept: KeptLowering = KeptLowering {},
 ) -> Program ! []Problem {
   index := made_index or lowering_index(packages)
   spent("index")
@@ -20644,7 +20329,6 @@ pub fn lower_program(
       None => tagged,
     },
     library,
-    kept,
   )
 }
 
@@ -20709,7 +20393,6 @@ fn lower_indexed(
   boxed: Set[String],
   tagged: Set[Id],
   library: LibraryFacts?,
-  kept: KeptLowering = KeptLowering {},
 ) -> Program ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index: index, packages) {
@@ -20786,7 +20469,6 @@ fn lower_indexed(
       None => Set {},
     },
   )
-  l.kept = lowering_kept(kept, boxed, tagged)
   entry := request_function(mut l, key, home, arguments: [])
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   options := options_routine(mut l, home)
@@ -20815,7 +20497,6 @@ fn lower_indexed(
       boxed:  boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),
       library,
-      kept,
     )
   }
   if l.problems.len() > 0 {
@@ -20881,7 +20562,6 @@ fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool =
   settle_types(
     program: Program {
       functions: placed_polls(routines: l.routines, releases: owned_releases(l)),
-      kept_lowered: l.kept_found,
       externs: l.foreign.values(),
       texts: l.texts,
       integers: l.integers,
@@ -20893,17 +20573,6 @@ fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool =
       every_task_supervised,
     },
   )
-}
-
-/// `kept` with its key taken over what lowering adds to the build's settings: the types held boxed and tagged.
-fn lowering_kept(kept: KeptLowering, boxed: Set[String], tagged: Set[Id]) -> KeptLowering {
-  if kept.key == "" {
-    return kept
-  }
-  written := [kept.key]
-    + boxed.to_list().sorted()
-    + [f"{key.module_id} {key.id}" for key in tagged.to_list()].sorted()
-  KeptLowering { ...kept, key: hexadecimal(sha256(join(parts: written, separator: "\n").bytes())) }
 }
 
 /// Puts `l`'s routines in the order of their names, its C functions in theirs, and numbers its texts and integers in the order those routines first use them, the texts no routine uses after them in their own order: what the program holds is then the same whatever order its batches ended in (`lower_pending`).
