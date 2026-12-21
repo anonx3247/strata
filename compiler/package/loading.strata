@@ -34,6 +34,7 @@ use package.tree_store.{
   files_hash,
   package_key,
   entry_path,
+  reach_path,
   stored_package,
   decoded_package,
   all_decoded,
@@ -371,7 +372,7 @@ pub fn parsed_now(parsed: Parsed) -> Parsed ! []Report {
   Parsed { ...now, files_hash: parsed.files_hash }
 }
 
-/// `load_parsed` through the store: the package read from its entry when the store holds one made under its key now, else elaborated against its dependencies decoded (`tree_store.all_decoded`), and marked to be kept (`tree_store.keep_new`) when it has no conflict. A package read from its entry is left not decoded when `lazy`.
+/// `load_parsed` through the store: the package read from its entry when the store holds one made under its key now, else elaborated against its dependencies decoded (`tree_store.all_decoded`), and marked to be kept (`tree_store.keep_new`) when it has no conflict. A package read from its entry is left not decoded when `lazy`, with the reach facts kept beside it (`tree_store.keep_reach`).
 pub fn load_parsed_stored(
   parsed: Parsed,
   dependencies: []Package,
@@ -390,6 +391,11 @@ pub fn load_parsed_stored(
         files_hash: hash,
         dependencies,
         numbering,
+        reach: if lazy {
+          disk.read_bytes(reach_path(store, files_hash: hash)) except None
+        } else {
+          None
+        },
       ) {
         Some(pending) => match if lazy {
           Some(pending)

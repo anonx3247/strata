@@ -4,7 +4,7 @@ use backend.llvm.spent.spent
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{Expression, Module, ModulePath, Modules, numbered_path}
-use syntax.program.{Package, PackageModule, StoreMark, PendingEntry, numbers_for_paths}
+use syntax.program.{Package, PackageModule, StoreMark, PendingEntry, ReachEntry, numbers_for_paths}
 use package.reach_facts.{
   put_module_facts,
   module_facts,
@@ -41,8 +41,11 @@ use typecheck.unused.unused_members
 /// Where the store is, and the hash of the compiler file that reads and writes it.
 pub type Store = { pub folder: String, pub compiler: []u8 }
 
+/// The first text of an entry's reach facts (`reach_bytes`), naming their layout.
+let REACH_FORMAT: String = "strata reach 1"
+
 /// The first text of an entry, naming its layout.
-let ENTRY_FORMAT: String = "strata store 7"
+let ENTRY_FORMAT: String = "strata store 8"
 
 /// The store of this machine, when `HOME` is set and the compiler's own file is found: its bytes are hashed into every key.
 pub fn machine_store(cap disk: Files, cap process: Process) -> Store? {
@@ -119,7 +122,7 @@ pub fn holds_entry(store: Store, files_hash: []u8, cap disk: Files) -> Bool {
   disk.exists(entry_path(store, files_hash))
 }
 
-/// An entry's bytes: the format, the key it was made under, `unused` (the warnings of its members not used), then each module's path, number in the run, the names of its keys (`WrittenNames.own_names`) and what reaching reads of it (`reach_facts.ModuleFacts`), then each module's bytes.
+/// An entry's bytes: the format, the key it was made under, `unused` (the warnings of its members not used), then each module's path, number in the run, and the names of its keys (`WrittenNames.own_names`), then each module's bytes.
 pub fn entry_bytes(package: Package, key: []u8, names: WrittenNames, unused: []String) -> []u8 {
   mut writer := TreeWriter {
     out: [],
@@ -151,28 +154,6 @@ pub fn entry_bytes(package: Package, key: []u8, names: WrittenNames, unused: []S
       put_text(mut writer, text: name)
       put_number(mut writer, value: id)
     }
-    facts := module_facts(module: placed.module)
-    put_implementing(
-      mut writer,
-      facts,
-      own_module:   placed.module_id,
-      module_paths: names.module_paths,
-    )
-    mut facts_writer := TreeWriter {
-      out: [],
-      own_module: 0,
-      module_paths: [],
-      key_names: Dict {},
-      types: Dict {},
-    }
-    put_module_facts(
-      writer: mut facts_writer,
-      facts,
-      own_module:   placed.module_id,
-      module_paths: names.module_paths,
-    )
-    put_number(mut writer, value: u64(facts_writer.out.len()))
-    put_bytes(mut writer, bytes: facts_writer.out)
   }
   for part in parts {
     put_number(mut writer, value: u64(part.len()))
@@ -186,13 +167,14 @@ fn module_part(names: WrittenNames, position: usize, placed: PackageModule) -> [
   encoded_module(names, placed)
 }
 
-/// The package an entry holds, its modules renumbered into the run `numbering` gives (else the one its dependencies give), when the entry was made under `key`.
+/// The package an entry holds, its modules renumbered into the run `numbering` gives (else the one its dependencies give), when the entry was made under `key`; with the reach facts `reach` holds (`reach_bytes`) when they were made under `key` too.
 pub fn stored_package(
   bytes: []u8,
   name: String,
   key, files_hash: []u8,
   dependencies: []Package,
   numbering: Modules?,
+  reach: ([]u8)? = None,
 ) -> Package? {
   mut reader := TreeReader {
     bytes,
@@ -225,8 +207,6 @@ pub fn stored_package(
   count := usize(count_number)
   mut paths: []ModulePath = []
   mut module_names: [][](String, u64) = []
-  mut facts: [](usize, usize) = []
-  mut implementing_at: []usize = []
   for _ in 0..count {
     package_name := take_text(mut reader) except { return None }
     segment_count := take_number(mut reader) except { return None }
@@ -244,17 +224,6 @@ pub fn stored_package(
       mut own.push((own_name, own_id))
     }
     mut module_names.push(own)
-    mut implementing_at.push(reader.at)
-    skipped := take_implementing(mut reader, own_module: 0, module_numbers: Dict {}) except {
-      return None
-    }
-    facts_number := take_number(mut reader) except { return None }
-    facts_length := usize(facts_number)
-    if facts_length > bytes.len() - reader.at {
-      return None
-    }
-    mut facts.push((reader.at, reader.at + facts_length))
-    reader.at += facts_length
   }
   modules := numbers_for_paths(paths, dependencies, given: numbering)
   names := run_names(packages: dependencies)
@@ -284,16 +253,6 @@ pub fn stored_package(
       )
     }
   }
-  mut implementing: [][](usize, u64) = []
-  for index in 0..paths.len() {
-    mut again := TreeReader { ...reader, at: implementing_at[index] }
-    found := take_implementing(
-      reader:     mut again,
-      own_module: numbers[index],
-      module_numbers,
-    ) except { return None }
-    mut implementing.push(found)
-  }
   mut parts: [](usize, usize) = []
   mut placed: []PackageModule = []
   for index in 0..paths.len() {
@@ -318,8 +277,10 @@ pub fn stored_package(
       own_names: module_names,
       module_numbers,
       named_keys,
-      facts,
-      implementing,
+      reach: match reach {
+        Some(found) => read_reach(bytes: found, key, numbers, module_numbers),
+        None => None,
+      },
     },
   }
 }
@@ -391,11 +352,12 @@ pub fn with_modules_decoded(package: Package, wanted: Set[u32]) -> Package? {
   Package { ...package, modules: placed }
 }
 
-/// What reaching reads of the module at `index` of a pending entry (`reach_facts.ModuleFacts`), numbered `module_id` in the run; `None` when it does not read back.
+/// What reaching reads of the module at `index` of a pending entry (`reach_facts.ModuleFacts`), numbered `module_id` in the run; `None` when the entry has no reach facts or they do not read back.
 pub fn pending_facts(entry: PendingEntry, module_id: u32, index: usize) -> PackedFacts? {
-  (from, to) := entry.facts.get(index)?
+  reach := entry.reach?
+  (from, to) := reach.facts.get(index)?
   mut reader := TreeReader {
-    bytes: entry.bytes.slice(from, to),
+    bytes: reach.bytes.slice(from, to),
     at: 0,
     own_module: module_id,
     module_numbers: entry.module_numbers,
@@ -474,4 +436,133 @@ pub fn keep_new(
     }
   }
   spent("store entries")
+}
+
+/// The file beside an entry that holds its reach facts (`reach_bytes`).
+pub fn reach_path(store: Store, files_hash: []u8) -> String {
+  entry_path(store, files_hash) + ".reach"
+}
+
+/// What reaching reads of each module of `package` (`reach_facts`), made under `key`: the format, the key, then for each module its impls' contracts (`put_implementing`) and its `reach_facts.ModuleFacts`, their length first.
+pub fn reach_bytes(package: Package, key: []u8, names: WrittenNames) -> []u8 {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 0,
+    module_paths: names.module_paths,
+    key_names: names.key_names,
+    types: Dict {},
+  }
+  put_text(mut writer, text: REACH_FORMAT)
+  put_number(mut writer, value: u64(key.len()))
+  for byte in key {
+    put_number(mut writer, value: u64(byte))
+  }
+  put_number(mut writer, value: u64(package.modules.len()))
+  for placed in package.modules {
+    facts := module_facts(module: placed.module)
+    put_implementing(
+      mut writer,
+      facts,
+      own_module:   placed.module_id,
+      module_paths: names.module_paths,
+    )
+    mut facts_writer := TreeWriter {
+      out: [],
+      own_module: 0,
+      module_paths: [],
+      key_names: Dict {},
+      types: Dict {},
+    }
+    put_module_facts(
+      writer: mut facts_writer,
+      facts,
+      own_module:   placed.module_id,
+      module_paths: names.module_paths,
+    )
+    put_number(mut writer, value: u64(facts_writer.out.len()))
+    put_bytes(mut writer, bytes: facts_writer.out)
+  }
+  writer.out
+}
+
+/// The reach facts `bytes` hold (`reach_bytes`) for an entry whose modules are numbered `numbers` in the run, when they were made under `key`; `None` otherwise or when they do not read back.
+fn read_reach(bytes, key: []u8, numbers: []u32, module_numbers: Dict[String, u32]) -> ReachEntry? {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: 0,
+    module_numbers,
+    named_keys: Dict {},
+    types: [],
+  }
+  format := take_text(mut reader) except { return None }
+  if format != REACH_FORMAT {
+    return None
+  }
+  key_length := take_number(mut reader) except { return None }
+  mut held_key: []u8 = []
+  for _ in 0..usize(key_length) {
+    byte := take_number(mut reader) except { return None }
+    mut held_key.push(u8(byte) except { return None })
+  }
+  if held_key != key {
+    return None
+  }
+  count := take_number(mut reader) except { return None }
+  if usize(count) != numbers.len() {
+    return None
+  }
+  mut facts: [](usize, usize) = []
+  mut implementing: [][](usize, u64) = []
+  for index in 0..numbers.len() {
+    found := take_implementing(mut reader, own_module: numbers[index], module_numbers) except {
+      return None
+    }
+    mut implementing.push(found)
+    length_number := take_number(mut reader) except { return None }
+    length := usize(length_number)
+    if length > bytes.len() - reader.at {
+      return None
+    }
+    mut facts.push((reader.at, reader.at + length))
+    reader.at += length
+  }
+  ReachEntry { bytes, facts, implementing }
+}
+
+/// Writes the reach facts (`reach_bytes`) of each package of `packages` that has a place in the store, is decoded, and has none kept yet: what a later `verify` with a selector reads instead of decoding every module.
+pub fn keep_reach(store: Store, packages: []Package, cap disk: Files) {
+  mut missing: []usize = []
+  for index in 0..packages.len() {
+    match packages[index].stored {
+      Some(mark) => if packages[index].pending is None
+        && !disk.exists(reach_path(store, files_hash: mark.files_hash)) {
+        mut missing.push(index)
+      },
+      None => (),
+    }
+  }
+  if missing.len() == 0 {
+    return
+  }
+  _ := disk.make_folder(store.folder)
+  names := written_names(packages)
+  for index in missing {
+    package := packages[index]
+    match package.stored {
+      Some(mark) => {
+        bytes := reach_bytes(package, key: mark.key, names)
+        final := reach_path(store, files_hash: mark.files_hash)
+        written := final + ".writing"
+        match disk.write_bytes(path: written, contents: bytes) {
+          Ok(_) => {
+            _ := disk.rename(from: written, to: final)
+          },
+          Err(_) => (),
+        }
+      },
+      None => (),
+    }
+  }
+  spent("reach facts")
 }

@@ -1,14 +1,27 @@
 //! The modules a selected run of `verify` can read (SPEC.md 8.1), decoded from the store and no others. A top-level definition is reached when it may hold a selected definition, is core's, or is named by the code of one reached (`reach_facts`); a contract is reached with each impl of it, and an impl with its contract. The modules decoded are core's, those of packages read whole, and those holding a definition reached.
 
 use syntax.program.Package
-use package.tree_store.{all_decoded, with_modules_decoded, pending_facts}
+use package.tree_store.{all_decoded, decoded_package, with_modules_decoded, pending_facts}
 use package.reach_facts.{PackedFacts, module_facts, packed_facts}
 
-/// `packages` with the modules a run of `verify` that selects `selector` can read decoded (the module docs); every module when the program's own package was read whole (not from the store). `None` when a part does not read back.
-pub fn decoded_for(packages: []Package, selector: String) -> ([]Package)? {
-  own := packages.last() or { return packages }
-  if own.pending is None {
-    return all_decoded(packages)
+/// `given` with the modules a run of `verify` that selects `selector` can read decoded (the module docs); every module when the program's own package was read whole (not from the store) or has no reach facts kept (`tree_store.keep_reach`); a dependency without them is decoded whole. `None` when a part does not read back.
+pub fn decoded_for(given: []Package, selector: String) -> ([]Package)? {
+  own := given.last() or { return given }
+  has_reach := match own.pending {
+    Some(entry) => entry.reach is Some,
+    None => false,
+  }
+  if !has_reach {
+    return all_decoded(packages: given)
+  }
+  mut packages := given
+  for at in 0..packages.len() {
+    match packages[at].pending {
+      Some(entry) => if entry.reach is None {
+        packages[at] = decoded_package(package: packages[at])?
+      },
+      None => (),
+    }
   }
   mut places: Dict[u32, (usize, usize)] = Dict {}
   mut implementers: Dict[u64, []u64] = Dict {}
@@ -21,7 +34,10 @@ pub fn decoded_for(packages: []Package, selector: String) -> ([]Package)? {
       mut places.insert(key: placed.module_id, value: (at, index))
       match package.pending {
         Some(entry) => {
-          for (top, contract_key) in entry.implementing.get(index) or [] {
+          for (top, contract_key) in match entry.reach {
+            Some(reach) => reach.implementing.get(index) or [],
+            None => [],
+          } {
             longer := (implementers.get(contract_key) or [])
               + [node(module_id: placed.module_id, top)]
             mut implementers.insert(key: contract_key, value: longer)
