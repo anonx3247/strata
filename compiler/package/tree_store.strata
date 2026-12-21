@@ -5,6 +5,14 @@ use std.fs.Files
 use std.process.Process
 use syntax.tree.{Expression, Module, ModulePath, Modules, numbered_path}
 use syntax.program.{Package, PackageModule, StoreMark, PendingEntry, numbers_for_paths}
+use package.reach_facts.{
+  put_module_facts,
+  module_facts,
+  take_module_facts,
+  PackedFacts,
+  put_implementing,
+  take_implementing,
+}
 use syntax.codec.{
   put_text,
   take_text,
@@ -26,7 +34,7 @@ use typecheck.unused.unused_members
 pub type Store = { pub folder: String, pub compiler: []u8 }
 
 /// The first text of an entry, naming its layout.
-let ENTRY_FORMAT: String = "strata store 6"
+let ENTRY_FORMAT: String = "strata store 7"
 
 /// The store of this machine, when `HOME` is set and the compiler's own file is found: its bytes are hashed into every key.
 pub fn machine_store(cap disk: Files, cap process: Process) -> Store? {
@@ -103,7 +111,7 @@ pub fn holds_entry(store: Store, files_hash: []u8, cap disk: Files) -> Bool {
   disk.exists(entry_path(store, files_hash))
 }
 
-/// An entry's bytes: the format, the key it was made under, the warnings of its members not used, then each module's path, number in the run, the names of its keys (`RunNames`), and its bytes.
+/// An entry's bytes: the format, the key it was made under, the warnings of its members not used, then each module's path, number in the run, the names of its keys (`RunNames`) and what reaching reads of it (`reach_facts.ModuleFacts`), then each module's bytes.
 pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8 {
   names := run_names(packages: dependencies + [package])
   mut writer := TreeWriter {
@@ -145,6 +153,28 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
       put_text(mut writer, text: name)
       put_number(mut writer, value: id)
     }
+    facts := module_facts(module: placed.module)
+    put_implementing(
+      mut writer,
+      facts,
+      own_module:   placed.module_id,
+      module_paths: names.module_paths,
+    )
+    mut facts_writer := TreeWriter {
+      out: [],
+      own_module: 0,
+      module_paths: [],
+      key_names: Dict {},
+      types: Dict {},
+    }
+    put_module_facts(
+      writer: mut facts_writer,
+      facts,
+      own_module:   placed.module_id,
+      module_paths: names.module_paths,
+    )
+    put_number(mut writer, value: u64(facts_writer.out.len()))
+    put_bytes(mut writer, bytes: facts_writer.out)
   }
   for part in parts {
     put_number(mut writer, value: u64(part.len()))
@@ -197,6 +227,8 @@ pub fn stored_package(
   count := usize(count_number)
   mut paths: []ModulePath = []
   mut module_names: [][](String, u64) = []
+  mut facts: [](usize, usize) = []
+  mut implementing_at: []usize = []
   for _ in 0..count {
     package_name := take_text(mut reader) except { return None }
     segment_count := take_number(mut reader) except { return None }
@@ -214,6 +246,17 @@ pub fn stored_package(
       mut own.push((own_name, own_id))
     }
     mut module_names.push(own)
+    mut implementing_at.push(reader.at)
+    skipped := take_implementing(mut reader, own_module: 0, module_numbers: Dict {}) except {
+      return None
+    }
+    facts_number := take_number(mut reader) except { return None }
+    facts_length := usize(facts_number)
+    if facts_length > bytes.len() - reader.at {
+      return None
+    }
+    mut facts.push((reader.at, reader.at + facts_length))
+    reader.at += facts_length
   }
   modules := numbers_for_paths(paths, dependencies, given: numbering)
   names := run_names(packages: dependencies)
@@ -243,6 +286,16 @@ pub fn stored_package(
       )
     }
   }
+  mut implementing: [][](usize, u64) = []
+  for index in 0..paths.len() {
+    mut again := TreeReader { ...reader, at: implementing_at[index] }
+    found := take_implementing(
+      reader:     mut again,
+      own_module: numbers[index],
+      module_numbers,
+    ) except { return None }
+    mut implementing.push(found)
+  }
   mut parts: [](usize, usize) = []
   mut placed: []PackageModule = []
   for index in 0..paths.len() {
@@ -261,7 +314,15 @@ pub fn stored_package(
     name,
     modules: placed,
     stored: StoreMark { files_hash, key, from_store: true, unused },
-    pending: PendingEntry { bytes, parts, own_names: module_names, module_numbers, named_keys },
+    pending: PendingEntry {
+      bytes,
+      parts,
+      own_names: module_names,
+      module_numbers,
+      named_keys,
+      facts,
+      implementing,
+    },
   }
 }
 
@@ -278,6 +339,18 @@ let EMPTY_MODULE: Module = Module {
 
 /// The package with its pending entry's modules decoded, in parallel; `None` when a part does not read back.
 pub fn decoded_package(package: Package) -> Package? {
+  if package.pending is None {
+    return package
+  }
+  mut every: Set[u32] = Set {}
+  for placed in package.modules {
+    mut every.insert(placed.module_id)
+  }
+  Package { ...with_modules_decoded(package, wanted: every)?, pending: None }
+}
+
+/// The package with the modules of its pending entry whose numbers are in `wanted` decoded, in parallel, the others as they were; the entry stays, for the names of the modules not decoded (`storage.hashes.key_names`). `None` when a part does not read back.
+pub fn with_modules_decoded(package: Package, wanted: Set[u32]) -> Package? {
   entry := package.pending or { return package }
   names := RunNames {
     module_paths: [],
@@ -288,29 +361,56 @@ pub fn decoded_package(package: Package) -> Package? {
   }
   mut parts: []EntryPart = []
   for index in 0..package.modules.len() {
-    (from, to) := entry.parts[index]
-    mut parts.push(
-      EntryPart {
-        path: package.modules[index].path,
-        module_id: package.modules[index].module_id,
-        from,
-        to,
-      },
-    )
+    if wanted.contains(package.modules[index].module_id) {
+      (from, to) := entry.parts[index]
+      mut parts.push(
+        EntryPart {
+          path: package.modules[index].path,
+          module_id: package.modules[index].module_id,
+          from,
+          to,
+        },
+      )
+    }
   }
   decoded: [](Module, []Expression)? = spread(
     context: (names, entry.bytes),
     items:   parts,
     work:    decoded_part,
   )
-  mut placed: []PackageModule = []
-  for index in 0..parts.len() {
-    (module, types) := decoded[index] or { return None }
-    mut placed.push(
-      PackageModule { path: parts[index].path, module_id: parts[index].module_id, module, types },
-    )
+  mut placed := package.modules
+  mut at: usize = 0
+  for index in 0..placed.len() {
+    if at < parts.len() && placed[index].module_id == parts[at].module_id {
+      (module, types) := decoded[at] or { return None }
+      placed[index] = PackageModule {
+        path: parts[at].path,
+        module_id: parts[at].module_id,
+        module,
+        types,
+      }
+      at += 1
+    }
   }
-  Package { ...package, modules: placed, pending: None }
+  Package { ...package, modules: placed }
+}
+
+/// What reaching reads of the module at `index` of a pending entry (`reach_facts.ModuleFacts`), numbered `module_id` in the run; `None` when it does not read back.
+pub fn pending_facts(entry: PendingEntry, module_id: u32, index: usize) -> PackedFacts? {
+  (from, to) := entry.facts.get(index)?
+  mut reader := TreeReader {
+    bytes: entry.bytes.slice(from, to),
+    at: 0,
+    own_module: module_id,
+    module_numbers: entry.module_numbers,
+    named_keys: entry.named_keys,
+    types: [],
+  }
+  take_module_facts(
+    mut reader,
+    own_module:     module_id,
+    module_numbers: entry.module_numbers,
+  ) except { return None }
 }
 
 /// Each package with its pending entry decoded; `None` when one does not read back.

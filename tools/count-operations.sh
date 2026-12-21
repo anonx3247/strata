@@ -16,16 +16,17 @@ counted="${text%.ll}.counted.ll"
 python3 - "$text" "$counted" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
-at = s.index("define internal void @strata.dup(")
-start = s.index("counted:\n", at) + len("counted:\n")
+at = s.index("\ndefine internal void @strata.dup(")
+start = s.index("\n", s.index("counted:", at)) + 1
 s = s[:start] + "  call void @strata_count_dup()\n" + s[start:]
-at = s.index("define internal void @strata.drop(")
-start = s.index("counted:\n", at) + len("counted:\n")
+at = s.index("\ndefine internal void @strata.drop(")
+start = s.index("\n", s.index("counted:", at)) + 1
 s = s[:start] + "  %r = ptrtoint ptr %release to i64\n  call void @strata_count_drop(i64 %r)\n" + s[start:]
 # a frame record in each, so that the routine the operation is in can be found
-s = s.replace("define internal void @strata.dup(i64 %v) noinline {", "define internal void @strata.dup(i64 %v) noinline \"frame-pointer\"=\"all\" {", 1)
-s = s.replace("define internal void @strata.drop(i64 %v, ptr %release) noinline {", "define internal void @strata.drop(i64 %v, ptr %release) noinline \"frame-pointer\"=\"all\" {", 1)
-s = s.replace("declare void @strata_start(i32, ptr)", "declare void @strata_count_dup()\ndeclare void @strata_count_drop(i64)\ndeclare void @strata_start(i32, ptr)", 1)
+import re
+s = re.sub(r"(?m)^define internal void @strata\.dup\(i64 %v\) [^{]*\{", 'define internal void @strata.dup(i64 %v) noinline "frame-pointer"="all" {', s, count=1)
+s = re.sub(r"(?m)^define internal void @strata\.drop\(i64 %v, ptr %release\) [^{]*\{", 'define internal void @strata.drop(i64 %v, ptr %release) noinline "frame-pointer"="all" {', s, count=1)
+s = s.replace("\ndeclare void @strata_start(i32, ptr)", "\ndeclare void @strata_count_dup()\ndeclare void @strata_count_drop(i64)\ndeclare void @strata_start(i32, ptr)", 1)
 open(sys.argv[2], "w").write(s)
 PY
 clang -O1 -Wno-override-module -o "${text%.ll}.counted" "$counted" "$root/runtime/runtime.c" || exit 1

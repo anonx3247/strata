@@ -1,0 +1,48 @@
+//! `Index.lend` takes an item out of a list: its result is the item, the list keeps its length and its other items, and the item left at the key is unknown until `set` puts one back.
+
+/// Proven: the lent value is the item that was at the key.
+fn lent_is_item(mut xs: []u8, i: usize) -> u8
+  requires i < xs.len()
+  ensures it == old xs[i] {
+  mut xs[i]
+}
+
+/// Proven: the list keeps its length.
+fn lent_keeps_length(mut xs: []u8, i: usize) -> u8
+  requires i < xs.len()
+  ensures xs.len() == old xs.len() {
+  mut xs[i]
+}
+
+/// Proven: the item past the key is kept.
+fn lent_keeps_next(mut xs: []u8, i: usize) -> u8
+  requires i + 1 < xs.len()
+  ensures xs[i + 1] == old xs[i + 1] {
+  mut xs[i]
+}
+
+/// Not proven: the item at the key was taken out.
+fn lent_item_kept(mut xs: []u8, i: usize) -> u8
+  requires i < xs.len()
+  ensures xs[i] == old xs[i] {
+  mut xs[i]
+}
+
+/// Proven: an item lent, by a call of a function that lends it, and set back changed is the list with that one item changed.
+fn lent_and_set(mut xs: []u8, i: usize)
+  requires i + 1 < xs.len()
+  ensures xs.len() == old xs.len()
+  ensures xs[i] == 7
+  ensures xs[i + 1] == old xs[i + 1] {
+  item := lent_is_item(mut xs, i)
+  xs[i] = if item == 7 {
+    item
+  } else {
+    7
+  }
+}
+
+/// Not proven: the lend's requires.
+fn lent_past_end(mut xs: []u8, i: usize) -> u8 {
+  mut xs[i]
+}

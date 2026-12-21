@@ -18365,6 +18365,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       mut f.changeable.push(node)
     } else {
       set_kind(b: mut f.builder, value: at, kind)
+      if kind is Plain && value_type(b: f.builder, value: at) is Word {
+        mut f.builder.plain_parameters.insert(ValueIndex(at))
+      }
       slot := kept(mut f, value: at)
       mut f.variables.insert(key: node, value: SlotVariable { slot })
     }
