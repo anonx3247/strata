@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a vector taken out of a tuple by a pattern is read as one word.** `(n, v) := pair` with `pair: (Int, Vector[s64, 4])` binds `v` from a load of the element's slot, as a word or a wide integer, not in the vector's own type; `pair.1` reads it whole (`load_element`).
+  Where: compiler lowering of tuple patterns (`element_slots` users other than `load_element`). Source: vector-payloads PR (#1904). Confidence: likely (found reading the code, not run).
+
 - [ ] **six range checks in `backend.mir.count` are refuted by `verify`.** `tools/refresh-proofs.sh compiler backend.mir.count` refutes these obligations. Each stays a check at run time, and none has failed in a build.
   - `impl#53.next_block` (`self.block += 1`, around line 1095), nodes 121 and 122, integer in range: refuted when the walker's `block` is 18446744073709551615 (`usize`'s maximum), so `+ 1` overflows.
   - `place_key` (`_place.block * 4294967296 + _place.index`), node 7, integer in range: refuted with `block = 4294967296, index = 0`, so the product overflows `usize`. Nodes 10 and 11: refuted with `block = 1, index = 18446744069414584320`, so the sum overflows. A place's block and index have no bound below 2^32.

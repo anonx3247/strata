@@ -1,0 +1,36 @@
+//! A `simd` vector as an option's payload and as a tuple's element: read back whole, every lane.
+
+use std.io.Console
+use core.simd.{Vector, splat}
+
+type Held = { lanes: Vector[s64, 4]?, count: Int }
+
+fn lanes(_v: Vector[s64, 4]) -> String {
+  f"{_v.lane(0)} {_v.lane(1)} {_v.lane(2)} {_v.lane(3)}"
+}
+
+fn maybe(_v: Vector[s64, 4]?) -> String {
+  match _v {
+    Some(v) => lanes(v),
+    None => "none",
+  }
+}
+
+fn pair_of(seed: s64) -> (Int, Vector[s64, 4]) {
+  (7, splat(seed))
+}
+
+fn main(cap console: Console) {
+  some: Vector[s64, 4]? = Some(splat(2))
+  console.print(maybe(some))
+  console.print(maybe(None))
+  three: Vector[s64, 4] = splat(3)
+  pair: (Int, Vector[s64, 4]) = (5, three)
+  console.print(f"{pair.0} {lanes(pair.1)}")
+  late: (Vector[s64, 4], Int) = (splat(4), 6)
+  console.print(f"{lanes(late.0)} {late.1}")
+  made := pair_of(seed: 8)
+  console.print(f"{made.0} {lanes(made.1)}")
+  held := Held { lanes: Some(splat(9)), count: 1 }
+  console.print(f"{maybe(held.lanes)} {held.count}")
+}
