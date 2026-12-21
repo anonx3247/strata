@@ -9015,7 +9015,10 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         constant(b: mut f.builder, value: 0)
       } else {
         values := lower_operands(mut l, mut f, expressions: elements)
-        types := match without_names(index: l.index, type_: concrete(mut l, type_: expression.type_)).form {
+        types := match without_names(
+          index: l.index,
+          type_: concrete(mut l, type_: expression.type_),
+        ).form {
           TupleType { elements: declared } => declared,
           _ => [],
         }
