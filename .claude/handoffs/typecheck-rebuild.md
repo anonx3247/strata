@@ -25,7 +25,7 @@ PR #1840 (draft, branch `typecheck-rebuild` in the worktree `strata-typecheck`, 
 Same main (8197eed93), G: core 5.83 -> 1.27, std 3.62 -> 0.74, compiler 42.84 -> 17.23, per line 234K -> 56K (parse 51K). Generated programs: `target/cmp/w`, script `target/cmp/measure.sh`. Left: text names compared in `find_local` (C interns names in the lexer), boxed `Expression` trees with types as trees (the optimizer session moves `Expression.type_` to a type id after this PR: keep the id to Expression conversion in `stored_types` and `state.node_type`), count changes on every shared list.
 
 ## Checks done (2026-12-21)
-fmt --check; stages 2 and 3 give the same LLVM text; check.sh `check`, `tests` ok; `packages` fails on arc_never_given and arc_argument_kept_by_none, the LLVM binding on `global_cell`: all three the same with the old checker on main; `examples` in `target/cmp/examples.log`; laws verified by name: none refuted.
+fmt --check; stages 2 and 3 give the same LLVM text; check.sh `check`, `tests` ok; `packages` fails on arc_never_given and arc_argument_kept_by_none, the LLVM binding on `global_cell`: all three the same with the old checker on main; `examples` 192 ok, `items_read_while_changed` fixed after (binds first); laws verified by name: none refuted.
 
 ## Next
 The coordinator merges #1837, then this. The optimizer session moves `Expression.type_` to a type id on top of it.
