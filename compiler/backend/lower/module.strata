@@ -4,6 +4,15 @@ use backend.llvm.spent.spent
 use syntax.tree.numbered_path
 use syntax.tree.{
   Law,
+  first_table,
+  number_of,
+  TypeIndex,
+  TypeTable,
+  TYPE_OF_TYPES,
+  INT_TYPE,
+  table_of,
+  type_place,
+  type_tree,
   node_index,
   NodeIndex,
   Modules,
@@ -741,6 +750,13 @@ type Lowering = {
   shapes: Dict[String, ShapeVerdict] = Dict {},
   /// How many instances of each shape were asked for.
   shape_instances: Dict[String, usize] = Dict {},
+  /// Each module's stored node types, by its number: `stored` is the one of the module being walked.
+  module_tables: Dict[u32, TypeTable] = Dict {},
+  /// The stored node types of the module being walked (`enter_module`), and its number.
+  stored:        TypeTable = TypeTable { trees: [], places: Dict {} },
+  stored_module: u32 = 0,
+  /// The types of the nodes lowering makes, at places from `MADE_BASE` up (`made_place`).
+  made_types: TypeTable = TypeTable { trees: [], places: Dict {} },
   /// The packages' types by id, frozen before the batches start.
   types: Types = Types {
     table: empty_table(),
@@ -821,9 +837,78 @@ type KindKey =
   | PlainKey
   | TypeKey { key: TypeIdentity, type_: Expression }
 
+/// The places of the types of nodes lowering makes start here: a node's place below it is in its module's stored types.
+let MADE_BASE: u32 = 2147483648
+
+/// The type at `place` of a node of the module being walked, or of one lowering made.
+fn node_type(l: Lowering, place: TypeIndex?) -> Expression? {
+  found := place?
+  if found.value >= MADE_BASE {
+    l.made_types.trees.get(usize(found.value - MADE_BASE))
+  } else {
+    type_tree(types: l.stored.trees, place)
+  }
+}
+
+/// The place of `tree` as the type of a node lowering makes: core's `Type` and `Int` at their places in every table (`made_types` starts with them), else one of `made_types` from `MADE_BASE` up.
+fn made_place(mut l: Lowering, tree: Expression) -> TypeIndex? {
+  place := type_place(table: mut l.made_types, tree)
+  if place.value <= INT_TYPE.value {
+    Some(place)
+  } else {
+    Some(TypeIndex(place.value + MADE_BASE))
+  }
+}
+
+/// `made_place` of a type that may be missing.
+fn made_place_of(mut l: Lowering, tree: Expression?) -> TypeIndex? {
+  made_place(mut l, tree: tree?)
+}
+
+/// The word naming the stored type at `place` of module `module`: never 0.
+fn place_key(module: u32, place: TypeIndex) -> u64 {
+  (u64(module) << 32) + u64(place.value) + 1
+}
+
+/// The word a type tree is kept under in the caches by place: its place's among the stored types of the module being walked, else 0.
+fn tree_key(l: Lowering, tree: Expression) -> u64 {
+  match l.stored.places.get(tree) {
+    Some(place) => place_key(module: l.stored_module, place),
+    None => 0,
+  }
+}
+
+/// `tree_key` of a type that may be missing: 0 for none.
+fn optional_key(l: Lowering, type_: Expression?) -> u64 {
+  match type_ {
+    Some(found) => tree_key(l, tree: found),
+    None => 0,
+  }
+}
+
+/// Makes the module at `path` the one being walked: its tree and its stored types.
+fn enter_module(mut l: Lowering, path: ModulePath, fallback: Module) {
+  number := number_of(modules: l.index.table, path)
+  l.module = path
+  l.source = l.index.modules.get(number) or fallback
+  l.stored = l.module_tables.get(number) or TypeTable { trees: [], places: Dict {} }
+  l.stored_module = number
+}
+
+/// Each module's stored node types, by its number.
+fn module_tables(packages: []Package) -> Dict[u32, TypeTable] {
+  mut tables: Dict[u32, TypeTable] = Dict {}
+  for package in packages {
+    for placed in package.modules {
+      mut tables.insert(key: placed.module_id, value: table_of(trees: placed.types))
+    }
+  }
+  tables
+}
+
 /// The id of `concrete` of a type read in the definition being walked, when substitution leaves it as it is: kept by its place across the batch, under any bindings that bind no number. None for a type that changes with the bindings.
 fn closed_read(mut l: Lowering, type_: Expression) -> NodeId? {
-  place := type_.place
+  place := tree_key(l, tree: type_)
   if place == 0 || l.binds_numbers || type_.form is SelfType {
     return None
   }
@@ -868,7 +953,7 @@ fn type_of_id(mut l: Lowering, id: NodeId) -> Expression {
 
 /// The id of a type: its place's in the stored types, else interned in the batch, kept by its place when it has one.
 fn id_of_type(mut l: Lowering, type_: Expression) -> NodeId {
-  place := type_.place
+  place := tree_key(l, tree: type_)
   if place != 0 {
     match id_of_place(types: l.types, place) {
       Some(stored) => {
@@ -917,7 +1002,7 @@ fn machine_type(mut l: Lowering, type_: Expression?) -> ValueType {
   if l.binds_numbers {
     return machine_type_written(mut l, type_)
   }
-  if given.place == 0 {
+  if tree_key(l, tree: given) == 0 {
     return machine_type_made(mut l, type_: given)
   }
   id := id_of_type(mut l, type_: given)
@@ -954,7 +1039,7 @@ fn concrete(mut l: Lowering, type_: Expression?) -> Expression {
     return l.self_type
   }
   match closed_read(mut l, type_: found) {
-    Some(id) => if id_of_place(types: l.types, place: found.place) == Some(id) {
+    Some(id) => if id_of_place(types: l.types, place: tree_key(l, tree: found)) == Some(id) {
       found
     } else {
       type_of_id(mut l, id)
@@ -1621,7 +1706,7 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
 /// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
 fn kind_of(mut l: Lowering, given: Expression) -> Kind {
   made_if_missing(mut l, type_: given)
-  if given.place != 0 && !l.binds_numbers {
+  if !l.binds_numbers && tree_key(l, tree: given) != 0 {
     id := id_of_type(mut l, type_: given)
     if !changes_of(types: l.types, overlay: l.batch.overlay, facts: l.facts, type_: id) {
       return kind_of_id(mut l, id)
@@ -1668,14 +1753,15 @@ fn kind_key_of_id(mut l: Lowering, id: NodeId) -> KindKey {
 
 /// What `kind_of` looks `given`'s kind up by: through its underlying layout and the names of refinements at its top; kept by place for a type read from the store, whose place names one type.
 fn kind_key_of(mut l: Lowering, given: Expression) -> KindKey {
-  if given.place != 0 {
-    match l.kind_keys.get(given.place) {
+  place := tree_key(l, tree: given)
+  if place != 0 {
+    match l.kind_keys.get(place) {
       Some(known) => {
         return known
       },
       None => {},
     }
-    match l.batch.kind_keys.get(given.place) {
+    match l.batch.kind_keys.get(place) {
       Some(known) => {
         return known
       },
@@ -1692,8 +1778,8 @@ fn kind_key_of(mut l: Lowering, given: Expression) -> KindKey {
       }
     },
   }
-  if given.place != 0 {
-    mut l.batch.kind_keys.insert(key: given.place, value: found)
+  if place != 0 {
+    mut l.batch.kind_keys.insert(key: place, value: found)
   }
   found
 }
@@ -1723,10 +1809,7 @@ fn kind_by_key(mut l: Lowering, key: TypeIdentity, type_: Expression) -> Kind {
 
 /// `kind_of` for a type as the definition being walked writes it.
 fn kind_read(mut l: Lowering, type_: Expression?) -> Kind {
-  place := match type_ {
-    Some(found) => found.place,
-    None => 0,
-  }
+  place := optional_key(l, type_)
   if place != 0 {
     reads_kept(mut l)
     match l.read_kinds.get(place) {
@@ -1763,20 +1846,18 @@ fn reads_kept(mut l: Lowering) {
 
 /// `machine_type` of a type as the definition being walked writes it, kept by its place while the bindings stay.
 fn machine_read(mut l: Lowering, type_: Expression?) -> ValueType {
-  place := match type_ {
-    Some(found) => found.place,
-    None => 0,
-  }
+  place := optional_key(l, type_)
+  read := type_
   if place == 0 {
-    return machine_type_written(mut l, type_)
+    return machine_type_written(mut l, type_: read)
   }
   reads_kept(mut l)
   match l.read_machines.get(place) {
     Some(known) => known,
     None => {
-      found := match closed_read(mut l, type_: type_ or unknown_type()) {
-        Some(read) => machine_type_of(mut l, type_: read),
-        None => machine_type_written(mut l, type_),
+      found := match closed_read(mut l, type_: read or unknown_type()) {
+        Some(closed) => machine_type_of(mut l, type_: closed),
+        None => machine_type_written(mut l, type_: read),
       }
       mut l.read_machines.insert(key: place, value: found)
       found
@@ -4842,12 +4923,13 @@ fn noted_read(mut l: Lowering, type_: Expression) {
     },
     None => {},
   }
-  if type_.place != 0 {
+  place := tree_key(l, tree: type_)
+  if place != 0 {
     reads_kept(mut l)
-    if l.read_noted.contains(type_.place) {
+    if l.read_noted.contains(place) {
       return
     }
-    mut l.read_noted.insert(type_.place)
+    mut l.read_noted.insert(place)
   }
   note_held_in_types(mut l, type_)
 }
@@ -7641,15 +7723,13 @@ fn check_in_definition(
   bindings := l.bindings
   variables := f.variables
   l.function = ""
-  l.module = module
-  l.source = module_at(index: l.index, path: module) or source
+  enter_module(mut l, path: module, fallback: source)
   l.definition = top.id
   l.bindings = Dict {}
   bindings_changed(mut l)
   f.variables = Dict {}
   check_refinement(mut l, mut f, declared: placed.declared, start: placed.start, slot, what)
-  l.module = module_
-  l.source = source
+  enter_module(mut l, path: module_, fallback: source)
   l.definition = definition
   l.function = function
   l.next = next
@@ -8712,10 +8792,7 @@ fn compile_time_operand_kept(mut l: Lowering, expression: Expression) -> Bool {
 
 /// `compile_time` of a type read from the stored trees, kept by its place while the bindings stay.
 fn compile_time_read(mut l: Lowering, type_: Expression?) -> Bool {
-  place := match type_ {
-    Some(found) => found.place,
-    None => 0,
-  }
+  place := optional_key(l, type_)
   if place == 0 {
     return compile_time(mut l, type_)
   }
@@ -12622,16 +12699,14 @@ fn lower_default(
   bindings := l.bindings
   variables := f.variables
   l.function = ""
-  l.module = home.module
-  l.source = module_at(index: l.index, path: home.module) or source
+  enter_module(mut l, path: home.module, fallback: source)
   l.definition = home.top.id
   l.next = start
   l.bindings = Dict {}
   bindings_changed(mut l)
   f.variables = given
   value := lower_expression(mut l, mut f, expression: default)
-  l.module = module
-  l.source = source
+  enter_module(mut l, path: module, fallback: source)
   l.definition = definition
   l.function = function
   l.next = next
@@ -17133,8 +17208,7 @@ fn function_key(home: Home) -> Id {
 }
 
 fn enter(mut l: Lowering, instance: Instance) {
-  l.module = instance.home.module
-  l.source = module_at(index: l.index, path: instance.home.module) or l.source
+  enter_module(mut l, path: instance.home.module, fallback: l.source)
   l.definition = instance.home.top.id
   l.function = key_text(function_key(home: instance.home), table: l.index.table)
   l.next = 0
@@ -20938,7 +21012,13 @@ fn started_lowering(
     tagged,
     needs_tag: Set {},
     library,
+    module_tables: module_tables(packages),
+    made_types: first_table(
+      type_of_types: index.core.type_type or Id { module_id: 0, id: 0 },
+      int: index.core.int or Id { module_id: 0, id: 0 },
+    ),
   }
+  enter_module(mut l, path: module, fallback: source)
   fill_tables(mut l)
   if notes_allocations {
     for (key, entry) in l.index.entries.items() {
@@ -21539,8 +21619,7 @@ fn footprints_held_once(mut l: Lowering, mut f: Frame, task: Expression) {
   source := l.source
   variables := f.variables
   footprint := f.has_footprint
-  l.module = home.module
-  l.source = module_at(index: l.index, path: home.module) or source
+  enter_module(mut l, path: home.module, fallback: source)
   f.variables = bound
   f.has_footprint = true
   for clause in interface.contracts {
@@ -21560,8 +21639,7 @@ fn footprints_held_once(mut l: Lowering, mut f: Frame, task: Expression) {
       _ => {},
     }
   }
-  l.module = module
-  l.source = source
+  enter_module(mut l, path: module, fallback: source)
   f.variables = variables
   f.has_footprint = footprint
 }
