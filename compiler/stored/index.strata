@@ -1,6 +1,8 @@
 //! What each key of a stored program names, for lowering and for evaluation while compiling (read by `check` too): where each function is, each type's and member's tag, the impls of each contract, and core's definitions the backend itself calls, found by name once, here.
 
 use syntax.tree.{
+  TypeIndex,
+  type_tree,
   Id,
   RecordType,
   TupleType,
@@ -187,6 +189,8 @@ pub type Index = {
   pub refinement_names: Set[Id] = Set {},
   /// The keys of the `distinct` types (SPEC.md 10.2).
   pub distinct_names: Set[Id] = Set {},
+  /// Each module's node types (`PackageModule.types`), by its number in `table`: a node's `type_` is a place in its module's.
+  pub types: Dict[u32, []Expression] = Dict {},
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
@@ -601,10 +605,9 @@ pub fn build_index(_packages: []Package) -> Index {
       mut index.giving.insert(package.name)
     }
     for item in package.modules {
-      mut index.modules.insert(
-        key:   number_of(modules: index.table, path: item.path),
-        value: item.module,
-      )
+      number := number_of(modules: index.table, path: item.path)
+      mut index.modules.insert(key: number, value: item.module)
+      mut index.types.insert(key: number, value: item.types)
     }
   }
   for package in _packages {
@@ -846,6 +849,16 @@ pub fn core_key(index: Index, name: String) -> Id? {
 /// The module of the program at a path.
 pub fn module_at(index: Index, path: ModulePath) -> Module? {
   index.modules.get(number_of(modules: index.table, path))
+}
+
+/// The node types of the module at a path: empty for a module the program does not hold.
+pub fn types_at(index: Index, path: ModulePath) -> []Expression {
+  index.types.get(number_of(modules: index.table, path)) or []
+}
+
+/// The type of a node of the module at `path`, read from its place in that module's types.
+pub fn node_type_at(index: Index, path: ModulePath, place: TypeIndex?) -> Expression? {
+  type_tree(types: types_at(index, path), place)
 }
 
 /// The module a key names something of.
