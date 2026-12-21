@@ -21,9 +21,9 @@ pub fn query_end() -> String {
   "strata-query-end"
 }
 
-/// The text sent for one query: the query, then the end line, then `(reset)`.
+/// The text sent for one query or a question after it: the text, then the end line.
 pub fn kept_query_text(query: String) -> String {
-  query + f"(echo \"{query_end()}\")\n(reset)\n"
+  query + f"(echo \"{query_end()}\")\n"
 }
 
 /// The pattern of the folder of a kept process's query files, its `X`s replaced by `mkdtemp`.
@@ -226,12 +226,13 @@ fn sent(
   true
 }
 
-/// The output of one query asked of the kept process, started first when none runs with `solver` and `arguments`, waiting at most `seconds` for each piece of its output. None when the process failed, ended or ran out of time: it is then stopped.
+/// The output of one query asked of the kept process, started first when none runs with `solver` and `arguments`, waiting at most `seconds` for each piece of its output, with the output of `after_sat` asked next when the query's answer is `sat`; then `(reset)`. None when the process failed, ended or ran out of time: it is then stopped.
 pub fn asked_kept(
   mut kept: SolverProcess,
   solver: String,
   arguments: []String,
   query: String,
+  after_sat: String?,
   seconds: Int,
   cap disk: Files,
   cap system: SolverSystem,
@@ -251,14 +252,24 @@ pub fn asked_kept(
     Some(path) => f"(include \"{path}\")\n",
     None => query,
   }
-  output := sent_and_answered(mut kept, query: sent_text, seconds, cap system)
+  first := sent_and_answered(mut kept, query: sent_text, seconds, cap system)
   match file {
     Some(path) => {
       _ := disk.remove(path)
     },
     None => (),
   }
-  output
+  answered := first?
+  more := match after_sat {
+    Some(question) => if answered.trimmed().starts_with("sat") {
+      sent_and_answered(mut kept, query: question, seconds, cap system)?
+    } else {
+      ""
+    },
+    None => "",
+  }
+  _ := sent_and_answered(mut kept, query: "(reset)\n", seconds, cap system)?
+  answered + more
 }
 
 /// The file of the kept process's folder its next query, `query`, is written to, its count of queries sent one more; None when no process runs, it has no folder or the file can't be written, so the query is sent as text.

@@ -138,6 +138,7 @@ pub fn verify_stated(
     mut terms,
     mut cache,
     stated,
+    shown: [true for _ in stated],
     mut kept,
     cap disk,
     cap process,
@@ -147,12 +148,13 @@ pub fn verify_stated(
   with_the_end(lines, callees_end)
 }
 
-/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`), the solver's queries asked of the kept process `kept`.
+/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`), the solver's queries asked of the kept process `kept`. The solver gives a model for a `sat` answer only where `shown`, one for each of `stated`, says its refutation may be printed.
 pub fn decided_lines(
   settings: Settings where it.budget > 0,
   mut terms: Terms,
   mut cache: ProofCache,
   stated: []Stated,
+  shown: []Bool,
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
@@ -160,8 +162,10 @@ pub fn decided_lines(
 ) -> []Line {
   mut ready: []Prepared = []
   mut queries: [][]Assertion = []
+  mut models_wanted: []Bool = []
   mut formulas: Dict[Int, Formula] = Dict {}
-  for stated_ in stated {
+  for at in 0..stated.len() {
+    stated_ := stated[at]
     standing := match stated_.blocked {
       Some(reason) => Settled {
         outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
@@ -175,7 +179,10 @@ pub fn decided_lines(
       ),
     }
     match standing {
-      Asking { assertions } => mut queries.push(assertions),
+      Asking { assertions } => {
+        mut queries.push(assertions)
+        mut models_wanted.push(shown.get(at) or true)
+      },
       _ => (),
     }
     mut ready.push(standing)
@@ -184,6 +191,7 @@ pub fn decided_lines(
     solver: settings.solver,
     terms,
     queries,
+    models_wanted,
     budget:  settings.budget,
     answers: settings.answers,
     mut kept,

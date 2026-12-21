@@ -134,6 +134,7 @@ use verification.obligation.walk.{
   may_state_ending,
   provable,
   doubt_of,
+  doubt_in,
   kernel_reason,
   code_hash_of,
   current_hash,
@@ -425,7 +426,13 @@ fn end_facts(
       mut facts.insert(key, value: EndFacts { own: true, measured: false, callees: called })
     } else {
       mut asked.push(
-        Asked { stated: measured, terms: done.terms, cache: empty_cache(), callees_end: true },
+        Asked {
+          stated: measured,
+          shown: [true for _ in measured],
+          terms: done.terms,
+          cache: empty_cache(),
+          callees_end: true,
+        },
       )
       mut asked_keys.push(key)
       mut asked_callees.push(called)
@@ -559,8 +566,8 @@ fn workers_of(_arguments: []String) -> usize ! String {
   }
 }
 
-/// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
-type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
+/// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it; `shown`, one for each of `stated`, whether a refutation of it may be printed, so its model is asked for.
+type Asked = { stated: []Stated, shown: []Bool, terms: Terms, cache: ProofCache, callees_end: Bool }
 
 /// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each with a solver process kept for all it decides). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
 fn decide_queued(
@@ -578,7 +585,9 @@ fn decide_queued(
     mut from: usize = 0
     while from < item.stated.len() {
       to := min(from + PART_LENGTH, item.stated.len())
-      mut parts.push(Asked { ...item, stated: item.stated.slice(from, to) })
+      mut parts.push(
+        Asked { ...item, stated: item.stated.slice(from, to), shown: item.shown.slice(from, to) },
+      )
       mut owner.push(at)
       from = to
     }
@@ -708,6 +717,7 @@ fn decided_part(
     mut terms,
     mut cache,
     stated: item.stated,
+    shown:  item.shown,
     mut kept,
     cap disk,
     cap process,
@@ -1294,6 +1304,7 @@ pub fn verify_packages(
     settings,
     asked: [Asked {
       stated: item.stated,
+      shown: refutations_shown(item),
       terms: item.terms,
       cache: item.cache,
       callees_end: item.callees_end,
@@ -1938,6 +1949,19 @@ pub fn verify_packages(
   } else {
     1
   }
+}
+
+/// For each obligation `item` states, whether a refutation of it may be printed with its model: not a vacuity check, whose line never shows its verdict, and not one `seen_and_asked` reads as no counterexample, unless the definition has a law or an `assert`, which may take its verdict (`with_its_walk`).
+fn refutations_shown(item: Pending) -> []Bool {
+  borrowed := item.stated.any(stated -> stated.kind == LawHolds || stated.kind == Asserted)
+  [!is_vacuity_check(item.stated[at].kind)
+    && (borrowed
+      || item.soft.get(at.to_int()) is None
+        && doubt_in(
+          terms:      item.terms,
+          gaps:       item.gaps,
+          obligation: item.stated[at].obligation,
+        ) is None) for at in 0..item.stated.len()]
 }
 
 /// A line as the ladder left it, with its doubt read in, and what the kernel is asked of it: the line `line`, the `asked_at`-th of `placed`, and whether the kernel is asked first.
