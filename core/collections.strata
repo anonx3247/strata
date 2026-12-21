@@ -68,6 +68,160 @@ fn store_count(_block, _total: s64) {
   _ := runtime_store(address: _block, offset: 0, value: _total)
 }
 
+/// What the member of a made sum's value holds (SPEC.md 12.13): `ONE_PAYLOAD` where its fields are plain words, at most one; above it where they are more, their count in the low four bits; `KEPT_PAYLOAD` where the member holds a counted value, or the sum is not held in place. The backend gives its code: one load from a table of the members, or a constant where all are alike.
+pub fn member_shape[S](_value: S) -> s64 where 0 <= it < 128 {
+  ?primitive
+}
+
+/// The shape of a member of at most one plain word.
+pub let ONE_PAYLOAD: s64 = 49
+
+/// The shape of a member whose fields are not plain words.
+pub let KEPT_PAYLOAD: s64 = 112
+
+/// Whether some member of the made sum `S` has fields that are plain words, more than one. The backend gives its code, a constant.
+pub fn some_in_words[S](_kept: []S) -> Bool {
+  ?primitive
+}
+
+/// Whether some member of the made sum `S` has the shape `KEPT_PAYLOAD`. The backend gives its code, a constant.
+pub fn some_kept[S](_kept: []S) -> Bool {
+  ?primitive
+}
+
+/// Whether `_value` holds only its sums' tags and values in its refinements, a value read from words a file gave. The backend gives its code: a routine for each type, which compares each sum's tag with its members' and checks each refinement.
+pub fn value_fits[V](_value: V) -> Bool {
+  ?primitive
+}
+
+/// How many texts the member of a made sum's value keeps in a column of its own (`ColumnSlots` in the backend). The backend gives its code.
+pub fn texts_in[S](_value: S) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// How many integers the member of a made sum's value keeps in a column of its own. The backend gives its code.
+pub fn integers_in[S](_value: S) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// How many fields of column `_column` (0 texts, 1 integers) the member at `_place` of the made sum of `_kept` has in its words (`texts_in`, `integers_in`). The backend gives its code.
+pub fn column_count[S](_kept: []S, _place, _column: s64) -> s64 where 0 <= it <= 16 {
+  ?primitive
+}
+
+/// The word, among those after the tag, that holds field `_at` of column `_column` of the member at `_place`, of those `column_count` counts. The backend gives its code.
+pub fn column_word[S](_kept: []S, _place, _column, _at: s64) -> s64 where 0 <= it < 16 {
+  ?primitive
+}
+
+/// Text `_at` of those `texts_in` counts. The backend gives its code.
+pub fn text_in[S](_value: S, _at: s64) -> String {
+  ?primitive
+}
+
+/// Integer `_at` of those `integers_in` counts. The backend gives its code.
+pub fn integer_in[S](_value: S, _at: s64) -> Int {
+  ?primitive
+}
+
+/// How many members the made sum `S` has. The backend gives its code, a constant.
+pub fn member_count[S](_kept: []S) -> s64 where it >= 0 {
+  ?primitive
+}
+
+/// `member_shape` of the member of the made sum `S` at `_place`. The backend gives its code: one load from a table of the members, or a constant where all are alike.
+pub fn shape_at[S](_kept: []S, _place: s64 where 0 <= it) -> s64 where 0 <= it < 128
+  requires _place < member_count(_kept) {
+  ?primitive
+}
+
+/// The first word after the tag of a made sum's value. The backend gives its code.
+pub fn payload_word[S](_value: S) -> s64 {
+  ?primitive
+}
+
+/// The value of a made sum whose member is the one at `_place`, a member of one plain word, `_word`, or none. The backend gives its code.
+pub fn payload_of_word[S](_place, _word: s64) -> S {
+  ?primitive
+}
+
+/// Writes the words after the tag of a made sum's value, as many as the widest member takes (at most `WORDS_AHEAD`), into the list block at `_block`, from item `_start` on. The backend gives its code.
+fn payload_store[S](_value: S, _block, _start: s64) -> s64 {
+  ?primitive
+}
+
+/// The value of a made sum whose member is the one at `_place` and whose words start at the address `_address`. The backend gives its code: a load for each word the widest member takes, of which those the reader uses are kept, so as many words from there on are readable (`WORDS_AHEAD`); those past the member's own hold anything.
+pub fn payload_at[S](_place, _address: s64) -> S {
+  ?primitive
+}
+
+/// The address of the words after the tag of item `_index` of `_kept`. The backend gives its code.
+pub fn kept_address[S](_kept: []S, _index: s64) -> s64 {
+  ?primitive
+}
+
+/// The most words a member of a made sum held in place takes.
+pub let WORDS_AHEAD: s64 = 11
+
+/// Adds the first `width` words of `_value`'s member at the end of `_words`, with room after them for the words of any member (`payload_at` reads that many), and gives the place of the first.
+pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
+  start := count_of(_words)
+  if !has_room(_words, total: start.wrapping_add(WORDS_AHEAD)) {
+    mut _words.make_room_ahead(added: WORDS_AHEAD)
+  }
+  _ := payload_store(_value, word_of(_words), start)
+  _ := runtime_store(address: word_of(_words), offset: 0, value: start.wrapping_add(width))
+  start
+}
+
+/// The items `push_ahead` keeps room for after a list's last: those of two words that `WORDS_AHEAD` words may reach.
+pub let NODES_AHEAD: s64 = 6
+
+/// Adds an item at the end of a list, with room far ahead (`make_room_ahead`), and after it for `NODES_AHEAD` more.
+pub fn push_ahead[T](mut _list: []T, _item: T) {
+  count := count_of(_list)
+  if !has_room(_list, total: count.wrapping_add(NODES_AHEAD + 1)) {
+    mut _list.make_room_ahead(added: NODES_AHEAD + 1)
+  }
+  item_store(buffer: items_of(_list), index: count, value: _item)
+  _ := runtime_store(address: word_of(_list), offset: 0, value: count.wrapping_add(1))
+}
+
+/// `_list` with room for `ahead` items after its last, so that `payload_at` may read past it: as it is when its block has that room, whoever holds it, else in a block with it.
+pub fn readable[T](_list: []T, ahead: s64 where 0 <= it <= 16) -> []T {
+  if word_of(_list) == 0
+    || runtime_load(address: word_of(_list), offset: 1) >= count_of(_list).wrapping_add(ahead) {
+    _list
+  } else {
+    mut held := _list
+    mut held.make_room_ahead(added: ahead)
+    held
+  }
+}
+
+/// Whether a list may grow to `total` items where it is: its block counted once, with room for them.
+fn has_room[T](_list: []T, total: s64) -> Bool {
+  word_of(_list) != 0
+    && counted_once(word_of(_list))
+    && total <= runtime_load(address: word_of(_list), offset: 1)
+}
+
+/// The bytes a list's block takes beside its items, rounded up: its count of holders, its length and its room.
+let BLOCK_HEADER: s64 = 32
+
+/// The first block size of at least `needed` bytes of those `make_room_ahead` takes: each four times the one before up to 8 KiB, then 256 times: such a block is mapped on its own, the system gives it a page of memory only once it is written, and takes it all back when it is freed.
+fn ahead_bytes(needed: s64) -> s64 {
+  mut bytes: s64 = 128
+  while bytes < needed {
+    bytes *= if bytes < 8192 {
+      4
+    } else {
+      256
+    }
+  }
+  bytes
+}
+
 /// Whether a _list's block may be changed where it is: one place holds it (`counted_once`, else the runtime's `held_once`) and the running task owns it.
 fn changeable[T](_list: []T) -> Bool {
   word_of(_list) != 0 && (counted_once(word_of(_list)) || held_once(_list))
@@ -133,15 +287,15 @@ pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 512 {
   ?primitive
 }
 
-/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 64 times its words for a value the backend holds in place in several words (at most 8); else 64. The backend gives its code.
-pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 512 {
+/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 64 times its words for a value the backend holds in place in several words (at most 12); else 64. The backend gives its code.
+pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 768 {
   ?primitive
 }
 
 /// The words a buffer of `room` items of `width` bits takes, its two header words with them, and a word after the items when they don't lie on bytes: the backend reads such an item with one load of the eight bytes from the byte it starts in. A room of `MEMORY_BOUND` items or more gives `MEMORY_BOUND` words, more than an allocation can give.
 fn buffer_words(
   room: s64 where it >= 0 && it <= 9223372036854775805,
-  width: s64 where 1 <= it <= 512,
+  width: s64 where 1 <= it <= 768,
 ) -> s64 {
   if room >= MEMORY_BOUND {
     return MEMORY_BOUND
@@ -161,7 +315,7 @@ let TAPER_ROOM: s64 = 256
 fn tapered_room(
   count: s64 where it >= TAPER_ROOM,
   total: s64 where it >= 0 && it <= 4611686018427387903,
-  width: s64 where 1 <= it <= 512,
+  width: s64 where 1 <= it <= 768,
 ) -> s64 where it >= total {
   mut room := count
   while room < total
@@ -186,7 +340,7 @@ fn tapered_room(
 }
 
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
-fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 512) -> s64 where it >= 0 {
+fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 768) -> s64 where it >= 0 {
   if count >= MEMORY_BOUND {
     return MEMORY_BOUND
   }
@@ -686,6 +840,12 @@ impl[T] []T {
       }
     }
     set_count(mut self, count + added)
+  }
+  /// Makes the list's block its own, with room for `added` more items and far ahead: in a block of `ahead_bytes`, a size lists of any item share, so a block one leaves behind serves another.
+  fn make_room_ahead(mut self, added: s64 where 0 <= it <= 16) {
+    width := item_bits(items_of(self))
+    bytes := ahead_bytes(needed: (count_of(self) + added) * width / 8 + BLOCK_HEADER)
+    mut self.make_room(total: (bytes - BLOCK_HEADER) * 8 / width)
   }
   /// Makes the list's block its own, with room for `total` items: grown or copied when it is not.
   fn make_room(mut self, total: s64 where it >= 0 && it <= 4611686018427387903) {

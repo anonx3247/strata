@@ -40,7 +40,7 @@ use syntax.tree.{
   Match,
 }
 use syntax.program.{Package, modules_of}
-use stored.identity.TypeIdentity
+use stored.identity.{TypeIdentity, NamedType, AppliedType}
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = { pub module: ModulePath, pub top: Definition, pub method: usize }
@@ -83,7 +83,13 @@ pub type Entry =
 pub type MadeField = { pub id: Id, pub name: String, pub type_: Expression, pub public: Bool }
 
 /// A member a type function makes in its sum (SPEC.md 6.7): an atom when `fields` is None, else a record member with these fields. Its key `id` comes from the made type's key and `name` (`made_member_id`).
-pub type MadeMember = { pub id: Id, pub name: String, pub fields: ([]MadeField)? }
+/// A member a type function makes: a record member with `fields`, a wrapper of `payload`, or an atom with neither.
+pub type MadeMember = {
+  pub id:      Id,
+  pub name:    String,
+  pub fields:  ([]MadeField)?,
+  pub payload: Expression? = None,
+}
 
 /// The type a type function makes for its arguments: a record with these fields, or a sum of these members and then of the members it makes.
 pub type MadeType =
@@ -177,6 +183,8 @@ pub type Index = {
   pub made: Dict[TypeIdentity, MadeType] = Dict {},
   /// The applied type whose made sum each made member is of (SPEC.md 6.7), by the member's key.
   pub made_owners: Dict[Id, Expression] = Dict {},
+  /// The types evaluations of type functions read while making those of `made`, by the applied type's key: made, their parts not yet indexed.
+  pub made_on_the_way: Dict[TypeIdentity, MadeType] = Dict {},
   /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
   pub derives: Set[String] = Set {},
   /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).
@@ -185,8 +193,6 @@ pub type Index = {
   pub distinct_names: Set[Id] = Set {},
   /// The keys of the type definitions whose value is a type function (SPEC.md 6.7).
   pub type_functions: Set[Id] = Set {},
-  /// The tag the next member a type function makes takes (SPEC.md 6.7): one past every tag given.
-  pub next_tag: Int = 2,
 }
 
 /// Whether a type definition's value is an expression that computes a type while compiling (a type function, SPEC.md 6.7) rather than a type written out.
@@ -663,43 +669,99 @@ pub fn build_index(_packages: []Package) -> Index {
       _ => {},
     }
   }
-  index.next_tag = tags.next
   index.core = core_keys(named: index.named)
   index
 }
 
-/// Indexes the members the type function `function` makes (SPEC.md 6.7), each under its key with a fresh tag, owned by the type function's definition as a declared member is by its sum's.
+/// The first tag of a made sum's members: the tags below it are the program's declared members' and records'.
+pub let FIRST_MADE_TAG: Int = 524288
+
+/// How many tags made sums' members share, up to the tag limit.
+let MADE_TAGS: Int = 524288
+
+/// The tag of the first member of a made sum, the others' following it in their order: worked out from the member's key alone, so every part of a build that makes the sum gives its members the same tags. It is a multiple of a power of two no smaller than the count of members, so a member's place among them is the tag's low bits.
+pub fn first_made_tag(made: []MadeMember) -> Int {
+  mut step := 1
+  while step < made.len().to_int() {
+    step *= 2
+  }
+  match made.get(0) {
+    Some(first) => FIRST_MADE_TAG + first.id.id.to_int() % (MADE_TAGS / step).max(1) * step,
+    None => FIRST_MADE_TAG,
+  }
+}
+
+/// `index` with the types `other` holds made that it doesn't: each with its members and its fields' names, as the evaluation that made it left them.
+pub fn with_types_made(index, other: Index) -> Index {
+  mut joined := index
+  for (applied, type_) in other.made.items() {
+    if joined.made.contains(applied) {
+      continue
+    }
+    mut joined.made.insert(key: applied, value: type_)
+    match type_ {
+      MadeRecord(fields) => {
+        for field in fields {
+          mut joined.names.insert(key: field.id, value: field.name)
+        }
+      },
+      MadeSum { made, .. } => match applied {
+        NamedType { key } => add_made_members(index: mut joined, function: key, made),
+        AppliedType { generic: NamedType { key }, .. } => add_made_members(
+          index:    mut joined,
+          function: key,
+          made,
+        ),
+        _ => (),
+      },
+    }
+  }
+  for (applied, type_) in other.made_on_the_way.items() {
+    if !joined.made_on_the_way.contains(applied) {
+      mut joined.made_on_the_way.insert(key: applied, value: type_)
+    }
+  }
+  joined
+}
+
+/// Indexes the members the type function `function` makes (SPEC.md 6.7), each under its key with its tag (`first_made_tag`), owned by the type function's definition as a declared member is by its sum's.
 pub fn add_made_members(mut index: Index, function: Id, made: []MadeMember) {
   (module, owner) := match index.entries.get(function) {
     Some(TypeEntry { module, definition, .. }) => (module, definition),
     _ => return,
   }
-  for member in made {
+  first_tag := first_made_tag(made)
+  for (place, member) in made.enumerate() {
     if index.entries.contains(member.id) {
       continue
     }
-    tag := index.next_tag
-    index.next_tag = tag + 1
+    tag := first_tag + place.to_int()
     mut index.names.insert(key: member.id, value: member.name)
-    entry := match member.fields {
-      Some(fields) => MemberEntry {
-        module,
-        owner,
-        inner: Expression {
-          type_: None,
-          form: RecordType {
-            fields: [Field {
-              id: field.id,
-              public: field.public,
-              type_: field.type_,
-              default: None,
-            } for field in fields],
-            open: false,
+    for field in member.fields or [] {
+      mut index.names.insert(key: field.id, value: field.name)
+    }
+    entry := match member.payload {
+      Some(inner) => MemberEntry { module, owner, inner, tag },
+      None => match member.fields {
+        Some(fields) => MemberEntry {
+          module,
+          owner,
+          inner: Expression {
+            type_: None,
+            form: RecordType {
+              fields: [Field {
+                id: field.id,
+                public: field.public,
+                type_: field.type_,
+                default: None,
+              } for field in fields],
+              open: false,
+            },
           },
+          tag,
         },
-        tag,
+        None => AtomEntry { module, owner, tag },
       },
-      None => AtomEntry { module, owner, tag },
     }
     mut index.entries.insert(key: member.id, value: entry)
   }

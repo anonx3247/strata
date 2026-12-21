@@ -84,6 +84,7 @@ use syntax.walk.{
   children,
   size,
 }
+use stored.identity.{TypeIdentity, identity_of}
 use stored.index.{
   key_module,
   MadeField,
@@ -184,7 +185,18 @@ type Evaluation = {
   bool_key:  Id?,
   /// The type arguments of the instance being lowered, by the nodes of its type parameters: a type parameter read as a value is its argument.
   types: Dict[usize, Expression] = Dict {},
+  /// The types made and read so far.
+  evaluated: Evaluated = Evaluated {},
 }
+
+/// What evaluations over one index found, kept from one to the next: the types type functions made, by the applied type, and what each read of a type gave.
+pub type Evaluated = {
+  pub made:  Dict[TypeIdentity, MadeType] = Dict {},
+  pub reads: Dict[TypeRead, Value] = Dict {},
+}
+
+/// A read of a type as a key: the type, and the field of `TypeView` read.
+pub type TypeRead = { type_: TypeIdentity, field: Id }
 
 /// The most steps an evaluation takes before it is `TooLong`.
 pub fn step_limit() -> Int where it == 50000000 {
@@ -264,6 +276,7 @@ fn new_evaluation(index: Index) -> Evaluation {
     true_key: core_key(index, name: "core:types.True"),
     false_key: core_key(index, name: "core:types.False"),
     bool_key: core_key(index, name: "core:types.Bool"),
+    evaluated: Evaluated { made: index.made_on_the_way },
   }
 }
 
@@ -479,7 +492,7 @@ fn evaluate(mut e: Evaluation, expression: Expression, start: usize) -> Flow {
     },
     FieldAccess { record, field } => match evaluate(mut e, expression: record, start: first) {
       Gave(found) => match found.form {
-        TypeValue(read) => type_read(e, read, field),
+        TypeValue(read) => type_read(mut e, read, field),
         _ => match field_of(record: found, field) {
           Some(value) => Gave(value),
           None => if is_view_field(e, field, name: "doc") {
@@ -1930,8 +1943,21 @@ law literal_evaluates(index: Index, value: Value)
 law same_reflexive(value: Value)
   holds same(left: value, right: value)
 
+/// A field of `TypeView` read on a type, taken from the reads before it or worked out and kept (`type_read_afresh`).
+fn type_read(mut e: Evaluation, read: Expression, field: Id) -> Flow {
+  key := TypeRead { type_: identity_of(read), field }
+  if e.evaluated.reads.get(key) is Some(known) {
+    return Gave(known)
+  }
+  flow := type_read_afresh(mut e, read, field)
+  if flow is Gave(given) {
+    mut e.evaluated.reads.insert(key, value: given)
+  }
+  flow
+}
+
 /// A field of `TypeView` read on a type (SPEC.md 6.7): its `name`, `parameters`, `kind`, or `fields`.
-fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
+fn type_read_afresh(mut e: Evaluation, read: Expression, field: Id) -> Flow {
   if declared_name_of(e, key: field) == "key" {
     return match type_key_value(e, type_: read) {
       Ok(given) => Gave(given),
@@ -1948,9 +1974,9 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
         && !is_type_function(index: e.index, key: head) {
         return core_type_read(e, key: head, field)
       } else {
-        return made_type_read(e, generic, arguments, field)
+        return made_type_read(mut e, generic, arguments, field)
       },
-      None => return made_type_read(e, generic, arguments, field),
+      None => return made_type_read(mut e, generic, arguments, field),
     },
     _ => return Stopped(NotYet { what: "a read of a type applied to arguments" }),
   }
@@ -1973,7 +1999,7 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
         match inner.form {
           RecordType { .. } => inner,
           _ => {
-            origin = WrapperMember
+            origin = WrapperMember { payload: inner }
             Expression { type_: None, form: Tuple { elements: [] } }
           },
         }
@@ -2019,12 +2045,21 @@ fn type_arguments_value(e: Evaluation, read: Expression) -> Value {
 }
 
 /// A read of a type a type function makes for `arguments` (`Patch[T]` in generic code, `T` known, SPEC.md 6.7): its `name`, `fields` and `kind`, as of the record or sum it makes.
-fn made_type_read(e: Evaluation, generic: Expression, arguments: []Expression, field: Id) -> Flow {
+fn made_type_read(
+  mut e: Evaluation,
+  generic: Expression,
+  arguments: []Expression,
+  field: Id,
+) -> Flow {
   function := match generic.form {
     Global { key } => key,
     _ => return Stopped(NotYet { what: "a read of a type applied to arguments" }),
   }
-  value := match made_type(index: e.index, function, arguments) {
+  mut evaluated := e.evaluated
+  e.evaluated = Evaluated {}
+  found := made_type_once(index: e.index, function, arguments, mut evaluated)
+  e.evaluated = evaluated
+  value := match found {
     Ok(MadeRecord(made)) => Expression {
       type_: None,
       form: RecordType {
@@ -2044,16 +2079,12 @@ fn made_type_read(e: Evaluation, generic: Expression, arguments: []Expression, f
           + [Expression { type_: None, form: Global { key: member.id } } for member in made_members],
       },
     },
-    Err(_) => return Stopped(
-      NotYet {
-        what: "a read of a type applied to arguments that are not types a type function takes",
-      },
-    ),
+    Err(reason) => return Stopped(reason),
   }
   key_field := view_key_field(e) except reason { return Stopped(reason) }
   doc_field := view_field(e, name: "doc") except reason { return Stopped(reason) }
   mut field_values: []Value = []
-  match made_type(index: e.index, function, arguments) {
+  match found {
     Ok(MadeRecord(made)) => {
       for made_field in made {
         read := core_record(
@@ -2162,7 +2193,12 @@ fn kind_of_type(
   kind_type := core_type(e, name: "Kind")!
   match origin {
     AtomMember => return core_atom_of_kind(e, kind_type, name: "AtomKind"),
-    WrapperMember => return core_atom_of_kind(e, kind_type, name: "WrapperKind"),
+    WrapperMember { payload } => return core_member(
+      e,
+      sum:     kind_type,
+      member:  "WrapperKind",
+      payload: Value { type_: type_of_types(e), form: TypeValue(payload) },
+    ),
     CoreType => return core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
     DeclaredType => {},
   }
@@ -2184,8 +2220,8 @@ type ReadType =
   | DeclaredType
   /// A type core declares: `BuiltinKind`, never taken apart.
   | CoreType
-  /// A member a sum declares over one type: `WrapperKind`.
-  | WrapperMember
+  /// A member a sum declares over one type, `payload`: `WrapperKind`.
+  | WrapperMember { payload: Expression }
   /// A member a sum declares with no payload: `AtomKind`.
   | AtomMember
 
@@ -2382,8 +2418,42 @@ fn is_type_function(index: Index, key: Id) -> Bool {
   index.type_functions.contains(key)
 }
 
-/// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.
-pub fn made_type(index: Index, function: Id, arguments: []Expression) -> MadeType ! Unevaluated {
+/// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`. It is taken from the types the index or `evaluated` holds, else made and kept in `evaluated`, as are the types its evaluation reads.
+pub fn made_type_once(
+  index: Index,
+  function: Id,
+  arguments: []Expression,
+  mut evaluated: Evaluated,
+) -> MadeType ! Unevaluated {
+  key := identity_of(applied_expression(function, arguments))
+  if index.made.get(key) is Some(known) {
+    return known
+  }
+  if evaluated.made.get(key) is Some(known) {
+    return known
+  }
+  type_ := made_type_after(index, function, arguments, mut evaluated)!
+  mut evaluated.made.insert(key, value: type_)
+  type_
+}
+
+/// The type function `function` applied to `arguments`, written out.
+fn applied_expression(function: Id, arguments: []Expression) -> Expression {
+  generic := Expression { type_: None, form: Global { key: function } }
+  if arguments.len() == 0 {
+    generic
+  } else {
+    Expression { type_: None, form: TypeApplication { generic, arguments } }
+  }
+}
+
+/// `made_type_once`, made whether or not it was made before.
+fn made_type_after(
+  index: Index,
+  function: Id,
+  arguments: []Expression,
+  mut evaluated: Evaluated,
+) -> MadeType ! Unevaluated {
   definition := match entry_of(index, key: function) {
     Some(entry) => match entry {
       TypeEntry { definition, .. } => definition,
@@ -2414,24 +2484,18 @@ pub fn made_type(index: Index, function: Id, arguments: []Expression) -> MadeTyp
     }
     place += 1
   }
-  given := match evaluate(mut e, expression: value, start: type_value_start(definition)) {
+  e.evaluated = evaluated
+  evaluated = Evaluated {}
+  flow := evaluate(mut e, expression: value, start: type_value_start(definition))
+  evaluated = e.evaluated
+  e.evaluated = Evaluated {}
+  given := match flow {
     Gave(found) => found,
     Returned(found) => found,
     Stopped(reason) => return reason,
     _ => return NotYet { what: "a `break` or `continue` outside a loop" },
   }
-  made := if arguments.len() == 0 {
-    Expression { type_: None, form: Global { key: function } }
-  } else {
-    Expression {
-      type_: None,
-      form: TypeApplication {
-        generic: Expression { type_: None, form: Global { key: function } },
-        arguments,
-      },
-    }
-  }
-  made_of(e, value: given, made)
+  made_of(e, value: given, made: applied_expression(function, arguments))
 }
 
 /// The value an optional value parameter (`size: usize?`, SPEC.md 6.7) reads for its argument: `Some(n)` for an argument `n`, `None` for one left out. None when the parameter is no optional value parameter.
@@ -2548,7 +2612,7 @@ fn made_field(e: Evaluation, item: Value) -> MadeField ! Unevaluated {
   }
 }
 
-/// A `Member` value read as a member `made` makes (SPEC.md 6.7): an atom for `AtomKind`, a record member for `RecordKind { fields }`.
+/// A `Member` value read as a member `made` makes (SPEC.md 6.7): an atom for `AtomKind`, a record member for `RecordKind { fields }`, a wrapper for `WrapperKind { payload }`.
 fn made_member(e: Evaluation, item: Value, made: Expression) -> MadeMember ! Unevaluated {
   described := match item.form {
     MemberValue { payload, .. } => payload,
@@ -2560,12 +2624,24 @@ fn made_member(e: Evaluation, item: Value, made: Expression) -> MadeMember ! Une
   }
   mut name := ""
   mut fields: ([]MadeField)? = None
+  mut payload: Expression? = None
   for part in parts {
     match (declared_name_of(e, key: part.field), part.value.form) {
       ("name", TextValue(text_)) => {
         name = text_
       },
       ("kind", MemberValue { payload: { form: RecordValue { fields: kind_parts }, .. }, .. }) | ("kind", RecordValue { fields: kind_parts }) => {
+        for kind_part in kind_parts {
+          match (declared_name_of(e, key: kind_part.field), kind_part.value.form) {
+            ("payload", TypeValue(found)) => {
+              payload = Some(found)
+            },
+            _ => (),
+          }
+        }
+        if payload is Some(_) {
+          continue
+        }
         mut found: []MadeField = []
         for field in listed_part(e, parts: kind_parts, name: "fields") {
           mut found.push(made_field(e, item: field)!)
@@ -2578,7 +2654,7 @@ fn made_member(e: Evaluation, item: Value, made: Expression) -> MadeMember ! Une
   if name == "" {
     return NotYet { what: "a made member with no name" }
   }
-  MadeMember { id: made_member_id(table: e.index.table, made, name), name, fields }
+  MadeMember { id: made_member_id(table: e.index.table, made, name), name, fields, payload }
 }
 
 /// What is known while compiling in the code being lowered (SPEC.md 6.7): the values of locals, by their binders, and the type arguments, by the nodes of the type parameters.

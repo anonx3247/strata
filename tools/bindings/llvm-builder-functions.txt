@@ -32,6 +32,7 @@ LLVMSetUnnamedAddress
 LLVMSetAlignment
 LLVMAddFunction
 LLVMGetNamedFunction
+LLVMGetNamedGlobal
 LLVMGlobalGetValueType
 LLVMGetParam
 LLVMGetEnumAttributeKindForName

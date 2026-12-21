@@ -873,6 +873,19 @@ integration test r4_a_member_of_a_private_sum_that_nothing_uses_is_found(cap dis
     == ["main: `Blue`, a member of `Colour`, is used nowhere (R4, SPEC.md 6.1)"]
 }
 
+/// R4: a private sum's member is used where a made member of its name is, the sum given as a type argument; a member no made member names is still found
+integration test r4_a_member_named_by_a_used_made_member_is_used(cap disk: Files) {
+  core := stored_core(cap disk) except panic("core does not elaborate")
+  text := "type Colour =\n  | Red\n  | Green\n  | Blue\n\ntype Shade[T] = Sum { members: [], made: [Member { name: m.name, kind: AtomKind } for m in T.members] }\n\nfn pick(flag: Bool) -> Shade[Colour] {\n  if flag {\n    Red\n  } else {\n    Green\n  }\n}\n"
+  sources := [Source { path: ["main"], text }]
+  written := written_package(name: "sample", sources) except panic("the sample does not parse")
+  stored := check_package(written, dependencies: [core]) except panic(
+    "the sample does not elaborate",
+  )
+  assert unused_members(stored)
+    == ["main: `Blue`, a member of `Colour`, is used nowhere (R4, SPEC.md 6.1)"]
+}
+
 /// The line that says the variance of a type's first parameter, in a text.
 fn variance_line(text, name: String, cap disk: Files) -> String {
   lines_for(text, name, cap disk).get(1) or ""

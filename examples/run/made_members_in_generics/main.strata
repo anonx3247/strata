@@ -1,0 +1,59 @@
+//! Sums made only inside generic functions, one function making two of them and others reading each: a member has the same tag in every one.
+
+use std.io.Console
+
+/// A row with one value.
+type Holder[T] = { value: T }
+
+/// A first member and two that hold a `T`.
+type Choice[T] = Sum { members: [], made: choice_members(held: T) }
+
+/// `Choice`'s members.
+fn choice_members(held: Type) -> []Member {
+  fields := [Field { name: "value", type_: held, public: true }]
+  [
+    Member { name: "First", kind: RecordKind { fields } },
+    Member { name: "Second", kind: RecordKind { fields } },
+    Member { name: "Third", kind: RecordKind { fields } },
+  ]
+}
+
+/// Two members that hold a `T`.
+type Side[T] = Sum { members: [], made: side_members(held: T) }
+
+/// `Side`'s members.
+fn side_members(held: Type) -> []Member {
+  fields := [Field { name: "value", type_: held, public: true }]
+  [
+    Member { name: "Left", kind: RecordKind { fields } },
+    Member { name: "Right", kind: RecordKind { fields } },
+  ]
+}
+
+/// The place of `choice`'s member.
+fn choice_place[T](choice: Choice[[]T]) -> usize {
+  member_of(choice)
+}
+
+/// The place of `side`'s member.
+fn side_place[T](side: Side[[]T]) -> usize {
+  member_of(side)
+}
+
+/// The places read back of each member of both sums made over `[]T`.
+fn places[T](items: []T) -> []usize {
+  mut found: []usize = []
+  for k in choice_members(held: List[T]) {
+    choice: Choice[[]T] = k.make(Holder { value: items })
+    mut found.push(choice_place(choice))
+  }
+  for k in side_members(held: List[T]) {
+    side: Side[[]T] = k.make(Holder { value: items })
+    mut found.push(side_place(side))
+  }
+  found
+}
+
+fn main(cap console: Console) {
+  console.print(f"{places(items: [1, 2, 3])} {places(items: ["a"])}")
+}

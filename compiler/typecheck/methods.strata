@@ -362,8 +362,9 @@ pub fn method_call(
     mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
   }
   field_key := state.core.type_field
-  if name == "get" && is_of(mut state, type_: receiver.type_, key: field_key) {
-    return field_get(mut state, position, receiver, only, call_mark, arguments)
+  if (name == "get" || name == "take" || name == "set")
+    && is_of(mut state, type_: receiver.type_, key: field_key) {
+    return field_get(mut state, position, name, receiver, only, call_mark, arguments)
   }
   mut choices := methods_of(mut state, receiver: receiver.type_, name, only)
   mut inferred: []Typed = []
