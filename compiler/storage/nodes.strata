@@ -17,21 +17,12 @@ use syntax.tree.{
   Expression,
   Local,
   Global,
-  Call,
   Construct,
-  RecordLiteral,
   FieldAccess,
   Named,
   Atom,
-  Unfold,
-  Calc,
   NamedPattern,
-  RecordPattern,
   Clause,
-  Static,
-  Bound,
-  Dynamic,
-  Value,
   Parameter,
   TypeParameter,
   Id,
@@ -41,27 +32,28 @@ use syntax.walk.{
   DefinitionNode,
   ExpressionNode,
   PatternNode,
-  StatementNode,
   ParameterNode,
   TypeParameterNode,
   FieldNode,
   ClauseNode,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  FieldPatternNode,
+  CalcStepNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  LawProofNode,
   push_children,
 }
 
 /// The ids a node declares, in the order of its fields.
 pub fn declared_ids(_node: Node) -> []Id {
   match _node {
-    DefinitionNode(definition) => match definition.form {
-      Contract { models, .. } => {
-        mut ids := [definition.id]
-        for model in models {
-          mut ids.push(model.id)
-        }
-        ids
-      },
-      _ => [definition.id],
-    },
+    DefinitionNode(definition) => [definition.id],
+    ModelDeclarationNode(model) => [model.id],
     ExpressionNode(expression) => match expression.form {
       Named { id, .. } => [id],
       Atom { id } => [id],
@@ -81,70 +73,37 @@ pub fn own_keys(_node: Node) -> []Id {
   mut keys: []Id = []
   match _node {
     DefinitionNode(definition) => match definition.form {
-      Impl { models, laws, derived_, .. } => {
-        for model in models {
-          mut keys.push(model.model)
-        }
-        for stated in laws {
-          mut keys.push(stated.law_)
-        }
-        match derived_ {
-          Some(key) => mut keys.push(key),
-          None => (),
-        }
+      Impl { derived_, .. } => match derived_ {
+        Some(key) => mut keys.push(key),
+        None => (),
       },
       _ => (),
     },
     ExpressionNode(expression) => match expression.form {
       Global { key } => mut keys.push(key),
-      Call { target, arguments } => {
-        match target {
-          Static { definition, written_as } => {
-            mut keys.push(definition)
-            match written_as {
-              Some(key) => mut keys.push(key),
-              None => (),
-            }
-          },
-          Bound { method, .. } => mut keys.push(method),
-          Dynamic { method } => mut keys.push(method),
-          Value { .. } => (),
-        }
-        for argument in arguments {
-          mut keys.push(argument.parameter)
-        }
-      },
       Construct { named, .. } => mut keys.push(named),
-      RecordLiteral { fields, .. } => {
-        for field in fields {
-          mut keys.push(field.field)
-        }
-      },
       FieldAccess { field, .. } => mut keys.push(field),
-      _ => (),
-    },
-    StatementNode(statement) => match statement {
-      Unfold { functions } => {
-        for function in functions {
-          mut keys.push(function)
-        }
-      },
-      Calc { steps, .. } => {
-        for step in steps {
-          mut keys.push(step.relation)
-        }
-      },
       _ => (),
     },
     PatternNode(pattern) => match pattern.form {
       NamedPattern { named, .. } => mut keys.push(named),
-      RecordPattern { fields, .. } => {
-        for field in fields {
-          mut keys.push(field.field)
-        }
-      },
       _ => (),
     },
+    StaticTargetNode { definition, written_as } => {
+      mut keys.push(definition)
+      match written_as {
+        Some(key) => mut keys.push(key),
+        None => (),
+      }
+    },
+    BoundTargetNode { method, .. } => mut keys.push(method),
+    DynamicTargetNode { method } => mut keys.push(method),
+    ArgumentNode(argument) => mut keys.push(argument.parameter),
+    FieldValueNode(field_value) => mut keys.push(field_value.field),
+    FieldPatternNode(field_pattern) => mut keys.push(field_pattern.field),
+    CalcStepNode(step) => mut keys.push(step.relation),
+    ModelValueNode(model) => mut keys.push(model.model),
+    LawProofNode(stated) => mut keys.push(stated.law_),
     _ => (),
   }
   keys
@@ -180,9 +139,9 @@ pub fn names_a_node(_node: Node) -> Bool {
   match _node {
     ExpressionNode(expression) => match expression.form {
       Local { .. } => true,
-      Call { target, .. } => target is Bound { .. },
       _ => false,
     },
+    BoundTargetNode { .. } => true,
     _ => false,
   }
 }
@@ -199,7 +158,7 @@ pub noalloc fn stored_type(_node: Node) -> Expression? {
 
 /// A node's children in the order of section 3.1, each body left out: the
 /// order nodes are numbered and written in. `children` but for a
-/// definition, whose bodies are numbered after its other nodes.
+/// definition or a law proof, whose bodies are numbered after its other nodes.
 pub fn interface_children(_node: Node) -> []Node {
   mut found: []Node = []
   push_interface_children(_node, into: mut found)
@@ -210,6 +169,7 @@ pub fn interface_children(_node: Node) -> []Node {
 pub fn push_interface_children(_node: Node, mut into: []Node) {
   match _node {
     DefinitionNode(definition) => push_definition_children(definition, nodes: mut into),
+    LawProofNode(_) => (),
     _ => push_children(_node, mut into),
   }
 }
@@ -240,18 +200,21 @@ fn push_definition_children(_definition: Definition, mut nodes: []Node) {
       add_type_parameters(mut nodes, parameters: type_parameters)
       add_expressions(mut nodes, expressions: supercontracts)
       for model in models {
-        mut nodes.push(ExpressionNode(model.type_))
+        mut nodes.push(ModelDeclarationNode(model))
       }
       add_contracts(mut nodes, contracts)
       add_definitions(mut nodes, definitions: laws)
       add_definitions(mut nodes, definitions: methods)
     },
-    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
       add_type_parameters(mut nodes, parameters: type_parameters)
       add_optional(mut nodes, expression: implemented)
       mut nodes.push(ExpressionNode(target))
       for model in models {
-        mut nodes.push(ExpressionNode(model.value))
+        mut nodes.push(ModelValueNode(model))
+      }
+      for stated in laws {
+        mut nodes.push(LawProofNode(stated))
       }
       add_definitions(mut nodes, definitions: methods)
     },

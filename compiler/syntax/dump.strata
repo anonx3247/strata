@@ -20,6 +20,7 @@ use syntax.tree.{
   Expression,
   Pattern,
   Statement,
+  Target,
   Static,
   Bound,
   Dynamic,
@@ -48,6 +49,19 @@ use syntax.walk.{
   SelectArmNode,
   RaceArmNode,
   ClauseNode,
+  node_target,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ValueTargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  ArmGeneratorNode,
+  FieldPatternNode,
+  CalcStepNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  LawProofNode,
 }
 use syntax.number.nodes
 
@@ -109,6 +123,20 @@ pub fn definition_lines(
       SelectArmNode(_) => "SelectArm",
       RaceArmNode(_) => "RaceArm",
       ClauseNode(_) => "Contract",
+      StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } | ValueTargetNode(_) => match node_target(
+        node,
+      ) {
+        Some(target) => target_text(names, target),
+        None => "",
+      },
+      ArgumentNode(argument) => f"Argument {key_text(names, key: argument.parameter)}",
+      FieldValueNode(field) => f"FieldValue {key_text(names, key: field.field)}",
+      ArmGeneratorNode(_) => "ArmGenerator",
+      FieldPatternNode(field) => f"FieldPattern {key_text(names, key: field.field)}",
+      CalcStepNode(step) => f"CalcStep {key_text(names, key: step.relation)}",
+      ModelDeclarationNode(model) => f"ModelDeclaration {key_text(names, key: model.id)}",
+      ModelValueNode(model) => f"ModelValue {key_text(names, key: model.model)}",
+      LawProofNode(_) => "LawProof",
     }
     named := if index >= 0 && index < 4294967296 {
       match module.local_names.get(NodeKey { definition: definition.id, node: index }) {
@@ -148,6 +176,18 @@ fn key_text(names: Dict[Id, String], key: Id) -> String {
   names.get(key) or f"?{key.id}"
 }
 
+fn target_text(names: Dict[Id, String], target: Target) -> String {
+  match target {
+    Static { definition, written_as } => match written_as {
+      Some(written) => f"Static {key_text(names, key: definition)} written_as {key_text(names, key: written)}",
+      None => f"Static {key_text(names, key: definition)}",
+    },
+    Bound { type_parameter, method } => f"Bound #{type_parameter} {key_text(names, key: method)}",
+    Dynamic { method } => f"Dynamic {key_text(names, key: method)}",
+    Value { .. } => "Value",
+  }
+}
+
 pub fn expression_text(names: Dict[Id, String], expression: Expression) -> String {
   match expression.form {
     tree.Integer { value } => f"Integer {number_text(value)}",
@@ -161,16 +201,7 @@ pub fn expression_text(names: Dict[Id, String], expression: Expression) -> Strin
       for argument in arguments {
         mut parts.push(key_text(names, key: argument.parameter))
       }
-      called := match target {
-        Static { definition, written_as } => match written_as {
-          Some(written) => f"Static {key_text(names, key: definition)} written_as {key_text(names, key: written)}",
-          None => f"Static {key_text(names, key: definition)}",
-        },
-        Bound { type_parameter, method } => f"Bound #{type_parameter} {key_text(names, key: method)}",
-        Dynamic { method } => f"Dynamic {key_text(names, key: method)}",
-        Value { .. } => "Value",
-      }
-      f"Call {called} ({join(parts, separator: ", ")})"
+      f"Call {target_text(names, target)} ({join(parts, separator: ", ")})"
     },
     tree.Lambda { parameters, .. } => f"Lambda of {parameters.len()}",
     tree.Construct { named, .. } => f"Construct {key_text(names, key: named)}",

@@ -39,7 +39,15 @@ use syntax.tree.{
   TypeScript,
 }
 use syntax.program.{Package, PackageModule}
-use syntax.walk.{DefinitionNode, ParameterNode, TypeParameterNode, ClauseNode, size}
+use syntax.walk.{
+  DefinitionNode,
+  ParameterNode,
+  TypeParameterNode,
+  ClauseNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  size,
+}
 use print.layout.{
   Column,
   Document,
@@ -480,7 +488,7 @@ fn definition_form(
             ],
           ),
         )
-        next += expression_size(model_declaration.type_)
+        next += size(ModelDeclarationNode(model_declaration))
       }
       for clause in contracts {
         mut lines.push(clause_form(site: with_self(site), clause, start: next))
@@ -571,8 +579,9 @@ fn definition_form(
             ],
           ),
         )
-        next += expression_size(model_value.value)
+        next += size(ModelValueNode(model_value))
       }
+      next += laws.len()
       mut body_ordinal := ordinal
       for law_proof in laws {
         match law_proof.proof {

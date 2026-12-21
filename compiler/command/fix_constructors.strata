@@ -27,7 +27,15 @@ use syntax.tree.{
   Tuple,
   NodeKey,
 }
-use syntax.walk.{Node, ExpressionNode, DefinitionNode, map_children, size}
+use syntax.walk.{
+  Node,
+  ExpressionNode,
+  DefinitionNode,
+  ArgumentNode,
+  target_node,
+  map_children,
+  size,
+}
 use syntax.number.{nodes, parameter_indices}
 use syntax.program.{modules_of, Package, PackageModule}
 use storage.files.{SourcePackage, SourceModule}
@@ -387,16 +395,16 @@ fn replaced_in(node: Node, call, replacement: Expression) -> Node {
 
 /// The steps of a round whose calls end at the indices `ends`, in order.
 fn steps_of(call, replacement: Expression, made: Builder, ends: []usize) -> []Step {
-  arguments := match call.form {
-    Call { arguments, .. } => arguments,
-    _ => [],
+  (target, arguments) := match call.form {
+    Call { target, arguments } => (target, arguments),
+    _ => return [],
   }
   mut counts: Dict[Id, usize] = Dict {}
   for argument in arguments {
-    mut counts.insert(key: argument.parameter, value: size(ExpressionNode(argument.value)))
+    mut counts.insert(key: argument.parameter, value: size(ArgumentNode(argument)))
   }
   mut moves: []Move = []
-  mut from: usize = 0
+  mut from := size(target_node(target))
   for argument in arguments {
     count := counts.get(argument.parameter) or 0
     mut to: usize = 0

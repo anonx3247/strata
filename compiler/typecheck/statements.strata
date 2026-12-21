@@ -18,7 +18,6 @@ use syntax.tree.{
   For,
   Global,
   Hole,
-  Id,
   Lemma,
   Local,
   Pattern,
@@ -517,7 +516,7 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
       },
     },
     WrittenUnfold { functions } => {
-      mut keys: []Id = []
+      mut named: []Expression = []
       for function in functions {
         entry := match function.form {
           WrittenName { name } => find_global(mut state, name),
@@ -525,7 +524,9 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
         }
         match entry {
           Some(found) => if found.kind == FunctionEntry {
-            mut keys.push(found.key)
+            used := infer(mut state, written: function, expected: None)
+            close_unknowns(mut state, type_: used.type_)
+            mut named.push(used.expression)
           } else {
             report(mut state, position: function.position, message: "`unfold` names functions")
           },
@@ -536,7 +537,7 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
           ),
         }
       }
-      Unfold { functions: keys }
+      Unfold { functions: named }
     },
     WrittenWitness { value } => Witness {
       value: infer(mut state, written: value, expected: None).expression,
@@ -573,6 +574,7 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
           Some(by_) => Some(infer(mut state, written: by_, expected: None).expression),
           None => None,
         }
+        _ := count_node(mut state)
         mut stored_steps.push(CalcStep { relation, value, proof: stored_proof })
       }
       Calc { first: start.expression, steps: stored_steps }
@@ -634,10 +636,10 @@ pub fn bind_size(mut state: State, written: WrittenPattern) -> usize? {
       for field in fields {
         match field.pattern {
           Some(inner) => {
-            total += bind_size(mut state, written: inner)?
+            total += 1 + bind_size(mut state, written: inner)?
           },
           None => {
-            total += 1
+            total += 2
           },
         }
       }
@@ -770,8 +772,11 @@ pub fn assignment(
       }
     },
     WrittenBracket { base, items } => {
+      _ := count_node(mut state)
       subject := infer(mut state, written: base, expected: None)
+      _ := count_node(mut state)
       key := index_key(mut state, position: place.position, items)
+      _ := count_node(mut state)
       at := state.core.index_at
       element := operator_result(mut state, method: at, operands: [subject.type_, key.type_])
       given := match element {
@@ -781,6 +786,7 @@ pub fn assignment(
         },
         None => infer(mut state, written: value, expected: None),
       }
+      _ := count_node(mut state)
       method := state.core.index_set
       Evaluate {
         value: operator_call(

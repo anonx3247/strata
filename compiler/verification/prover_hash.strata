@@ -2,25 +2,25 @@
 
 /// The hash of the code hashes of the definitions of the other modules of `compiler/verification`.
 pub fn prover_hash() -> String {
-  "dccf5a101ee57896"
+  "18172fb5e2da813d"
 }
 
 /// The hash of the code hashes of the definitions of the modules of `compiler/verification` that state obligations: all but this one, `static`, `kernel` and `fuzz`.
 pub fn walker_hash() -> String {
-  "99322ba3e66615c3"
+  "fe6692626928fbc8"
 }
 
 /// The hash of the code hashes of the definitions of `verification.static`, the static rung.
 pub fn static_hash() -> String {
-  "a494990716cb4650"
+  "f37ffc32ad5d9b32"
 }
 
 /// The hash of the code hashes of the definitions of `verification.smt`, the solver's encoding.
 pub fn smt_hash() -> String {
-  "91580f6bd8223082"
+  "76a7017954f5bcc1"
 }
 
 /// The hash of the code hashes of the definitions of `verification.kernel` but `core_hash`: the trusted core and the translator.
 pub fn kernel_hash() -> String {
-  "2cfe86349c46faee"
+  "53eadce1087b3804"
 }

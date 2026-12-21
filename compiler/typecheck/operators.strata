@@ -14,7 +14,7 @@ use syntax.tree.{
 use syntax.written.WrittenArgument
 use typecheck.builtin_keys.OperatorMethod
 use typecheck.calls.coerce
-use typecheck.expressions.infer_all
+use typecheck.expressions.inferred_arguments
 use typecheck.meanings.{FunctionMeaning, function_meaning, name_of}
 use typecheck.methods.{ByContract, MethodChoice, is_plain_number, method_arguments}
 use typecheck.names.no_key
@@ -40,6 +40,7 @@ use typecheck.state.{
   DeferredOperator,
   State,
   Typed,
+  count_node,
   boolean,
   core_type,
   failed,
@@ -357,7 +358,8 @@ pub fn call_of(
 /// `Display.text(value)`: the type's impl of `Display`, or with none core's structural one, stored as the contract's own method.
 pub fn display(mut state: State, position: usize, arguments: []WrittenArgument) -> Typed {
   method := state.core.display_text
-  operands := infer_all(mut state, arguments)
+  _ := count_node(mut state)
+  operands := inferred_arguments(mut state, arguments)
   if operands.len() != 1 {
     return refuse(mut state, position, message: "`Display.text` takes one value")
   }

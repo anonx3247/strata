@@ -55,8 +55,23 @@ fn compiler_path(cap disk: Files, cap process: Process) -> String? {
 
 /// The hash of a package's name and file bytes, which names its entry.
 pub fn files_hash(store: Store, files: PackageFiles) -> []u8 {
+  hash_of_files(compiler: store.compiler, files)
+}
+
+/// The mark of a package loaded with no store: its files' hash and its dependencies' keys, for the build stamp (`backend.precompiled_key`), whose key names the compiler by its identity; None when a dependency has no mark.
+pub fn unstored_mark(files: PackageFiles, dependencies: []Package) -> StoreMark? {
+  hash := hash_of_files(compiler: [], files)
+  StoreMark {
+    files_hash: hash,
+    key: package_key(files_hash: hash, dependencies)?,
+    from_store: false,
+  }
+}
+
+/// The hash of `compiler`, a package's name and its file bytes.
+fn hash_of_files(compiler: []u8, files: PackageFiles) -> []u8 {
   mut hash := word_hash()
-  take_hash(mut hash, taken: store.compiler)
+  take_hash(mut hash, taken: compiler)
   hash_text(mut hash, text: files.name)
   for text in files.texts {
     hash_text(mut hash, text: text.file)

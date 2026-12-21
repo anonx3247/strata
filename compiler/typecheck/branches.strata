@@ -745,6 +745,7 @@ pub fn arm_generator(mut state: State, generator: WrittenArmGenerator) -> ArmGen
   source := infer(mut state, written: generator.iterable, expected: None)
   element := element_type(mut state, position: generator.iterable.position, iterable: source.type_)
   pattern := late_pattern(mut state, written: generator.pattern, type_: element, base, size)
+  _ := count_node(mut state)
   ArmGenerator { pattern, iterable: source.expression }
 }
 

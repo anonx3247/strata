@@ -1,0 +1,38 @@
+//! Each member of a sum held in place, used as a type of its own, takes the sum's layout: a record one member holds, found tagged on a later lowering attempt, changes the layout of the others too.
+
+use std.io.Console
+
+type Pair = { first: u64, second: u64 }
+
+contract Weighed {
+  fn weight(self) -> u64
+}
+
+impl Weighed for Pair {
+  fn weight(self) -> u64 {
+    self.first + self.second
+  }
+}
+
+type Bound =
+  | ContractBound { arguments: []u32 }
+  | ConditionBound { condition: Pair }
+  | PresentBound
+
+fn total(items: []Weighed) -> u64 {
+  mut sum: u64 = 0
+  for item in items {
+    sum += item.weight()
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  mut bounds: []ContractBound = []
+  mut bounds.push(ContractBound { arguments: [3, 4] })
+  mut presents: []PresentBound = []
+  mut presents.push(PresentBound)
+  condition := ConditionBound { condition: Pair { first: 1, second: 2 } }
+  console.print(f"{bounds.len()} {presents.len()} {bounds[0].arguments}")
+  console.print(f"{total(items: [condition.condition])}")
+}

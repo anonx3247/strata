@@ -44,6 +44,8 @@ use syntax.walk.{
   ExpressionNode,
   ParameterNode,
   TypeParameterNode,
+  ModelValueNode,
+  LawProofNode,
   children,
   size,
 }
@@ -376,6 +378,7 @@ fn add_interface(node: Node, mut nodes: []Node) {
         add_interface(node: child, mut nodes)
       }
     },
+    LawProofNode(_) => (),
     _ => {
       for child in children(node) {
         add_interface(node: child, mut nodes)
@@ -399,7 +402,7 @@ pub fn interface_children(_definition: Definition) -> []Node {
       Some(_) => without_last(all),
       None => all,
     },
-    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
       mut nodes: []Node = []
       for type_parameter in type_parameters {
         mut nodes.push(TypeParameterNode(type_parameter))
@@ -410,7 +413,10 @@ pub fn interface_children(_definition: Definition) -> []Node {
       }
       mut nodes.push(ExpressionNode(target))
       for model_value in models {
-        mut nodes.push(ExpressionNode(model_value.value))
+        mut nodes.push(ModelValueNode(model_value))
+      }
+      for law_proof in laws {
+        mut nodes.push(LawProofNode(law_proof))
       }
       for method in methods {
         mut nodes.push(DefinitionNode(method))
@@ -612,6 +618,7 @@ pub fn span(_node: Node) -> usize {
       }
       total
     },
+    LawProofNode(_) => 1,
     _ => size(_node),
   }
 }

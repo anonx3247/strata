@@ -100,10 +100,6 @@ use syntax.tree.{
   Ensures,
   Decreases,
   Modifies,
-  Static,
-  Bound,
-  Dynamic,
-  Value,
   Id,
   ModulePath,
   LiteralNumber,
@@ -143,6 +139,18 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ValueTargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  ArmGeneratorNode,
+  FieldPatternNode,
+  CalcStepNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  LawProofNode,
   ClauseNode,
 }
 use storage.nodes.push_interface_children
@@ -315,6 +323,52 @@ fn write_own(mut writer: Writer, node: Node) {
       put(mut writer, value: node_tag(node))
       put_flags(mut writer, flags: [arm.supervised_, arm.binding is Some(_)])
     },
+    StaticTargetNode { definition, written_as } => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: definition)
+      put_optional_key(mut writer, key: written_as)
+    },
+    BoundTargetNode { type_parameter, method } => {
+      put(mut writer, value: node_tag(node))
+      put(mut writer, value: type_parameter)
+      put_key(mut writer, key: method)
+    },
+    DynamicTargetNode { method } => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: method)
+    },
+    ValueTargetNode(_) => put(mut writer, value: node_tag(node)),
+    ArgumentNode(argument) => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: argument.parameter)
+    },
+    FieldValueNode(field_value) => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: field_value.field)
+    },
+    ArmGeneratorNode(_) => put(mut writer, value: node_tag(node)),
+    FieldPatternNode(field_pattern) => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: field_pattern.field)
+    },
+    CalcStepNode(step) => {
+      put(mut writer, value: node_tag(node))
+      put_flags(mut writer, flags: [step.proof is Some(_)])
+      put_key(mut writer, key: step.relation)
+    },
+    ModelDeclarationNode(model) => {
+      put(mut writer, value: node_tag(node))
+      put_id(mut writer, id: model.id)
+    },
+    ModelValueNode(model) => {
+      put(mut writer, value: node_tag(node))
+      put_key(mut writer, key: model.model)
+    },
+    LawProofNode(stated) => {
+      put(mut writer, value: node_tag(node))
+      put_flags(mut writer, flags: [stated.proof is Some(_)])
+      put_key(mut writer, key: stated.law_)
+    },
   }
 }
 
@@ -359,9 +413,6 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: type_parameters.len())
       put(mut writer, value: supercontracts.len())
       put(mut writer, value: models.len())
-      for model in models {
-        put_id(mut writer, id: model.id)
-      }
       put(mut writer, value: contracts.len())
       put(mut writer, value: laws.len())
       put(mut writer, value: methods.len())
@@ -371,14 +422,7 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
       put(mut writer, value: models.len())
-      for model in models {
-        put_key(mut writer, key: model.model)
-      }
       put(mut writer, value: laws.len())
-      for stated in laws {
-        put_key(mut writer, key: stated.law_)
-        put_bool(mut writer, value: stated.proof is Some(_))
-      }
       put_optional_key(mut writer, key: derived_)
       put_bool(mut writer, value: for_derives)
       put(mut writer, value: methods.len())
@@ -576,29 +620,9 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_key(mut writer, key)
     },
     SelfType => put_head(mut writer, tag, typed),
-    Call { target, arguments } => {
+    Call { arguments, .. } => {
       put_head(mut writer, tag, typed)
-      match target {
-        Static { definition, written_as } => {
-          put(mut writer, value: 0)
-          put_key(mut writer, key: definition)
-          put_optional_key(mut writer, key: written_as)
-        },
-        Bound { type_parameter, method } => {
-          put(mut writer, value: 1)
-          put(mut writer, value: type_parameter)
-          put_key(mut writer, key: method)
-        },
-        Dynamic { method } => {
-          put(mut writer, value: 2)
-          put_key(mut writer, key: method)
-        },
-        Value { .. } => put(mut writer, value: 3),
-      }
       put(mut writer, value: arguments.len())
-      for argument in arguments {
-        put_key(mut writer, key: argument.parameter)
-      }
     },
     Lambda { parameters, .. } => {
       put_head(mut writer, tag, typed)
@@ -611,9 +635,6 @@ fn write_expression(mut writer: Writer, expression: Expression) {
     RecordLiteral { base, fields } => {
       put_flagged_head(mut writer, tag, flags: [base is Some(_)], typed)
       put(mut writer, value: fields.len())
-      for field in fields {
-        put_key(mut writer, key: field.field)
-      }
     },
     RecordComprehension { .. } => put_head(mut writer, tag, typed),
     MemberConstruct { payload, .. } => put_flagged_head(
@@ -881,9 +902,6 @@ fn write_pattern(mut writer: Writer, pattern: Pattern) {
     RecordPattern { fields, rest } => {
       put_flagged_head(mut writer, tag, flags: [rest], typed)
       put(mut writer, value: fields.len())
-      for field in fields {
-        put_key(mut writer, key: field.field)
-      }
     },
     TuplePattern { elements } => {
       put_head(mut writer, tag, typed)
@@ -955,9 +973,6 @@ fn write_statement(mut writer: Writer, statement: Statement) {
     Unfold { functions } => {
       put(mut writer, value: tag)
       put(mut writer, value: functions.len())
-      for function in functions {
-        put_key(mut writer, key: function)
-      }
     },
     Witness { .. } => put(mut writer, value: tag),
     Assume { condition } => {
@@ -968,10 +983,6 @@ fn write_statement(mut writer: Writer, statement: Statement) {
     Calc { steps, .. } => {
       put(mut writer, value: tag)
       put(mut writer, value: steps.len())
-      for step in steps {
-        put_key(mut writer, key: step.relation)
-        put_bool(mut writer, value: step.proof is Some(_))
-      }
     },
     Decide { procedure } => {
       put(mut writer, value: tag)
@@ -1031,6 +1042,18 @@ pub fn node_tag(_node: Node) -> usize {
     },
     SelectArmNode(_) => 103,
     RaceArmNode(_) => 104,
+    StaticTargetNode { .. } => 106,
+    BoundTargetNode { .. } => 107,
+    DynamicTargetNode { .. } => 108,
+    ValueTargetNode(_) => 109,
+    ArgumentNode(_) => 110,
+    FieldValueNode(_) => 111,
+    ArmGeneratorNode(_) => 112,
+    FieldPatternNode(_) => 113,
+    CalcStepNode(_) => 114,
+    ModelDeclarationNode(_) => 115,
+    ModelValueNode(_) => 116,
+    LawProofNode(_) => 117,
   }
 }
 

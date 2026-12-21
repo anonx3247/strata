@@ -106,7 +106,9 @@ use syntax.walk.{
   ParameterNode,
   TypeParameterNode,
   ClauseNode,
+  ModelDeclarationNode,
   children,
+  expressions_under,
   size,
 }
 use stored.index.{
@@ -721,6 +723,7 @@ fn checked_conversion(
   e, given: Expression,
   range: (Int, Int),
 ) -> NamedTerm ! ProofError {
+  f.next += 1
   converted := value(mut t, mut f, e: given)!
   result := type_term(mut t, frame: f, type_: e.type_ or e)!
   info := type_info(mut t, frame: f, type_: e.type_)!
@@ -3538,6 +3541,7 @@ fn set_of_items(
     found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
   )!
   mut made := set_empty(mut t, f, type_)!
+  f.next += 1
   if elements.len() > 0 {
     same := same_of(mut t, carrier: item)!
     for element in elements {
@@ -3592,6 +3596,7 @@ fn dict_of_pairs(
     Applied { arguments, .. } => arguments,
     _ => [],
   }
+  f.next += 1
   if elements.len() > 0 {
     same := same_of(mut t, carrier: items[0])!
     for element in elements {
@@ -3644,6 +3649,7 @@ fn dict_call(
       return unsupported("a dict's items other than read by `all` or `any`")
     }
     f.dict_items = false
+    f.next += 1
     return value(mut t, mut f, e: arguments[0].value)
   }
   items := dict_types(mut t, f, e: arguments[0].value)!
@@ -3942,10 +3948,13 @@ fn is_tail_form(_expression: Expression) -> Bool {
   }
 }
 
+/// The values of a call's arguments. The frame moves past the nodes of the call's target and of its arguments.
 fn values(mut t: Translator, mut f: Frame, arguments: []Argument) -> []NamedTerm ! ProofError {
   mut translated: []NamedTerm = []
+  f.next += 1
   for argument in arguments {
     one := value(mut t, mut f, e: argument.value)!
+    f.next += 1
     mut translated.push(one)
   }
   translated
@@ -4140,6 +4149,7 @@ fn list_pop(
       mut names.push("_")
     }
   }
+  f.next += 1
   list := value(mut t, mut f, e: given)!
   reversed := call(function: "List.reverse", arguments: items + [list])
   made := MatchOn {
@@ -4186,6 +4196,7 @@ fn word_cast(
   } else {
     type_
   }
+  f.next += 1
   operand := value(mut t, mut f, e: given)!
   if is_integer(mut t, frame: f, type_: held) {
     return operand
@@ -4569,7 +4580,9 @@ fn list_call(
     }
     match (each, arguments[1].value.form) {
       (Some(hypothesis), Lambda { parameters, body }) => if parameters.len() == 1 {
+        f.next += 1
         _ := value(mut t, mut f, e: arguments[0].value)!
+        f.next += 1
         index := f.next + size(ParameterNode(parameters[0])).to_int() - 1
         name := parameter_name(frame: f, parameter: parameters[0], index)
         mut f.binders.insert(key: index, value: name)
@@ -4791,6 +4804,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           && type_term(mut t, frame: f, type_: e.type_ or e)! == Name("Integer")
           && type_term(mut t, frame: f, type_: arguments[0].value.type_ or arguments[0].value)!
             == Name("Integer") {
+          f.next += 1
           return value(mut t, mut f, e: arguments[0].value)
         }
         if qualified(t, key: definition) == "core:numbers.convert"
@@ -5075,6 +5089,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
               conversions_ready(mut t, constructor, read: false)!
               for field in given {
                 one := value(mut t, mut f, e: field.value)!
+                f.next += 1
                 wanted := field_name(t, field: field.field)
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
@@ -5110,6 +5125,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                 match written {
                   Some(one) => {
                     made := value(mut t, mut f, e: one)!
+                    f.next += 1
                     mut fields.push(made)
                   },
                   None => match field.default {
@@ -5132,6 +5148,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
             None => {
               for field in given {
                 one := value(mut t, mut f, e: field.value)!
+                f.next += 1
                 mut fields.push(one)
               }
             },
@@ -6224,13 +6241,8 @@ fn parts_changed_by(
   before: Int,
   mut found: []Changed,
 ) -> () ! ProofError {
-  for child in children(ExpressionNode(e)) {
-    match child {
-      ExpressionNode(part) => {
-        changed_by(mut t, f, e: part, before, mut found)!
-      },
-      _ => {},
-    }
+  for part in expressions_under(e) {
+    changed_by(mut t, f, e: part, before, mut found)!
   }
   ()
 }
@@ -6491,7 +6503,7 @@ fn effect_inside(
           at := f.next
           operands := values(mut t, mut f, arguments)!
           after := f.next
-          f.next = at
+          f.next = at + 1
           term := updated_root(
             mut t,
             mut f,
@@ -6519,7 +6531,7 @@ fn effect_inside(
         at := f.next
         operands := values(mut t, mut f, arguments)!
         after := f.next
-        f.next = at
+        f.next = at + 1
         added := if is_push(t, key: definition) {
           call(
             function:  "prepend",
@@ -7937,7 +7949,7 @@ fn mapped_list(
   }
   if each is Some(hypothesis) {
     _ := value(mut t, mut f, e: iterable)!
-    f.next += 1
+    f.next += 3
     return each_value(mut t, mut f, item: start + 3, hypothesis, element)
   }
   items := value(mut t, mut f, e: iterable)!
@@ -7947,7 +7959,7 @@ fn mapped_list(
   into_items := type_arguments(mut t, frame: f, type_)!
   domain := type_term(mut t, frame: f, type_: iterable.type_ or iterable)!
   result := type_term(mut t, frame: f, type_: type_ or iterable)!
-  f.next += 1
+  f.next += 3
   element_ := value(mut t, mut f, e: element)!
   taken := constructor_of(info: from, position: 1)!
   nothing := constructor_of(info: into, position: 0)!
@@ -8045,6 +8057,7 @@ fn shape_of(t: Translator, mut f: Frame, info: TypeInfo, pattern: Pattern) -> Sh
               }
             }
             bound_field(mut f, pattern: field.pattern, position, mut shape)!
+            f.next += 1
           }
         },
         TuplePattern { elements } => {
@@ -8073,6 +8086,7 @@ fn shape_of(t: Translator, mut f: Frame, info: TypeInfo, pattern: Pattern) -> Sh
           }
         }
         bound_field(mut f, pattern: field.pattern, position, mut shape)!
+        f.next += 1
       }
     },
     TuplePattern { elements } => {
@@ -8190,6 +8204,7 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
         RecordPattern { fields, .. } => {
           for field in fields {
             one := read_pattern(mut t, mut f, pattern: field.pattern)!
+            f.next += 1
             place := field_place(constructor, wanted: field_name(t, field: field.field))
             match place {
               Some(at) => {
@@ -8222,6 +8237,7 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
       mut parts: []Tested = [Anything for field in constructor.fields]
       for field in fields {
         one := read_pattern(mut t, mut f, pattern: field.pattern)!
+        f.next += 1
         place := field_place(constructor, wanted: field_name(t, field: field.field))
         match place {
           Some(at) => {
@@ -9626,7 +9642,7 @@ fn dictionary(
         frame.next += size(ExpressionNode(above)).to_int()
       }
       for declared in models {
-        frame.next += size(ExpressionNode(declared.type_)).to_int()
+        frame.next += size(ModelDeclarationNode(declared)).to_int()
       }
       for clause in contracts {
         frame.next += size(ClauseNode(clause)).to_int()
@@ -9954,7 +9970,11 @@ fn statement_inside(
     Unfold { functions } => {
       mut names: []String = []
       for function in functions {
-        name := function_added(mut t, key: function)!
+        key := match function.form {
+          Global { key } => key,
+          _ => return unsupported("an `unfold` of a value that is no function"),
+        }
+        name := function_added(mut t, key)!
         mut names.push(name)
       }
       Ok([kernel_steps.Unfold { functions: names }])
@@ -9998,6 +10018,7 @@ fn statement_inside(
           Some(written) => proof_steps(mut t, mut f, e: written)!,
           None => [],
         }
+        f.next += 1
         mut links.push(calc_link(is_equal: relation == "eq", value: next_value, proof))
       }
       Ok([kernel_steps.Calc { first: start, links }])

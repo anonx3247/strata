@@ -1,7 +1,7 @@
 //! The interval a refinement states of `it`: the conjuncts comparing `it` with an integer literal (SPEC.md 6.4). Fuzzing generates in it; layout holds a refined integer in the smallest width it needs.
 
 use syntax.tree.{Id, Expression, Integer, Small, It, Call, Static, And, Not, Or, Implies, Iff}
-use syntax.walk.{ExpressionNode, children}
+use syntax.walk.expressions_under
 
 /// The closed range an integer is generated in, and the numbers in it that are left out; an end left open is `None`.
 pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
@@ -129,15 +129,7 @@ pub fn has_alternatives(name: (Id) -> String, written: Expression) -> Bool {
     },
     _ => (),
   }
-  for child in children(ExpressionNode(written)) {
-    match child {
-      ExpressionNode(inner) => if has_alternatives(name, written: inner) {
-        return true
-      },
-      _ => (),
-    }
-  }
-  false
+  expressions_under(written).any(inner -> has_alternatives(name, written: inner))
 }
 
 /// The bounds of the conjuncts of a predicate with no alternatives.

@@ -938,7 +938,7 @@ pub fn lock_body_scan(node: walk.Node, inside_lambda: Bool, mut found: []String,
     },
     _ => (),
   }
-  for child in walk.children(node) {
+  for child in walk.inner_children(node) {
     lock_body_scan(node: child, inside_lambda: inner_lambda, mut found, mut calls)
   }
 }

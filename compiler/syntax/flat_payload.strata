@@ -13,6 +13,12 @@ use syntax.tree.{
   SelectArm,
   RaceArm,
   Clause,
+  Argument,
+  FieldValue,
+  FieldPattern,
+  ModelDeclaration,
+  ModelValue,
+  LawProof,
   Id,
   Module,
   Target,
@@ -65,6 +71,20 @@ use syntax.walk.{
   SelectArmNode,
   RaceArmNode,
   ClauseNode,
+  node_target,
+  target_node,
+  StaticTargetNode,
+  BoundTargetNode,
+  DynamicTargetNode,
+  ValueTargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  ArmGeneratorNode,
+  FieldPatternNode,
+  CalcStepNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  LawProofNode,
   without_places,
 }
 use syntax.flat.{FlatDefinition, flatten}
@@ -107,20 +127,29 @@ pub type PayloadReader = {
   /// Where the fixed fields go on once a field of variable size is read.
   resume: usize = 0,
   /// The member of the node's form its kind names, when the next sum read is the form.
-  form_place:          usize? = None,
-  pub definitions:     []Definition = [],
-  pub expressions:     []Expression = [],
-  pub patterns:        []Pattern = [],
-  pub statements:      []Statement = [],
-  pub parameters:      []Parameter = [],
-  pub type_parameters: []TypeParameter = [],
-  pub fields:          []Field = [],
-  pub arms:            []Arm = [],
-  pub select_arms:     []SelectArm = [],
-  pub race_arms:       []RaceArm = [],
-  pub clauses:         []Clause = [],
+  form_place:             usize? = None,
+  pub definitions:        []Definition = [],
+  pub expressions:        []Expression = [],
+  pub patterns:           []Pattern = [],
+  pub statements:         []Statement = [],
+  pub parameters:         []Parameter = [],
+  pub type_parameters:    []TypeParameter = [],
+  pub fields:             []Field = [],
+  pub arms:               []Arm = [],
+  pub select_arms:        []SelectArm = [],
+  pub race_arms:          []RaceArm = [],
+  pub clauses:            []Clause = [],
+  pub targets:            []Target = [],
+  pub arguments:          []Argument = [],
+  pub field_values:       []FieldValue = [],
+  pub arm_generators:     []ArmGenerator = [],
+  pub field_patterns:     []FieldPattern = [],
+  pub calc_steps:         []CalcStep = [],
+  pub model_declarations: []ModelDeclaration = [],
+  pub model_values:       []ModelValue = [],
+  pub law_proofs:         []LawProof = [],
   /// How many of each kind's children are taken, in the order of the lists above.
-  taken: []usize = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  taken: []usize = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 }
 
 /// A value of a node's fields written as words; a child node writes nothing.
@@ -339,6 +368,30 @@ pub fn put_node_payload(mut writer: PayloadWriter, node: Node) {
       writer.form_level = true
       clause.form.put_field(mut writer)
     },
+    StaticTargetNode { definition, written_as } => {
+      put_id(mut writer, key: definition)
+      written_as.put_field(mut writer)
+    },
+    BoundTargetNode { type_parameter, method } => {
+      type_parameter.put_field(mut writer)
+      put_id(mut writer, key: method)
+    },
+    DynamicTargetNode { method } => put_id(mut writer, key: method),
+    ValueTargetNode(_) => (),
+    ArgumentNode(argument) => put_id(mut writer, key: argument.parameter),
+    FieldValueNode(field_value) => put_id(mut writer, key: field_value.field),
+    ArmGeneratorNode(_) => (),
+    FieldPatternNode(field_pattern) => put_id(mut writer, key: field_pattern.field),
+    CalcStepNode(step) => {
+      put_id(mut writer, key: step.relation)
+      (step.proof is Some(_)).put_field(mut writer)
+    },
+    ModelDeclarationNode(model) => put_id(mut writer, key: model.id),
+    ModelValueNode(model) => put_id(mut writer, key: model.model),
+    LawProofNode(stated) => {
+      put_id(mut writer, key: stated.law_)
+      (stated.proof is Some(_)).put_field(mut writer)
+    },
   }
   close_node(mut writer)
 }
@@ -424,9 +477,7 @@ pub fn take_node_payload(
     has_condition := taken(mut reader)!
     has_generator := taken(mut reader)!
     generator: ArmGenerator? = if has_generator {
-      pattern := taken(mut reader)!
-      iterable := taken(mut reader)!
-      ArmGenerator { pattern, iterable }
+      Some(taken(mut reader)!)
     } else {
       None
     }
@@ -450,10 +501,77 @@ pub fn take_node_payload(
     body := taken(mut reader)!
     return RaceArmNode(RaceArm { supervised_, task, binding, body })
   }
+  if class == 11 {
+    return target_node(target: take_target(mut reader, place: kind - FIRST_TARGET_KIND)!)
+  }
+  if class == 12 {
+    parameter := taken(mut reader)!
+    value := taken(mut reader)!
+    return ArgumentNode(Argument { parameter, value })
+  }
+  if class == 13 {
+    field := taken(mut reader)!
+    value := taken(mut reader)!
+    return FieldValueNode(FieldValue { field, value })
+  }
+  if class == 14 {
+    pattern := taken(mut reader)!
+    iterable := taken(mut reader)!
+    return ArmGeneratorNode(ArmGenerator { pattern, iterable })
+  }
+  if class == 15 {
+    field := taken(mut reader)!
+    pattern := taken(mut reader)!
+    return FieldPatternNode(FieldPattern { field, pattern })
+  }
+  if class == 16 {
+    relation := taken(mut reader)!
+    has_proof := taken(mut reader)!
+    value := taken(mut reader)!
+    proof := optional_expression(mut reader, present: has_proof)!
+    return CalcStepNode(CalcStep { relation, value, proof })
+  }
+  if class == 17 {
+    id := taken(mut reader)!
+    model_type := taken(mut reader)!
+    return ModelDeclarationNode(ModelDeclaration { id, type_: model_type })
+  }
+  if class == 18 {
+    model := taken(mut reader)!
+    value := taken(mut reader)!
+    return ModelValueNode(ModelValue { model, value })
+  }
+  if class == 19 {
+    proven := taken(mut reader)!
+    has_proof := taken(mut reader)!
+    proof := optional_expression(mut reader, present: has_proof)!
+    return LawProofNode(LawProof { law_: proven, proof })
+  }
   assumed_ := taken(mut reader)!
   reader.form_place = Some(usize(kind - first_kind_of(class: 10)))
   form: ClauseForm = taken(mut reader)!
   ClauseNode(Clause { assumed_, form })
+}
+
+/// A call target of member `place` read back from its words and its children.
+fn take_target(mut reader: PayloadReader, place: u64) -> Target ! TreeDecodeError {
+  if place == 0 {
+    definition := taken(mut reader)!
+    written_as := taken(mut reader)!
+    return Static { definition, written_as }
+  }
+  if place == 1 {
+    type_parameter := take_word(mut reader)!
+    method := taken(mut reader)!
+    return Bound { type_parameter: node_index(Int(type_parameter)), method }
+  }
+  if place == 2 {
+    return Dynamic { method: taken(mut reader)! }
+  }
+  if place == 3 {
+    return Value { function: taken(mut reader)! }
+  }
+  UnknownPlace
 }
 
 /// Writes a statement's own fields: its kind names its member.
@@ -474,7 +592,7 @@ fn put_statement(mut writer: PayloadWriter, statement: Statement) {
       laws.len().put_field(mut writer)
       once_.put_field(mut writer)
     },
-    Unfold { functions } => functions.put_field(mut writer),
+    Unfold { functions } => functions.len().put_field(mut writer),
     Assume { condition } => (condition is Some(_)).put_field(mut writer),
     Calc { steps, .. } => steps.put_field(mut writer),
     Decide { procedure } => procedure.put_field(mut writer),
@@ -535,8 +653,8 @@ fn take_statement(mut reader: PayloadReader, place: u64) -> Statement ! TreeDeco
     return Fact { law_: taken(mut reader)! }
   }
   if place == 9 {
-    functions := taken(mut reader)!
-    return Unfold { functions }
+    function_count := taken(mut reader)!
+    return Unfold { functions: expressions(mut reader, count: function_count)! }
   }
   if place == 10 {
     return Witness { value: taken(mut reader)! }
@@ -553,7 +671,7 @@ fn take_statement(mut reader: PayloadReader, place: u64) -> Statement ! TreeDeco
   }
   if place == 13 {
     first := taken(mut reader)!
-    steps: []CalcStep = taken(mut reader)!
+    steps := taken(mut reader)!
     return Calc { first, steps }
   }
   if place == 14 {
@@ -604,6 +722,20 @@ pub fn give_child(mut reader: PayloadReader, child: Node) {
     SelectArmNode(item) => mut reader.select_arms.push(item),
     RaceArmNode(item) => mut reader.race_arms.push(item),
     ClauseNode(item) => mut reader.clauses.push(item),
+    StaticTargetNode { .. } | BoundTargetNode { .. } | DynamicTargetNode { .. } | ValueTargetNode(_) => match node_target(
+      child,
+    ) {
+      Some(item) => mut reader.targets.push(item),
+      None => (),
+    },
+    ArgumentNode(item) => mut reader.arguments.push(item),
+    FieldValueNode(item) => mut reader.field_values.push(item),
+    ArmGeneratorNode(item) => mut reader.arm_generators.push(item),
+    FieldPatternNode(item) => mut reader.field_patterns.push(item),
+    CalcStepNode(item) => mut reader.calc_steps.push(item),
+    ModelDeclarationNode(item) => mut reader.model_declarations.push(item),
+    ModelValueNode(item) => mut reader.model_values.push(item),
+    LawProofNode(item) => mut reader.law_proofs.push(item),
   }
 }
 
@@ -620,7 +752,7 @@ pub fn children_in_field_order(mut reader: PayloadReader, kind: u64) {
 let SCOPE_KIND: u64 = 39
 
 /// The kind of node (`syntax.walk.kind`) of a `NodeKind`'s number: the kinds of each node come in its order.
-pub fn node_class(kind: u64) -> Int where 0 <= it <= 10 {
+pub fn node_class(kind: u64) -> Int where 0 <= it <= 19 {
   if kind < 10 {
     0
   } else if kind < 60 {
@@ -631,9 +763,27 @@ pub fn node_class(kind: u64) -> Int where 0 <= it <= 10 {
     3
   } else if kind < 91 {
     Int(kind) - 81
-  } else {
+  } else if kind < FIRST_TARGET_KIND {
     10
+  } else if kind < 99 {
+    11
+  } else if kind < 107 {
+    Int(kind) - 87
+  } else {
+    19
   }
+}
+
+/// `StaticKind`'s number, the first of the call targets'.
+let FIRST_TARGET_KIND: u64 = 95
+
+/// The kind of node a law proof is (`syntax.walk.kind`).
+let LAW_PROOF_CLASS: Int = 19
+
+/// Whether a node of kind number `kind` holds bodies, which are numbered after it (SPEC.md 3.1): a definition's own, or an impl's proof of a law.
+fn holds_bodies(kind: u64) -> Bool {
+  class := node_class(kind)
+  class == 0 || class == LAW_PROOF_CLASS
 }
 
 /// The next child of a kind: `kind` is its list's place in `taken`.
@@ -762,6 +912,105 @@ impl FlatDecode for Clause {
   fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
     items := reader.clauses
     next_child(items, mut reader, kind: 10)
+  }
+}
+
+impl FlatEncode for Target {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Target {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.targets
+    next_child(items, mut reader, kind: 11)
+  }
+}
+
+impl FlatEncode for Argument {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Argument {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.arguments
+    next_child(items, mut reader, kind: 12)
+  }
+}
+
+impl FlatEncode for FieldValue {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for FieldValue {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.field_values
+    next_child(items, mut reader, kind: 13)
+  }
+}
+
+impl FlatEncode for ArmGenerator {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for ArmGenerator {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.arm_generators
+    next_child(items, mut reader, kind: 14)
+  }
+}
+
+impl FlatEncode for FieldPattern {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for FieldPattern {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.field_patterns
+    next_child(items, mut reader, kind: 15)
+  }
+}
+
+impl FlatEncode for CalcStep {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for CalcStep {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.calc_steps
+    next_child(items, mut reader, kind: 16)
+  }
+}
+
+impl FlatEncode for ModelDeclaration {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for ModelDeclaration {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.model_declarations
+    next_child(items, mut reader, kind: 17)
+  }
+}
+
+impl FlatEncode for ModelValue {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for ModelValue {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.model_values
+    next_child(items, mut reader, kind: 18)
+  }
+}
+
+impl FlatEncode for LawProof {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for LawProof {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.law_proofs
+    next_child(items, mut reader, kind: 19)
   }
 }
 
@@ -988,7 +1237,7 @@ derived impl[T: Sum] FlatEncode for T {
           },
           BuiltinKind => self.put_field(mut writer),
           AtomKind => (),
-          WrapperKind => (),
+          WrapperKind { .. } => (),
         }
       } for (i, m) in T.members.enumerate(),
     }
@@ -1009,7 +1258,7 @@ derived impl[T: Sum] FlatDecode for T {
     match place {
       i => match m.kind {
         AtomKind => m,
-        WrapperKind => m(FlatDecode.take_field(mut reader)!),
+        WrapperKind { .. } => m(FlatDecode.take_field(mut reader)!),
         RecordKind { fields } => m { f: FlatDecode.take_field(mut reader)! for f in fields },
         BuiltinKind => FlatDecode.take_field(mut reader)!,
       } for (i, m) in T.members.enumerate(),
@@ -1018,56 +1267,7 @@ derived impl[T: Sum] FlatDecode for T {
   }
 }
 
-/// A call's target: a sum of members with fields, so a field of variable size, written by hand since a generic sum is written in place (its form's, or an atom's one word).
-impl FlatEncode for Target {
-  fn put_field(self, mut writer: PayloadWriter) {
-    open_field(mut writer)
-    match self {
-      Static { definition, written_as } => {
-        put_word(mut writer, word: 0)
-        put_id(mut writer, key: definition)
-        written_as.put_field(mut writer)
-      },
-      Bound { type_parameter, method } => {
-        put_word(mut writer, word: 1)
-        type_parameter.put_field(mut writer)
-        put_id(mut writer, key: method)
-      },
-      Dynamic { method } => {
-        put_word(mut writer, word: 2)
-        put_id(mut writer, key: method)
-      },
-      Value { .. } => put_word(mut writer, word: 3),
-    }
-    close_field(mut writer)
-  }
-}
-
-impl FlatDecode for Target {
-  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
-    open_read(mut reader)!
-    place := take_word(mut reader)!
-    target: Target = if place == 0 {
-      definition := taken(mut reader)!
-      written_as := taken(mut reader)!
-      Static { definition, written_as }
-    } else if place == 1 {
-      type_parameter := take_word(mut reader)!
-      method := taken(mut reader)!
-      Bound { type_parameter: node_index(Int(type_parameter)), method }
-    } else if place == 2 {
-      Dynamic { method: taken(mut reader)! }
-    } else if place == 3 {
-      Value { function: taken(mut reader)! }
-    } else {
-      return Err(UnknownPlace)
-    }
-    close_read(mut reader)
-    Ok(target)
-  }
-}
-
-/// A literal number: a field of variable size, written by hand as `Target` is.
+/// A literal number: a field of variable size, written by hand since a generic sum is written in place (its form's, or an atom's one word).
 impl FlatEncode for LiteralNumber {
   fn put_field(self, mut writer: PayloadWriter) {
     open_field(mut writer)
@@ -1116,7 +1316,7 @@ derived impl[T: Sum] Numbered for T {
     match usize(_number) {
       i => match m.kind {
         AtomKind => m,
-        WrapperKind => return Err(UnknownPlace),
+        WrapperKind { .. } => return Err(UnknownPlace),
         RecordKind { .. } => return Err(UnknownPlace),
         BuiltinKind => return Err(UnknownPlace),
       } for (i, m) in T.members.enumerate(),
@@ -1144,12 +1344,12 @@ pub fn with_payloads(flat: FlatDefinition, mut writer: PayloadWriter) -> FlatDef
   }
 }
 
-/// The definition a flat form with payload columns holds, its boxes built again bottom-up into `nodes`; `types` are its module's types by place. Every node but the definitions comes first, in index order; then the definitions, each after its bodies, which elaboration leaves out of its children (`syntax.flat.flatten`).
+/// The definition a flat form with payload columns holds, its boxes built again bottom-up into `nodes`; `types` are its module's types by place. Every node that holds no bodies comes first, in index order; then those that do, the definitions and the law proofs, each after its bodies (`syntax.flat.flatten`).
 pub fn unflattened(flat: FlatDefinition, types: []Expression) -> FlatDefinition ! TreeDecodeError {
   count := flat.parents.len()
   mut built: []Node = list_with_room(room: count)
   for at in 0..count {
-    if node_class(kind: flat.kinds[at].atom_number()) == 0 {
+    if holds_bodies(kind: flat.kinds[at].atom_number()) {
       mut built.push(DefinitionNode(EMPTY_DEFINITION))
       continue
     }
@@ -1157,7 +1357,7 @@ pub fn unflattened(flat: FlatDefinition, types: []Expression) -> FlatDefinition 
     mut built.push(node)
   }
   for at in 0..count {
-    if node_class(kind: flat.kinds[at].atom_number()) == 0 {
+    if holds_bodies(kind: flat.kinds[at].atom_number()) {
       mut bodies: []usize = []
       for root in at + 1..count {
         if usize(flat.parents[root]) == at + 1 && !is_child(flat, parent: at, child: root) {
@@ -1181,7 +1381,7 @@ fn is_child(flat: FlatDefinition, parent, child: usize) -> Bool {
   false
 }
 
-/// Node `at` built from its words and its children's boxes in `built`, then the bodies' roots for a definition's own node.
+/// Node `at` built from its words and its children's boxes in `built`, then the bodies' roots for a node that holds bodies.
 fn rebuilt_node(
   flat: FlatDefinition,
   types: []Expression,
@@ -1208,7 +1408,7 @@ fn rebuilt_node(
   take_node_payload(mut reader, kind, types, placed: type_place(flat, node: at))
 }
 
-/// What stands for a definition's own node until it is built.
+/// What stands for a node that holds bodies until it is built.
 let EMPTY_DEFINITION: Definition = Definition {
   id: Id { module_id: 0, id: 0 },
   public: false,

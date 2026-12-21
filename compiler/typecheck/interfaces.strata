@@ -2059,6 +2059,7 @@ fn contract_definition(
         )
         key := draw_id(mut state, name: model.name)
         typed := type_node(mut state, written: model.type_)
+        _ := count_node(mut state)
         mut stored_models.push(ModelDeclaration { id: key, type_: typed.expression })
         mut meant_models.push(ModelMeaning { name: model.name, key, type_: typed.type_ })
       }
@@ -2405,6 +2406,7 @@ fn model_values(
         state.self_as_it = false
         state.it_type = None
         state.in_clause = false
+        _ := count_node(mut state)
         mut stored.push(ModelValue { model: each.key, value })
       }
     }
@@ -2481,6 +2483,7 @@ fn law_proofs(
       None => (),
     }
     state.locals = locals
+    _ := count_node(mut state)
     mut stored.push(LawProof { law_: key, proof: None })
   }
   stored

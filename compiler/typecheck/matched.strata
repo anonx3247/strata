@@ -74,6 +74,7 @@ use typecheck.questions.{
 }
 use typecheck.relations.{fresh_types, head, head_form, tried_unify}
 use typecheck.state.{
+  count_node,
   State,
   Typed,
   Variable,
@@ -418,6 +419,7 @@ pub fn pattern_node(
                 expected: field.type_,
               ),
             }
+            _ := count_node(mut state)
             mut stored.push(FieldPattern { field: field.key, pattern: inner.pattern })
             mut shapes.push(ShapeField { name: field.name, shape: inner.shape })
             mut given.push(field.name)

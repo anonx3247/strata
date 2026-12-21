@@ -1,10 +1,10 @@
 //! The members of private sums that nothing uses (R4, SPEC.md 6.1).
 
-use syntax.number.nodes_at
+use syntax.flat.FlatDefinition
 use syntax.program.Package
 use syntax.tree
 use syntax.tree.{Construct, Definition, Global, Id, NamedPattern, TypeDefinition}
-use syntax.walk.{ExpressionNode, PatternNode}
+use syntax.walk.{DefinitionNode, ExpressionNode, Node, PatternNode, push_inner_children}
 
 /// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
 /// in the package uses, one line each, `module: `Blue`, a member of `Colour`,
@@ -22,23 +22,51 @@ pub fn unused_members(stored: Package) -> []String {
   if unused.len() == 0 {
     return []
   }
+  declared := unused
+  mut given_types: Set[Id] = Set {}
+  mut made_names: Set[String] = Set {}
   for module in stored.modules {
     for (place, definition) in module.module.definitions.enumerate() {
       if unused.len() == 0 {
         return []
       }
-      for node in nodes_at(flats: module.flats, place, definition) {
+      for node in uses_in(flats: module.flats, place, definition) {
         match node {
           ExpressionNode(expression) => match expression.form {
             Global { key } => mut unused.remove(key),
-            Construct { named, .. } => mut unused.remove(named),
+            Construct { named, .. } => {
+              mut unused.remove(named)
+              made_used(names: module.module.names, declared, named, mut made_names)
+            },
+            tree.TypeApplication { arguments, .. } => {
+              for argument in arguments {
+                match argument.form {
+                  Global { key } => mut given_types.insert(key),
+                  _ => (),
+                }
+              }
+            },
             _ => (),
           },
           PatternNode(pattern) => match pattern.form {
-            NamedPattern { named, .. } => mut unused.remove(named),
+            NamedPattern { named, .. } => {
+              mut unused.remove(named)
+              made_used(names: module.module.names, declared, named, mut made_names)
+            },
             _ => (),
           },
           _ => (),
+        }
+      }
+    }
+  }
+  for module in stored.modules {
+    for definition in module.module.definitions {
+      if given_types.contains(definition.id) {
+        for id in private_members(definition) {
+          if made_names.contains(module.module.names.get(id) or "") {
+            mut unused.remove(id)
+          }
         }
       }
     }
@@ -59,6 +87,16 @@ pub fn unused_members(stored: Package) -> []String {
     }
   }
   lines
+}
+
+/// Adds the name of `named` to `made_names` when it is no member a sum of the package declares: a made member, such as `View[T]`'s, which a type function built from a sum's members.
+fn made_used(names: Dict[Id, String], declared: Set[Id], named: Id, mut made_names: Set[String]) {
+  if !declared.contains(named) {
+    match names.get(named) {
+      Some(name) => mut made_names.insert(name),
+      None => (),
+    }
+  }
 }
 
 /// The types and atoms a private sum declares: none for any other definition.
@@ -82,5 +120,22 @@ fn private_members(definition: Definition) -> []Id {
       _ => [],
     },
     _ => [],
+  }
+}
+
+/// The nodes of a definition that can use a member: its flat form's nodes when it has one, else its expressions, patterns, statements and the like, holders left out (`push_inner_children`).
+fn uses_in(flats: []FlatDefinition, place: usize, definition: Definition) -> []Node {
+  match flats.get(place) {
+    Some(flat) => flat.nodes,
+    None => {
+      mut found := [DefinitionNode(definition)]
+      mut at: usize = 0
+      while at < found.len() {
+        node := found.item(at)
+        at += 1
+        push_inner_children(node, into: mut found)
+      }
+      found
+    },
   }
 }

@@ -1,0 +1,154 @@
+//! A number taken back: a call's target counted ahead of its receiver (SPEC.md 3.1), when the call turns out to need none there, and the nodes made after it moved down by one.
+
+use syntax.tree.{
+  Arm,
+  Clause,
+  Definition,
+  Expression,
+  Field,
+  KnownType,
+  Local,
+  NodeIndex,
+  NodeKey,
+  Parameter,
+  Pattern,
+  RaceArm,
+  SelectArm,
+  Statement,
+  Target,
+  TypeParameter,
+  node_index,
+}
+use syntax.walk.{
+  Rewrite,
+  map_arm,
+  map_clause,
+  map_definition,
+  map_expression,
+  map_field,
+  map_parameter,
+  map_pattern,
+  map_race_arm,
+  map_select_arm,
+  map_statement,
+  map_target,
+  map_type_parameter,
+}
+use typecheck.state.{DeferredOperator, OpenNode, State, Typed}
+
+/// The numbers after `taken` moved down by one.
+type TakenBack = { taken: usize }
+
+impl TakenBack {
+  /// A node's number once `taken` is given back.
+  fn place(self, _node: usize) -> usize {
+    if _node > self.taken {
+      _node - 1
+    } else {
+      _node
+    }
+  }
+  /// `place` of a node index.
+  fn index(self, _node: NodeIndex) -> NodeIndex {
+    node_index(self.place(_node).to_int())
+  }
+  /// A node's type, the nodes it names at their new numbers.
+  fn typed(self, _type: Expression?) -> Expression? {
+    written := _type?
+    self.expression(written)
+  }
+}
+
+impl Rewrite for TakenBack {
+  fn expression(self, _expression: Expression) -> Expression {
+    below := map_expression(expression: _expression, change: self)
+    form := match below.form {
+      Local { binder } => Local { binder: self.index(binder) },
+      KnownType { binder } => KnownType { binder: self.index(binder) },
+      _ => below.form,
+    }
+    Expression { type_: self.typed(below.type_), form }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    below := map_pattern(pattern: _pattern, change: self)
+    Pattern { type_: self.typed(below.type_), form: below.form }
+  }
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
+  }
+  fn target(self, _target: Target) -> Target {
+    map_target(target: _target, change: self)
+  }
+}
+
+/// Gives back the number `taken`, counted for a target that `made`, the nodes made since, does not get: those nodes, and what the definition keeps by their numbers, move down by one.
+pub fn taken_back(mut state: State, taken: usize, made: Typed) -> Typed {
+  if state.scratch || state.signatures_only {
+    return made
+  }
+  moving := TakenBack { taken }
+  for at in 0..state.open_nodes.len() {
+    open := state.open_nodes[at]
+    state.open_nodes[at] = OpenNode { ...open, node: moving.place(open.node) }
+  }
+  for at in 0..state.later_types.len() {
+    later := state.later_types[at]
+    state.later_types[at] = OpenNode { ...later, node: moving.place(later.node) }
+  }
+  for at in 0..state.deferred.len() {
+    deferred := state.deferred[at]
+    state.deferred[at] = DeferredOperator { ...deferred, node: moving.place(deferred.node) }
+  }
+  definition := state.definition
+  for node in taken + 1..state.next_node {
+    key := NodeKey { definition, node: node_index(node.to_int()) }
+    moved_key := NodeKey { definition, node: node_index((node - 1).to_int()) }
+    match state.local_names.get(key) {
+      Some(name) => {
+        mut state.local_names.remove(key)
+        mut state.local_names.insert(key: moved_key, value: name)
+      },
+      None => (),
+    }
+    match state.docs.get(key) {
+      Some(lines) => {
+        mut state.docs.remove(key)
+        mut state.docs.insert(key: moved_key, value: lines)
+      },
+      None => (),
+    }
+    match state.comments.get(key) {
+      Some(lines) => {
+        mut state.comments.remove(key)
+        mut state.comments.insert(key: moved_key, value: lines)
+      },
+      None => (),
+    }
+  }
+  state.next_node -= 1
+  Typed { expression: moving.expression(made.expression), type_: made.type_ }
+}

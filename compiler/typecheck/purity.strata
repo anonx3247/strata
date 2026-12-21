@@ -272,7 +272,7 @@ fn waits_by_itself(node: Node) -> Bool {
     },
     _ => (),
   }
-  walk.children(node).any(child -> waits_by_itself(node: child))
+  walk.inner_children(node).any(child -> waits_by_itself(node: child))
 }
 
 /// A method by its contract and its name: a contract's own, or an impl's.
@@ -386,7 +386,7 @@ fn scan(node: Node, mut calls: []Id, mut impure: Bool) {
     },
     _ => (),
   }
-  for child in walk.children(node) {
+  for child in walk.inner_children(node) {
     scan(node: child, mut calls, mut impure)
   }
 }

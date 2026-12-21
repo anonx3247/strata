@@ -7,7 +7,17 @@ use std.fs.Files
 use std.process.Process
 use syntax.tree.{Id, NodeKey, Definition, Expression, Hole, Conflict, Binding, Bind}
 use syntax.program.{Package, PackageModule}
-use syntax.walk.{Node, children, size, ExpressionNode, PatternNode, StatementNode, ParameterNode}
+use syntax.walk.{
+  Node,
+  children,
+  size,
+  ExpressionNode,
+  PatternNode,
+  StatementNode,
+  ParameterNode,
+  FieldPatternNode,
+  ArmGeneratorNode,
+}
 use syntax.number.nodes
 use stored.layout.{interfaces, function_layouts}
 use syntax.dump.type_text
@@ -62,12 +72,18 @@ fn binders_of(node: Node, first: usize, mut found: []Binder) {
       mut next := first
       for child in children(node) {
         match child {
-          PatternNode(_) => binders_of(node: child, first: next, mut found),
+          PatternNode(_) | FieldPatternNode(_) => binders_of(node: child, first: next, mut found),
           _ => (),
         }
         next += size(child)
       }
     },
+    FieldPatternNode(field) => binders_of(node: PatternNode(field.pattern), first, mut found),
+    ArmGeneratorNode(generator) => binders_of(
+      node: PatternNode(generator.pattern),
+      first,
+      mut found,
+    ),
     StatementNode(statement) => match statement {
       Bind { pattern, .. } => binders_of(node: PatternNode(pattern), first, mut found),
       _ => (),
@@ -80,7 +96,7 @@ fn binders_of(node: Node, first: usize, mut found: []Binder) {
 /// it, and adds each hole under it with the binders in scope there. A
 /// child sees the binders of the children before it: a block's later
 /// statements see a `Bind`'s names, an arm's value its pattern's, a
-/// lambda's body its parameters, a `for`'s body its pattern's.
+/// lambda's body its parameters, a `for`'s body its pattern's, an arm its generator's.
 fn walk_scope(node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
   match node {
     ExpressionNode(expression) => match expression.form {

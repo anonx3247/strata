@@ -2,6 +2,7 @@
 
 use syntax.tree.{
   Id,
+  FieldValue,
   Expression,
   Integer,
   Decimal,
@@ -57,7 +58,16 @@ use syntax.tree.{
   NamedPattern,
   Arm,
 }
-use syntax.walk.{PatternNode, StatementNode, ArmNode, ParameterNode, size}
+use syntax.walk.{
+  PatternNode,
+  StatementNode,
+  ArmNode,
+  ParameterNode,
+  target_node,
+  ArgumentNode,
+  FieldValueNode,
+  size,
+}
 use print.settings.{
   key_path,
   Site,
@@ -299,16 +309,30 @@ fn infix(symbol: String, level: Int) -> OperatorSign? {
 }
 
 /// The values of a call's arguments, placed.
-fn argument_values(target: Target, arguments: []Argument, start: usize) -> []Placed {
-  mut values: []Expression = []
+pub fn argument_values(target: Target, arguments: []Argument, start: usize) -> []Placed {
+  mut values: []Placed = []
+  mut next := arguments_start(target, start)
   for argument in arguments {
-    mut values.push(argument.value)
+    mut values.push(placed(written: argument.value, start: next))
+    next += size(ArgumentNode(argument))
   }
-  first := match target {
-    Value { function } => start + expression_size(function),
-    _ => start,
+  values
+}
+
+/// The index of the first node of a call's arguments: the one after its target's nodes, the call's first node being `start`.
+fn arguments_start(target: Target, start: usize) -> usize {
+  start + size(target_node(target))
+}
+
+/// The values of a record literal's fields, placed, its first field's first node being `start`.
+fn field_values(fields: []FieldValue, start: usize) -> []Placed {
+  mut values: []Placed = []
+  mut next := start
+  for field in fields {
+    mut values.push(placed(written: field.value, start: next))
+    next += size(FieldValueNode(field))
   }
-  placed_in_order(items: values, start: first)
+  values
 }
 
 /// Expressions that follow one another, each placed after the one before.
@@ -463,10 +487,7 @@ pub fn named_arguments(
     Some(key) => signature_of(site, key),
     None => None,
   }
-  mut next := match target {
-    Value { function } => start + expression_size(function),
-    _ => start,
-  }
+  mut next := arguments_start(target, start)
   mut named: []NamedArgument = []
   mut position: usize = 0
   mut in_result: []usize = []
@@ -505,7 +526,7 @@ pub fn named_arguments(
       settled_by_result: open.all(index -> in_result.contains(index)),
       open_in_parameters: open.any(index -> in_parameters.contains(index)),
     })
-    next += expression_size(argument.value)
+    next += size(ArgumentNode(argument))
     position += 1
   }
   named
@@ -800,7 +821,7 @@ pub fn read_range(site: Site, part: Placed) -> Reading? {
         if base is Some(_) {
           return None
         }
-        bounds := placed_in_order(items: [field.value for field in fields], start: part.start)
+        bounds := field_values(fields, start: part.start)
         match (bounds.get(0), bounds.get(1)) {
           (Some(left), Some(right)) => if is_core(site, key: named, name: "Range") {
             Infix { symbol: "..", level: 11, left, right }
@@ -880,10 +901,8 @@ pub fn read_formatted(site: Site, part: Placed) -> Reading? {
               || arguments.len() != 1 {
               return None
             }
-            match arguments.get(0) {
-              Some(argument) => mut pieces.push(
-                ValuePiece(placed(written: argument.value, start: element.start)),
-              ),
+            match argument_values(target, arguments, start: element.start).get(0) {
+              Some(value) => mut pieces.push(ValuePiece(value)),
               None => return None,
             }
             after_text = false
@@ -905,10 +924,7 @@ fn core_call_argument(site: Site, part: Placed, name: String) -> Placed? {
         if written_as != None || !is_core(site, key: definition, name) || arguments.len() != 1 {
           return None
         }
-        match arguments.get(0) {
-          Some(argument) => placed(written: argument.value, start: part.start),
-          None => None,
-        }
+        argument_values(target, arguments, start: part.start).get(0)
       },
       _ => None,
     },

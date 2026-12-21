@@ -41,6 +41,7 @@ use syntax.written.{
   WrittenName,
   WrittenSelfType,
 }
+use typecheck.numbering.taken_back
 use typecheck.expressions.{check, infer, local_value}
 use typecheck.following.{PendingOwned, PendingSend}
 use typecheck.given_up.{after_call, lent_inner, moved, owned_copied, owned_lent, owned_lent_value}
@@ -99,6 +100,7 @@ use typecheck.records.{member_construct, member_expected}
 use typecheck.relations.{fresh_types, head, head_form, tried_unify, would_fit}
 use typecheck.rewritten.is_positional
 use typecheck.state.{
+  count_node,
   Obligation,
   State,
   Typed,
@@ -127,7 +129,13 @@ use typecheck.type_forms.{
   named_type,
   type_for,
 }
-use typecheck.values.{bound_law, distinct_underlying, global_value, member_arguments}
+use typecheck.values.{
+  bound_law,
+  distinct_underlying,
+  global_or_made,
+  global_value,
+  member_arguments,
+}
 use typecheck.written_types.{annotation_type, core_entry, generics_of, module_written}
 
 /// A written call: what it calls is settled here, by names first and then by
@@ -160,7 +168,7 @@ pub fn apply(
         },
         None => (),
       }
-      match find_global(mut state, name) {
+      match global_or_made(mut state, position, name, expected) {
         Some(entry) => apply_entry(mut state, position, entry, arguments, call_mark, expected),
         None => match bound_law(mut state, name, only: None) {
           Some(stated) => apply_entry(
@@ -289,8 +297,9 @@ pub fn apply(
         },
         _ => (),
       }
+      target := count_node(mut state)
       receiver := infer(mut state, written: base, expected: None)
-      method_call(mut state, position, receiver, name, only: None, call_mark, arguments)
+      method_call(mut state, position, receiver, name, only: None, call_mark, arguments, target)
     },
     WrittenBracket { base, items } => {
       match written_function(mut state, written: base) {
@@ -456,7 +465,9 @@ pub fn call_value(
 /// A call of a function whose signature is known. `receiver` is the first
 /// argument when it was elaborated already (a method's `self`), with
 /// `call_mark` the mark written before the call. The arguments are stored by
-/// parameter, in parameter order.
+/// parameter, in parameter order. With `target_counted`, the target's number
+/// was counted before the receiver was made; `inferred`, the arguments made
+/// ahead, come each with its argument's number counted after it.
 pub fn call_function(
   mut state: State,
   position: usize,
@@ -467,7 +478,11 @@ pub fn call_function(
   call_mark: ArgumentMark,
   arguments: []WrittenArgument,
   inferred: []Typed = [],
+  target_counted: Bool = false,
 ) -> Typed {
+  if !target_counted {
+    _ := count_node(mut state)
+  }
   mut values: []Argument = []
   mut changed: []usize = []
   mut first: usize = 0
@@ -543,6 +558,9 @@ pub fn call_function(
             position,
             message: f"`{info.name}` does not change its receiver: write the call with no mark",
           )
+        }
+        if inferred.len() == 0 {
+          _ := count_node(mut state)
         }
         mut values.push(Argument { parameter: self_parameter.key, value })
         first = 1
@@ -663,6 +681,9 @@ pub fn call_function(
               }
             },
           }
+          if inferred.len() == 0 {
+            _ := count_node(mut state)
+          }
           mut values.push(Argument { parameter: parameter.key, value: given_value })
         },
         None => {
@@ -717,7 +738,10 @@ pub fn call_function(
             }
           }
           match spread_value {
-            Some(value) => mut values.push(Argument { parameter: parameter.key, value }),
+            Some(value) => {
+              _ := count_node(mut state)
+              mut values.push(Argument { parameter: parameter.key, value })
+            },
             None => if !parameter.has_default {
               report(mut state, position, message: f"the call gives no `{parameter.name}`")
             },
@@ -1139,7 +1163,7 @@ pub fn place_root(mut state: State, written: WrittenExpression) -> Variable? {
 pub fn mentions(expression: Expression, binder: usize) -> Bool {
   match expression.form {
     Local { binder: used } => used == binder,
-    _ => walk.children(walk.ExpressionNode(expression)).any(
+    _ => walk.inner_children(walk.ExpressionNode(expression)).any(
       child -> node_mentions(node: child, binder),
     ),
   }
@@ -1148,7 +1172,7 @@ pub fn mentions(expression: Expression, binder: usize) -> Bool {
 pub fn node_mentions(node: walk.Node, binder: usize) -> Bool {
   match node {
     walk.ExpressionNode(expression) => mentions(expression, binder),
-    _ => walk.children(node).any(child -> node_mentions(node: child, binder)),
+    _ => walk.inner_children(node).any(child -> node_mentions(node: child, binder)),
   }
 }
 
@@ -1345,14 +1369,17 @@ pub fn type_call(
     if arguments.len() != 1 {
       return refuse(mut state, position, message: "a conversion takes one value")
     }
+    target := count_node(mut state)
     mut given: Typed? = None
     for argument in arguments {
       given = Some(infer(mut state, written: argument.value, expected: own))
     }
     value := given or { return failed(mut state, position) }
     if tried_unify(mut state.solver, left: value.type_, right: own) {
-      return Typed { expression: value.expression, type_: own }
+      unconverted := taken_back(mut state, taken: target, made: value)
+      return Typed { expression: unconverted.expression, type_: own }
     }
+    _ := count_node(mut state)
     convert := state.core.convert
     operands := [value.type_]
     choices := impls_taking(mut state, method: convert, target: own, operands)
@@ -1444,6 +1471,7 @@ pub fn method_as_function(
       if first.name is Some(_) || first.spread {
         return refuse(mut state, position, message: f"no `{name}` is in scope")
       }
+      target := count_node(mut state)
       receiver := infer(mut state, written: first.value, expected: None)
       if only is None
         && methods_of(mut state, receiver: receiver.type_, name, only: None).len() == 0
@@ -1464,6 +1492,7 @@ pub fn method_as_function(
         only,
         call_mark: mark,
         arguments: arguments.drop(1),
+        target,
       )
     },
     None => refuse(mut state, position, message: f"no `{name}` is in scope"),
