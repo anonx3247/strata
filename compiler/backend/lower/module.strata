@@ -12977,7 +12977,11 @@ fn lower_call(
               None => match result_machine {
                 Aggregate { words } => if name == "value_of" {
                   word := values.get(0) or ValueIndex(0)
-                  if is_word_constant(b: f.builder, value: word) {
+                  literal := match arguments.get(0) {
+                    Some(argument) => argument.value.form is Integer { .. },
+                    None => true,
+                  }
+                  if literal || is_word_constant(b: f.builder, value: word) {
                     first_word_of(mut f, words, word)
                   } else {
                     unboxed_word(mut l, mut f, type_: expression.type_, word, owned: false)
