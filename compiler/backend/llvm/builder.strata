@@ -1,5 +1,6 @@
 //! LLVM modules built from the mid-level IR through LLVM's C API (`llvm_c`), with no IR text but the declarations every module begins with (`declarations_text`), parsed: the same functions `text.strata` writes, in the same parts, every value an `i64`, an `i128`, an `i1` or nothing. A slot is an `alloca` (made SSA by `mem2reg`) unless each read of it follows a write in its block (`slots_in_memory`), whose value the read is, a constant is an operand, and a copy of a value (`Same`, `Take`, `Move`) is that value.
 
+use backend.llvm.spent.spent
 use parallel.spread.spread
 use backend.mir.{
   Cleanup,
@@ -155,6 +156,7 @@ use backend.mir.{
   detail_of,
 }
 use backend.mir.text.type_text
+use backend.mir.parts.{of_held_sum, sum_dup_name, sum_drop_name}
 use backend.mir.unwinding.{DropChains, shared_chain, chained}
 use bytes.sha256.{sha256, hexadecimal}
 use backend.llvm.text.{
@@ -577,7 +579,9 @@ pub fn module_object(
   ) {
     Ok(pointer) => {
       module := LlvmModule { pointer }
+      spent("before LLVM IR")
       built(part, context, module)
+      spent("LLVM IR built")
       dumped := if dump_path == "" {
         ""
       } else {
@@ -1453,6 +1457,15 @@ fn release_reached(here: BuiltHere, function: Routine, holder: CleanupDrop) -> B
 
 /// One more holder of `held`, or of its word `holder.word` when it has one and `held` is an aggregate: what a holder owed but not yet given at a call that unwinds needs before the pad's drops.
 fn duplicated_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
+  if of_held_sum(release: holder.release) {
+    _ := call_named(
+      place,
+      name:      llvm_name(sum_dup_name(release: holder.release)),
+      given:     place.types.word,
+      arguments: [held],
+    )
+    return
+  }
   word := match holder.word {
     Some(at) => if type_of(value: held) != place.types.word {
       extract_value(builder: place.builder, aggregate: held, index: Int(at))
@@ -1466,6 +1479,15 @@ fn duplicated_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
 
 /// A drop of the holder `holder` names of `held`: its word `holder.word` when it has one and `held` is an aggregate.
 fn dropped_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
+  if of_held_sum(release: holder.release) {
+    _ := call_named(
+      place,
+      name:      llvm_name(sum_drop_name(release: holder.release)),
+      given:     place.types.word,
+      arguments: [held],
+    )
+    return
+  }
   word := match holder.word {
     Some(at) => if type_of(value: held) != place.types.word {
       extract_value(builder: place.builder, aggregate: held, index: Int(at))

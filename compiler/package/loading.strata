@@ -1,6 +1,7 @@
 //! A package loaded from its folder: its modules read from their text and
 //! elaborated, each module numbering its own ids (SPEC.md 3.1).
 
+use backend.llvm.spent.spent
 use syntax.tree.numbered_path
 use syntax.tree.{Modules, Module, ModulePath, Id}
 use syntax.program.{
@@ -23,7 +24,7 @@ use syntax.token.Token
 use syntax.lex.{lex, line_column}
 use parse.parse_module
 use syntax.written.WrittenModule
-use elaborate.elaborate_package
+use typecheck.packages.check_package
 use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
 use parallel.spread.spread
@@ -77,6 +78,7 @@ pub fn load_files(
 pub fn parsed_files(files: PackageFiles) -> Parsed ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   read := written_package(source)!
+  spent("parse")
   Parsed { files, source, read }
 }
 
@@ -99,6 +101,7 @@ pub fn load_parsed(
     }
     return messages
   }
+  spent("elaborate and freeze")
   Loaded { files: parsed.files, package: elaborated, source, conflicts: parsed.read.conflicts }
 }
 
@@ -213,9 +216,9 @@ pub fn elaborate_among(
     return Package { name: written.name, modules: [] }
   }
   if stored.len() == 0 {
-    return elaborate_package(written, dependencies, numbering)
+    return check_package(written, dependencies, numbering)
   }
-  elaborate_package(
+  check_package(
     written,
     dependencies: dependencies + [Package { name: written.name, modules: stored }],
     numbering,

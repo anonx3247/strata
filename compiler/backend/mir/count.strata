@@ -1426,7 +1426,7 @@ fn kind_edges(code: Code, never: []Bool) -> []usize {
 }
 
 /// The counted slots only lent a word the caller holds for the whole routine (`lasting`): no address of theirs is taken, no `SwapSlot` writes them, and every value written to them is lasting. They hold no count. A routine that lets a value go by hand (a `Release`) has none.
-/// A value is lasting when it is a counted parameter the routine does not keep, a read of a lent slot, a value seen as another type from a lasting one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word. Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
+/// A value is lasting when it is a counted parameter the routine does not keep, a read of a lent slot, a value seen as another type from a lasting one, a word loaded from a lasting block or one of a lasting aggregate, or a call's result the callee lends (`results` gives it no counted kind) or of no counted kind (a plain word) when each argument is lasting or a plain word, as a parameter of no counted kind is (`plain_with_parameters`). Nothing lets such a block go while the routine runs: the caller holds it, the routine gives away no holder of it that it did not first get, and a callee changes a block in place only through a place, which the language keeps apart from every value the routine borrows.
 /// The greatest such set of slots: every slot first taken as lent, and a slot written with a value not lasting dropped, until none is; each value written to a slot left is then lasting, the slot's first word (0) too.
 fn lent_slots(
   kept: Set[ValueIndex],
@@ -1477,6 +1477,7 @@ fn lent_slots(
       mut borrowed.put(index: value, item: true)
     }
   }
+  plain := plain_with_parameters(values, never, code)
   mut changed := true
   while changed {
     changed = false
@@ -1505,7 +1506,7 @@ fn lent_slots(
             function := name_at(code, number: first_of(code, at))
             arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
             (results.get(function) is Some(Plain) || !values.contains(own))
-              && all_lasting(arguments, lasting, never)
+              && all_lasting(arguments, lasting, never: plain)
           },
           WriteSlotOpcode => {
             slot := SlotIndex(first_of(code, at))
@@ -1531,6 +1532,43 @@ fn lent_slots(
     }
   }
   chosen
+}
+
+/// `never`, the values never a block's address, with the routine's parameters of no counted kind and the reads of the slots written only with such values.
+fn plain_with_parameters(values: KindTable[ValueIndex], never: []Bool, code: Code) -> []Bool {
+  mut plain := never
+  for value in 0..code.header.parameters.len() {
+    if value < plain.len() && !values.contains(ValueIndex(value)) {
+      mut plain.put(index: value, item: true)
+    }
+  }
+  mut mixed := filled_list(count: code.header.slots, item: false)
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      match opcode_at(code, at) {
+        SlotAddressOpcode => {
+          mut mixed.put(index: first_of(code, at), item: true)
+        },
+        WriteSlotOpcode | SwapSlotOpcode => {
+          if !flagged(plain, second_of(code, at)) {
+            mut mixed.put(index: first_of(code, at), item: true)
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      own := defines_at(code, at)
+      if opcode_at(code, at) == ReadSlotOpcode
+        && !mixed.item(first_of(code, at))
+        && own.value < plain.len() {
+        mut plain.put(index: own.value, item: true)
+      }
+    }
+  }
+  plain
 }
 
 /// Whether each argument is lasting or a plain word.
@@ -2190,13 +2228,51 @@ fn settle_all(mut r: Rewrite, value: ValueIndex) {
   }
 }
 
-/// A callee that keeps a parameter takes a value: the holder the block has of it when the call is the value's one use in the block, since the callee may let the value go before it returns; one more holder otherwise.
-fn give_callee(facts: Facts, mut r: Rewrite, value: ValueIndex, sole: Bool) {
-  if sole {
+/// A callee that keeps a parameter takes a value: the holder the block has of it when the call is the value's one use in the block, since the callee may let the value go before it returns; one more holder otherwise. For a word read out of a held block with nothing of that block read from the call on, the holder is that block's own (a `TakeOut`).
+fn give_callee(
+  facts: Facts,
+  mut r: Rewrite,
+  value: ValueIndex,
+  sole: Bool,
+  reads: BlockReads,
+  position: Int,
+) {
+  if sole && !r.is_held(value) && can_wait(r, value) {
+    match r.part(value) {
+      Some((block, offset)) => {
+        _ := add(mut r, gives: Nothing, operation: TakeOut { value, block, offset })
+      },
+      None => {},
+    }
+  } else if sole {
+    match r.carried_on(value) {
+      Some(on) => settle_taken(mut r, index: on, reads, position),
+      None => {},
+    }
     give_out(facts, mut r, value)
   } else if facts.values.contains(value) || r.made.contains(value) {
     settle_all(mut r, value)
     _ := add(mut r, gives: Nothing, operation: Dup(value))
+  }
+}
+
+/// Gives an owed holder now, as a `TakeOut`, when its block is still held and nothing lent from it is read from `position` on.
+fn settle_taken(mut r: Rewrite, index: usize, reads: BlockReads, position: Int) {
+  if r.is_settled(index) {
+    return
+  }
+  match r.waiting.get(index) {
+    Some(owed) => if r.is_held(owed.block)
+      && !r.gave(owed.block)
+      && !(reads.reads.get(owed.block) or []).any(_read -> _read.position >= position) {
+      mut r.mark_settled(index)
+      _ := add(
+        mut r,
+        gives:     Nothing,
+        operation: TakeOut { value: owed.value, block: owed.block, offset: owed.offset },
+      )
+    },
+    None => {},
   }
 }
 
@@ -2488,6 +2564,8 @@ fn counted_block(
                   value: argument,
                   sole:  uses.number(argument, otherwise: 0) == 1
                     && hands_over(reads: lent_reads, argument, position),
+                  reads: lent_reads,
+                  position,
                 )
               }
               index += 1

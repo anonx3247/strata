@@ -1,0 +1,48 @@
+//! A `distinct` type over a sum held in place, in a list, a tuple, a record, an option and a generic type.
+
+use std.io.Console
+
+type Shape =
+  | Circle { size: Int }
+  | Box { wide: Int, high: Int }
+  | Empty
+
+distinct type Marked = Shape
+
+type Held = { name: String, shape: Marked }
+
+type Pair[A, B] = { left: A, right: B }
+
+fn area(_marked: Marked) -> Int {
+  match _marked.value {
+    Circle { size } => size * 3,
+    Box { wide, high } => wide * high,
+    Empty => 0,
+  }
+}
+
+fn main(cap console: Console) {
+  large := 100000000000000000000000000000
+  mut all: []Marked = []
+  for step in 0..5 {
+    mut all.push(Marked(Circle { size: large + step }))
+    mut all.push(Marked(Box { wide: large, high: step }))
+    mut all.push(Marked(Empty))
+  }
+  mut total := 0
+  for one in all {
+    total += area(one)
+  }
+  console.print(f"{total}")
+  both := (Marked(Circle { size: large }), "text")
+  console.print(f"{area(both.0)} {both.1}")
+  held := Held { name: "held", shape: Box { wide: large, high: 2 } }
+  console.print(f"{held.name} {area(held.shape)}")
+  some: Marked? = Marked(Circle { size: large })
+  match some {
+    Some(found) => console.print(f"{area(found)}"),
+    None => console.print("none"),
+  }
+  pair := Pair { left: Marked(Circle { size: large }), right: Marked(Empty) }
+  console.print(f"{area(pair.left)} {area(pair.right)}")
+}

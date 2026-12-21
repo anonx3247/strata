@@ -1,6 +1,6 @@
 main.written_in_one_branch node 21, requires can be met: says something (full query)
 main.written_in_one_branch node 25, refinement written in place: proven [static] (static pass)
-main.written_in_one_branch node 25, requires of core:collections#521: proven [static] (static pass)
+main.written_in_one_branch node 25, requires of core:collections#592: proven [static] (static pass)
 main.written_in_one_branch node 42, integer in range: proven [static] (static pass)
 main.written_in_one_branch node 43, invariant on entry: proven [z3] by 6 facts (full query)
 main.written_in_one_branch node 42, integer in range: proven [static] (static pass)
@@ -10,7 +10,7 @@ main.written_in_one_branch node 43, invariant after a pass: proven [static] (sta
 main.written_in_one_branch node 51, termination: proven [static] (static pass)
 main.written_in_one_branch node 42, integer in range: proven [static] (static pass)
 main.written_in_one_branch node 54, refinement written in place: proven [static] (static pass)
-main.written_in_one_branch node 54, requires of core:collections#518: proven [static] (static pass)
+main.written_in_one_branch node 54, requires of core:collections#589: proven [static] (static pass)
 main.written_in_one_branch node 55, integer in range: unknown: not encoded (no counterexample: it rests on a `mut` argument after a call; the call of at, known by its contract alone; the call of element, known by its contract alone; the call of len, known by its contract alone; the call of length_of, known by its contract alone; the result of block_length, known by its contract alone; the result of word_of, known by its contract alone; the state of a loop: an invariant is missing) (full query)
 12 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 1 unknown, 0 failed proofs
 exit 0

@@ -1,52 +1,53 @@
 //! Tests of `elaborate` over core (`core`) and the samples of `elaborate_samples`.
 
-use syntax.tree.path_of
-use std.fs.Files
-use syntax.failures.none_failed
 use syntax.program
-use elaborate.builtin_keys
 use syntax.tree
-use syntax.lex.{lex, line_column}
-use parse.parse_module
-use syntax.tree.numbered_path
-use syntax.program.{
-  modules_of,
-  WrittenPackage,
-  WrittenPackageModule,
-  Package,
-  Problem,
-  module_place,
-  Report,
-}
-use elaborate.{elaborate_package, unused_members}
-use syntax.dump.lines_of
-use elaborate.purity.{pure_functions, callers_of}
 use laws.violations
-use syntax.walk.{
-  Node,
-  DefinitionNode,
-  ExpressionNode,
-  PatternNode,
-  children,
-  map_children,
-  size,
-  kind,
-}
-use syntax.number.nodes
-use elaborate.world.{World, empty_world, index_methods, Type, TypeNamed, TypeTuple, TypeSum}
-use elaborate.read.{read_names, read_module}
-use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
-use elaborate.types.{empty_solver, fresh, fits_without_change, unified, settled}
-use elaborate.patterns.{
-  Shape,
+use interning.table.{NodeId as TypeId}
+use typecheck.builtin_keys.CoreKeys
+use typecheck.coverage.{
+  MemberConstructor,
+  PatternShape,
   ShapeAny,
   ShapeNode,
-  MemberConstructor,
   TupleConstructor,
-  uncovered,
   reachable,
+  uncovered,
 }
+use typecheck.names.ModuleScope
+use typecheck.packages.{check_package, dependencies_known}
+use typecheck.purity.{callers_of, pure_functions}
+use typecheck.relations.{fresh, settled, tried_fit, tried_unify, unify}
+use typecheck.state.{State, state_for}
+use typecheck.type_forms.{NamedForm, SumForm, TupleForm, Types, ValueForm, type_for}
+use typecheck.unused.unused_members
 use package.current.load_package
+use parse.parse_module
+use std.fs.Files
+use syntax.dump.lines_of
+use syntax.failures.none_failed
+use syntax.lex.{lex, line_column}
+use syntax.number.nodes
+use syntax.program.{
+  Package,
+  Problem,
+  Report,
+  WrittenPackage,
+  WrittenPackageModule,
+  module_place,
+  modules_of,
+}
+use syntax.tree.{numbered_path, path_of}
+use syntax.walk.{
+  DefinitionNode,
+  ExpressionNode,
+  Node,
+  PatternNode,
+  children,
+  kind,
+  map_children,
+  size,
+}
 
 /// A module's text, at the path of its file in its package (folders, then the file's name without `.strata`).
 pub type Source = { pub path: []String, pub text: String }
@@ -89,7 +90,7 @@ pub fn elaborate_sources(
   written := written_package(name, sources) except e {
     return problem_lines(name, sources, problems: e)
   }
-  stored := elaborate_package(written, dependencies) except e {
+  stored := check_package(written, dependencies) except e {
     return problem_lines(name, sources, problems: e)
   }
   stored
@@ -328,54 +329,63 @@ fn without_type(_node: Node) -> Node {
   }
 }
 
-/// The world that holds stored core, and core's keys.
-pub fn core_world(_core: Package) -> World {
-  mut world := empty_world()
-  for module in _core.modules {
-    read_names(mut world, path: module.path, module: module.module)
+/// A check's state over core, with nothing declared.
+fn state_over(_core: Package) -> State {
+  (types, meanings) := dependencies_known(dependencies: [_core], table: modules_of([_core]))
+  scope_ := ModuleScope {
+    path: numbered_path(package: "sample", path: []),
+    own: Dict {},
+    imported: Dict {},
+    aliases: Dict {},
+    prelude: Dict {},
+    law_: [],
   }
-  for module in _core.modules {
-    _ := read_module(mut world, path: module.path, module: module.module)
-  }
-  index_methods(mut world)
-  world
+  state_for(types, meanings, module_scope: scope_, module_id: 0)
 }
 
 /// Types over core to test subtyping on: integers, `Never`, `Bool` and its
 /// atoms, options and results with their members, a list, a tuple, a sum
 /// written in place.
-fn sample_types(_keys: CoreKeys) -> []Type {
-  machine_integer := builtin_keys.integer_of_width(core: _keys, signed: true, width: 64)
-  text := plain(_keys.string)
+fn sample_types(mut types: Types, keys: CoreKeys) -> []TypeId {
+  width := type_for(mut types, form: ValueForm { value: 64 })
+  machine_integer := applied(mut types, key: keys.signed_integer, arguments: [width])
+  text := plain(mut types, key: keys.string)
+  yes := plain(mut types, key: keys.true_atom)
+  no := plain(mut types, key: keys.false_atom)
+  none := applied(mut types, key: keys.none, arguments: [machine_integer])
   [
     machine_integer,
     text,
-    plain(_keys.never),
-    plain(_keys.bool),
-    plain(_keys.true_atom),
-    plain(_keys.false_atom),
-    TypeNamed { key: _keys.option, arguments: [machine_integer] },
-    TypeNamed { key: _keys.some, arguments: [machine_integer] },
-    TypeNamed { key: _keys.none, arguments: [machine_integer] },
-    TypeNamed { key: _keys.option, arguments: [text] },
-    TypeNamed { key: _keys.result, arguments: [machine_integer, text] },
-    TypeNamed { key: _keys.ok, arguments: [machine_integer, text] },
-    TypeNamed { key: _keys.err, arguments: [machine_integer, text] },
-    TypeNamed { key: _keys.list, arguments: [machine_integer] },
-    TypeTuple { elements: [machine_integer, text] },
-    TypeTuple { elements: [] },
-    TypeSum {
-      members: [plain(_keys.true_atom), TypeNamed { key: _keys.none, arguments: [machine_integer] }],
-    },
-    TypeSum { members: [plain(_keys.true_atom), plain(_keys.false_atom)] },
+    plain(mut types, key: keys.never),
+    plain(mut types, key: keys.bool),
+    yes,
+    no,
+    applied(mut types, key: keys.option, arguments: [machine_integer]),
+    applied(mut types, key: keys.some, arguments: [machine_integer]),
+    none,
+    applied(mut types, key: keys.option, arguments: [text]),
+    applied(mut types, key: keys.result, arguments: [machine_integer, text]),
+    applied(mut types, key: keys.ok, arguments: [machine_integer, text]),
+    applied(mut types, key: keys.err, arguments: [machine_integer, text]),
+    applied(mut types, key: keys.list, arguments: [machine_integer]),
+    type_for(mut types, form: TupleForm { elements: [machine_integer, text] }),
+    type_for(mut types, form: TupleForm { elements: [] }),
+    type_for(mut types, form: SumForm { members: [yes, none] }),
+    type_for(mut types, form: SumForm { members: [yes, no] }),
   ]
 }
 
-fn plain(_key: tree.Id) -> Type {
-  TypeNamed { key: _key, arguments: [] }
+/// A generic type of core applied.
+fn applied(mut types: Types, key: tree.Id, arguments: []TypeId) -> TypeId {
+  type_for(mut types, form: NamedForm { key, arguments })
 }
 
-fn member(key: tree.Id, parts: []Shape) -> Shape {
+/// A type of core that takes no argument.
+fn plain(mut types: Types, key: tree.Id) -> TypeId {
+  applied(mut types, key, arguments: [])
+}
+
+fn member(key: tree.Id, parts: []PatternShape) -> PatternShape {
   ShapeNode { constructor: MemberConstructor { key }, parts }
 }
 
@@ -562,8 +572,8 @@ integration test how_a_method_call_an_operator_an_index_a_constructor_and_a_clos
 integration test a_sums_declared_members_a_record_literal_and_a_match_are_stored_with_their_keys(
   cap disk: Files,
 ) {
-  text := "type Shape =\n  | Circle { r: Int }\n  | Square(Int)\n  | Empty\n\nfn unit_circle() -> Shape {\n  Circle { r: 1 }\n}\n\nfn area(shape: Shape) -> Int {\n  match shape {\n    Circle { r } => 3 * r * r,\n    Square(side) => side * side,\n    Empty => 0,\n  }\n}\n"
-  assert lines_for(text, name: "Shape", cap disk)
+  text := "type PatternShape =\n  | Circle { r: Int }\n  | Square(Int)\n  | Empty\n\nfn unit_circle() -> PatternShape {\n  Circle { r: 1 }\n}\n\nfn area(shape: PatternShape) -> Int {\n  match shape {\n    Circle { r } => 3 * r * r,\n    Square(side) => side * side,\n    Empty => 0,\n  }\n}\n"
+  assert lines_for(text, name: "PatternShape", cap disk)
     == [
       "0 Global Int : Type",
       "1 Field r",
@@ -573,24 +583,24 @@ integration test a_sums_declared_members_a_record_literal_and_a_match_are_stored
       "5 Named 5 : Type",
       "6 Atom 6 : Type",
       "7 SumType of 3 : Type",
-      "8 TypeDefinition Shape",
+      "8 TypeDefinition PatternShape",
     ]
   assert lines_for(text, name: "unit_circle", cap disk)
     == [
-      "0 Global Shape : Type",
+      "0 Global PatternShape : Type",
       "1 Function unit_circle",
       "2 Integer 1 : Int",
       "3 RecordLiteral { r } : Circle",
       "4 Construct Circle : Circle",
-      "5 Block of 0 : Shape",
+      "5 Block of 0 : PatternShape",
     ]
   assert lines_for(text, name: "area", cap disk)
     == [
-      "0 Global Shape : Type",
+      "0 Global PatternShape : Type",
       "1 Parameter shape",
       "2 Global Int : Type",
       "3 Function area",
-      "4 Local #1 : Shape",
+      "4 Local #1 : PatternShape",
       "5 Binding : Int \"r\"",
       "6 RecordPattern { r } : Circle",
       "7 NamedPattern Circle : Circle",
@@ -713,69 +723,33 @@ integration test subtyping_is_reflexive_and_transitive_on_types_over_core_spec_m
   cap disk: Files,
 ) {
   core := stored_core(cap disk) except panic("core does not elaborate")
-  world := core_world(core)
-  keys := find_builtin_keys(world)
+  mut solver := state_over(core).solver
+  keys := solver.meanings.core
   assert keys.missing == []
-  solver := empty_solver()
-  samples := sample_types(keys)
+  samples := sample_types(types: mut solver.types, keys)
   mut pairs: usize = 0
   for low in samples {
-    assert fits_without_change(solver, world, core: keys, actual: low, expected: low)
+    assert tried_fit(mut solver, actual: low, expected: low)
     for middle in samples {
-      if fits_without_change(solver, world, core: keys, actual: low, expected: middle) {
+      if tried_fit(mut solver, actual: low, expected: middle) {
         pairs += 1
         for high in samples {
-          if fits_without_change(solver, world, core: keys, actual: middle, expected: high) {
-            assert fits_without_change(solver, world, core: keys, actual: low, expected: high)
+          if tried_fit(mut solver, actual: middle, expected: high) {
+            assert tried_fit(mut solver, actual: low, expected: high)
           }
         }
       }
     }
   }
   assert pairs > samples.len()
-  option := TypeNamed { key: keys.option, arguments: [samples.get(0) or plain(keys.bool)] }
-  assert fits_without_change(
-    solver,
-    world,
-    core:     keys,
-    actual:   samples.get(7) or option,
-    expected: option,
-  )
-  assert !fits_without_change(
-    solver,
-    world,
-    core:     keys,
-    actual:   option,
-    expected: samples.get(7) or option,
-  )
-  assert fits_without_change(
-    solver,
-    world,
-    core:     keys,
-    actual:   plain(keys.true_atom),
-    expected: plain(keys.bool),
-  )
-  assert !fits_without_change(
-    solver,
-    world,
-    core:     keys,
-    actual:   plain(keys.bool),
-    expected: plain(keys.true_atom),
-  )
-  assert fits_without_change(
-    solver,
-    world,
-    core:     keys,
-    actual:   samples.get(17) or option,
-    expected: plain(keys.bool),
-  )
-  assert fits_without_change(
-    solver,
-    world,
-    core:     keys,
-    actual:   plain(keys.bool),
-    expected: samples.get(17) or option,
-  )
+  truth := plain(types: mut solver.types, key: keys.bool)
+  yes := plain(types: mut solver.types, key: keys.true_atom)
+  assert tried_fit(mut solver, actual: samples[7], expected: samples[6])
+  assert !tried_fit(mut solver, actual: samples[6], expected: samples[7])
+  assert tried_fit(mut solver, actual: yes, expected: truth)
+  assert !tried_fit(mut solver, actual: truth, expected: yes)
+  assert tried_fit(mut solver, actual: samples[17], expected: truth)
+  assert tried_fit(mut solver, actual: truth, expected: samples[17])
 }
 
 /// a unifier unifies, and the occurs check refuses a type that holds itself
@@ -783,110 +757,75 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
   cap disk: Files,
 ) {
   core := stored_core(cap disk) except panic("core does not elaborate")
-  world := core_world(core)
-  keys := find_builtin_keys(world)
-  mut solver := empty_solver()
-  first := fresh(mut solver, integer: false)
-  second := fresh(mut solver, integer: false)
+  mut solver := state_over(core).solver
+  keys := solver.meanings.core
+  first := fresh(mut solver)
+  second := fresh(mut solver)
   number := fresh(mut solver, integer: true)
-  machine_integer := sample_types(keys).get(0) or plain(keys.bool)
-  text := plain(keys.string)
-  list_of_first := TypeNamed { key: keys.list, arguments: [first] }
-  pair := TypeTuple { elements: [first, TypeNamed { key: keys.option, arguments: [second] }] }
-  wanted := TypeTuple {
-    elements: [machine_integer, TypeNamed { key: keys.option, arguments: [text] }],
-  }
-  match unified(solver, world, core: keys, left: pair, right: wanted) {
-    Some(after) => {
-      assert settled(solver: after, declared: pair) == settled(solver: after, declared: wanted)
-      assert settled(solver: after, declared: first) == machine_integer
-      assert settled(solver: after, declared: second) == text
-    },
-    None => {
-      assert false
-    },
-  }
-  assert unified(solver, world, core: keys, left: first, right: list_of_first) is None
-  assert unified(
-    solver,
-    world,
-    core:  keys,
-    left:  list_of_first,
-    right: TypeNamed { key: keys.list, arguments: [list_of_first] },
-  ) is None
-  assert unified(solver, world, core: keys, left: machine_integer, right: text) is None
-  assert unified(solver, world, core: keys, left: number, right: text) is None
-  assert unified(solver, world, core: keys, left: number, right: machine_integer) is Some(_)
-  match unified(solver, world, core: keys, left: number, right: first) {
-    Some(after) => {
-      assert unified(solver: after, world, core: keys, left: first, right: text) is None
-    },
-    None => {
-      assert false
-    },
-  }
+  machine_integer := sample_types(types: mut solver.types, keys)[0]
+  text := plain(types: mut solver.types, key: keys.string)
+  list_of_first := applied(types: mut solver.types, key: keys.list, arguments: [first])
+  option_of_second := applied(types: mut solver.types, key: keys.option, arguments: [second])
+  option_of_text := applied(types: mut solver.types, key: keys.option, arguments: [text])
+  pair := type_for(mut solver.types, form: TupleForm { elements: [first, option_of_second] })
+  wanted := type_for(
+    mut solver.types,
+    form: TupleForm { elements: [machine_integer, option_of_text] },
+  )
+  mut after := solver
+  assert unify(mut after, left: pair, right: wanted)
+  assert settled(mut after, type_: pair) == settled(mut after, type_: wanted)
+  assert settled(mut after, type_: first) == machine_integer
+  assert settled(mut after, type_: second) == text
+  list_of_lists := applied(types: mut solver.types, key: keys.list, arguments: [list_of_first])
+  assert !tried_unify(mut solver, left: first, right: list_of_first)
+  assert !tried_unify(mut solver, left: list_of_first, right: list_of_lists)
+  assert !tried_unify(mut solver, left: machine_integer, right: text)
+  assert !tried_unify(mut solver, left: number, right: text)
+  mut as_machine := solver
+  assert unify(mut as_machine, left: number, right: machine_integer)
+  mut as_first := solver
+  assert unify(mut as_first, left: number, right: first)
+  assert !tried_unify(mut as_first, left: first, right: text)
 }
 
 /// exhaustiveness is exact on small sums (SPEC.md 6.5)
 integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
-  world := core_world(core)
-  keys := find_builtin_keys(world)
-  truth := plain(keys.bool)
+  mut state := state_over(core)
+  keys := state.core
+  truth := plain(types: mut state.solver.types, key: keys.bool)
   yes := member(key: keys.true_atom, parts: [])
   no := member(key: keys.false_atom, parts: [])
-  assert uncovered(world_: world, core: keys, arms: [yes, no], subject: truth) is None
-  assert uncovered(world_: world, core: keys, arms: [yes], subject: truth) == Some("False")
-  assert uncovered(world_: world, core: keys, arms: [], subject: truth) is Some(_)
-  assert uncovered(world_: world, core: keys, arms: [ShapeAny], subject: truth) is None
-  assert !reachable(world_: world, core: keys, before: [yes, no], arm: ShapeAny, subject: truth)
-  assert !reachable(world_: world, core: keys, before: [yes], arm: yes, subject: truth)
-  assert reachable(world_: world, core: keys, before: [yes], arm: no, subject: truth)
-  option := TypeNamed { key: keys.option, arguments: [truth] }
+  assert uncovered(mut state, arms: [yes, no], subject: truth) is None
+  assert uncovered(mut state, arms: [yes], subject: truth) == Some("False")
+  assert uncovered(mut state, arms: [], subject: truth) is Some(_)
+  assert uncovered(mut state, arms: [ShapeAny], subject: truth) is None
+  assert !reachable(mut state, before: [yes, no], arm: ShapeAny, subject: truth)
+  assert !reachable(mut state, before: [yes], arm: yes, subject: truth)
+  assert reachable(mut state, before: [yes], arm: no, subject: truth)
+  option := applied(types: mut state.solver.types, key: keys.option, arguments: [truth])
   some_yes := member(key: keys.some, parts: [yes])
   some_no := member(key: keys.some, parts: [no])
+  some_any := member(key: keys.some, parts: [ShapeAny])
   none := member(key: keys.none, parts: [])
-  assert uncovered(
-    world_:  world,
-    core:    keys,
-    arms:    [some_yes, some_no, none],
-    subject: option,
-  ) is None
-  assert uncovered(world_: world, core: keys, arms: [some_yes, none], subject: option)
-    == Some("Some(False)")
-  assert uncovered(world_: world, core: keys, arms: [some_yes, some_no], subject: option)
-    == Some("None")
-  assert uncovered(
-    world_:  world,
-    core:    keys,
-    arms:    [member(key: keys.some, parts: [ShapeAny])],
-    subject: option,
-  )
-    == Some("None")
-  both := TypeTuple { elements: [truth, truth] }
-  pair_of := (_left: Shape, _right: Shape) -> ShapeNode {
+  assert uncovered(mut state, arms: [some_yes, some_no, none], subject: option) is None
+  assert uncovered(mut state, arms: [some_yes, none], subject: option) == Some("Some(False)")
+  assert uncovered(mut state, arms: [some_yes, some_no], subject: option) == Some("None")
+  assert uncovered(mut state, arms: [some_any], subject: option) == Some("None")
+  both := type_for(mut state.solver.types, form: TupleForm { elements: [truth, truth] })
+  pair_of := (_left: PatternShape, _right: PatternShape) -> ShapeNode {
     constructor: TupleConstructor,
     parts: [_left, _right],
   }
   assert uncovered(
-    world_:  world,
-    core:    keys,
+    mut state,
     arms:    [pair_of(yes, ShapeAny), pair_of(no, yes), pair_of(no, no)],
     subject: both,
   ) is None
-  assert uncovered(
-    world_:  world,
-    core:    keys,
-    arms:    [pair_of(yes, ShapeAny), pair_of(ShapeAny, yes)],
-    subject: both,
-  )
+  assert uncovered(mut state, arms: [pair_of(yes, ShapeAny), pair_of(ShapeAny, yes)], subject: both)
     == Some("(False, False)")
-  assert uncovered(
-    world_:  world,
-    core:    keys,
-    arms:    [pair_of(yes, yes), pair_of(no, no)],
-    subject: both,
-  ) is Some(_)
+  assert uncovered(mut state, arms: [pair_of(yes, yes), pair_of(no, no)], subject: both) is Some(_)
 }
 
 /// the checks of the laws find a tree that breaks them
@@ -927,7 +866,20 @@ integration test r4_a_member_of_a_private_sum_that_nothing_uses_is_found(cap dis
   text := "type Colour =\n  | Red\n  | Green\n  | Blue\n\npub type Open =\n  | Left\n  | Right\n\nfn pick(flag: Bool) -> Colour {\n  if flag {\n    Red\n  } else {\n    Green\n  }\n}\n"
   sources := [Source { path: ["main"], text }]
   written := written_package(name: "sample", sources) except panic("the sample does not parse")
-  stored := elaborate_package(written, dependencies: [core]) except panic(
+  stored := check_package(written, dependencies: [core]) except panic(
+    "the sample does not elaborate",
+  )
+  assert unused_members(stored)
+    == ["main: `Blue`, a member of `Colour`, is used nowhere (R4, SPEC.md 6.1)"]
+}
+
+/// R4: a private sum's member is used where a made member of its name is, the sum given as a type argument; a member no made member names is still found
+integration test r4_a_member_named_by_a_used_made_member_is_used(cap disk: Files) {
+  core := stored_core(cap disk) except panic("core does not elaborate")
+  text := "type Colour =\n  | Red\n  | Green\n  | Blue\n\ntype Shade[T] = Sum { members: [], made: [Member { name: m.name, kind: AtomKind } for m in T.members] }\n\nfn pick(flag: Bool) -> Shade[Colour] {\n  if flag {\n    Red\n  } else {\n    Green\n  }\n}\n"
+  sources := [Source { path: ["main"], text }]
+  written := written_package(name: "sample", sources) except panic("the sample does not parse")
+  stored := check_package(written, dependencies: [core]) except panic(
     "the sample does not elaborate",
   )
   assert unused_members(stored)

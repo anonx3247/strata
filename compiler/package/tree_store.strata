@@ -1,5 +1,6 @@
 //! The store (on by default; `--no-store` or `STRATA_STORE=off` turns it off): one folder per machine, `~/.cache/strata/store`, holding each package's elaborated modules in the tree codec (`syntax.codec`). An entry is named by the hash of the package's file bytes, and holds the keys of the packages it was elaborated against; it is used only when those are the dependencies' keys now and the compiler is the same file.
 
+use backend.llvm.spent.spent
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{Expression, Module, ModulePath, Modules, numbered_path}
@@ -19,7 +20,7 @@ use bytes.word_hash.{word_hash, take_text as hash_text, take_bytes, take_hash, f
 use bytes.sha256.hexadecimal
 use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module_types, path_text}
 use parallel.spread.spread
-use elaborate.unused_members
+use typecheck.unused.unused_members
 
 /// Where the store is, and the hash of the compiler file that reads and writes it.
 pub type Store = { pub folder: String, pub compiler: []u8 }
@@ -54,8 +55,23 @@ fn compiler_path(cap disk: Files, cap process: Process) -> String? {
 
 /// The hash of a package's name and file bytes, which names its entry.
 pub fn files_hash(store: Store, files: PackageFiles) -> []u8 {
+  hash_of_files(compiler: store.compiler, files)
+}
+
+/// The mark of a package loaded with no store: its files' hash and its dependencies' keys, for the build stamp (`backend.precompiled_key`), whose key names the compiler by its identity; None when a dependency has no mark.
+pub fn unstored_mark(files: PackageFiles, dependencies: []Package) -> StoreMark? {
+  hash := hash_of_files(compiler: [], files)
+  StoreMark {
+    files_hash: hash,
+    key: package_key(files_hash: hash, dependencies)?,
+    from_store: false,
+  }
+}
+
+/// The hash of `compiler`, a package's name and its file bytes.
+fn hash_of_files(compiler: []u8, files: PackageFiles) -> []u8 {
   mut hash := word_hash()
-  take_hash(mut hash, taken: store.compiler)
+  take_hash(mut hash, taken: compiler)
   hash_text(mut hash, text: files.name)
   for text in files.texts {
     hash_text(mut hash, text: text.file)
@@ -325,6 +341,7 @@ fn decoded_part(
 
 /// Writes the entry of each package the run elaborated and did not read from the store, under a name of its own then renamed into place.
 pub fn keep_new(store: Store, packages: []Package, cap disk: Files) {
+  spent("before storing")
   _ := disk.make_folder(store.folder)
   for index in 0..packages.len() {
     package := packages[index]
@@ -343,4 +360,5 @@ pub fn keep_new(store: Store, packages: []Package, cap disk: Files) {
       None => (),
     }
   }
+  spent("store entries")
 }

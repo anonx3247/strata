@@ -1,0 +1,229 @@
+//! Variance (SPEC.md 6.3): how each type parameter of the package's types is used, found for all of them at once; and the types that name themselves.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{Contravariant, Covariant, Id, Invariant, Mutable, Variance}
+use typecheck.meanings.{
+  Meanings,
+  RefinementShape,
+  SumShape,
+  TypeMeaning,
+  TypeMeant,
+  keep_meaning,
+  member_meaning,
+  named_parts,
+  type_meaning,
+}
+use typecheck.type_forms.{
+  holds_generic,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  RefinedForm,
+  TupleForm,
+  Types,
+  form_of,
+  parts_of,
+  type_for,
+}
+
+/// A use of a type parameter: where a value is given, where one is taken, both, or none.
+type Use =
+  | Unused
+  | Given
+  | Taken
+  | Both
+
+/// Gives each type parameter of these types its variance: covariant when it is used in covariant positions only, contravariant in contravariant ones only, invariant in both or in none. Core's `List`, `Dict` and `Set`, which have no fields to read, are stated covariant; `Ref` and `Weak`, whose value is read and written through every copy, invariant (SPEC.md 10.6).
+pub fn find_variances(types: Types, mut meanings: Meanings, keys: []Id) {
+  core := meanings.core
+  mut uses: Dict[Id, []Use] = Dict {}
+  mut held: Dict[Id, []TypeId] = Dict {}
+  mut generic: []Id = []
+  for key in keys {
+    info := type_meaning(meanings, key) or continue
+    if info.generics == 0 {
+      continue
+    }
+    stated: Use = if key == core.list || key == core.dict || key == core.set {
+      Given
+    } else if key == core.reference || key == core.weak {
+      Both
+    } else {
+      Unused
+    }
+    mut uses.insert(key, value: [stated for _at in 0..info.generics])
+    mut held.insert(key, value: parts_with_generic(types, meanings, info))
+    mut generic.push(key)
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    for key in generic {
+      before := uses.get(key) or []
+      mut found := before
+      for part in held.get(key) or [] {
+        add_uses(types, meanings, uses, type_: part, position: Given, mut found)
+      }
+      if found != before {
+        changed = true
+        mut uses.insert(key, value: found)
+      }
+    }
+  }
+  for key in generic {
+    info := type_meaning(meanings, key) or continue
+    variances := [variance_of(found) for found in uses.get(key) or []]
+    keep_meaning(mut meanings, key, meaning: TypeMeant(TypeMeaning { ...info, variances }))
+  }
+}
+
+fn variance_of(_use: Use) -> Variance {
+  match _use {
+    Given => Covariant,
+    Taken => Contravariant,
+    Both => Invariant,
+    Unused => Invariant,
+  }
+}
+
+/// The types a type definition holds that mention a type parameter.
+fn parts_with_generic(types: Types, meanings: Meanings, info: TypeMeaning) -> []TypeId {
+  mut held := named_parts(meanings, key: info.key)
+  match info.shape {
+    SumShape { members } => {
+      for member in members {
+        match form_of(types, type_: member) {
+          NamedForm { key, .. } => match member_meaning(meanings, key) {
+            Some(found) => if found.sum == info.key {
+              held += named_parts(meanings, key)
+            },
+            None => (),
+          },
+          _ => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  [part for part in held where holds_generic(types, type_: part)]
+}
+
+fn both(one, other: Use) -> Use {
+  if one == Unused || one == other {
+    other
+  } else if other == Unused {
+    one
+  } else {
+    Both
+  }
+}
+
+fn turned(_use: Use) -> Use {
+  match _use {
+    Given => Taken,
+    Taken => Given,
+    Both => Both,
+    Unused => Unused,
+  }
+}
+
+/// Adds how a type's parameters are used inside `type_`, met at a position.
+fn add_uses(
+  types: Types,
+  meanings: Meanings,
+  uses: Dict[Id, []Use],
+  type_: TypeId,
+  position: Use,
+  mut found: []Use,
+) {
+  if position == Unused || !holds_generic(types, type_) {
+    return
+  }
+  match form_of(types, type_) {
+    GenericForm { index } => if index < found.len() {
+      found[index] = both(one: found[index], other: position)
+    },
+    NamedForm { key, arguments } => {
+      owner := match member_meaning(meanings, key) {
+        Some(member) => member.sum,
+        None => key,
+      }
+      for (place, argument) in arguments.enumerate() {
+        inner := match uses.get(owner) {
+          Some(known) => known.get(place) or Unused,
+          None => match type_meaning(meanings, key: owner) {
+            Some(info) => match info.variances.get(place) or Invariant {
+              Covariant => Given,
+              Contravariant => Taken,
+              Invariant => Both,
+            },
+            None => Both,
+          },
+        }
+        at := match inner {
+          Given => position,
+          Taken => turned(position),
+          Both => Both,
+          Unused => Unused,
+        }
+        add_uses(types, meanings, uses, type_: argument, position: at, mut found)
+      }
+    },
+    FunctionForm { parameters, result } => {
+      for parameter in parameters {
+        at := if parameter.mode == Mutable {
+          Both
+        } else {
+          turned(position)
+        }
+        add_uses(types, meanings, uses, type_: parameter.type_, position: at, mut found)
+      }
+      add_uses(types, meanings, uses, type_: result, position, mut found)
+    },
+    form => {
+      for part in parts_of(form) {
+        add_uses(types, meanings, uses, type_: part, position, mut found)
+      }
+    },
+  }
+}
+
+/// Reads each type that names itself through a chain of others (`type A = B`, `type B = A`) as `()`, and gives the chain of each (SPEC.md 6.1).
+pub fn break_cycles(mut _types: Types, mut meanings: Meanings, keys: []Id) -> [](Id, []Id) {
+  mut cycles: [](Id, []Id) = []
+  for key in keys {
+    mut chain: []Id = []
+    mut current := key
+    while !chain.contains(current) {
+      info := type_meaning(meanings, key: current) or break
+      base := match info.shape {
+        RefinementShape { base } => base,
+        _ => break,
+      }
+      mut chain.push(current)
+      current = match form_of(_types, type_: without_refinements(_types, type_: base)) {
+        NamedForm { key: next, .. } => next,
+        _ => break,
+      }
+    }
+    if chain.len() > 0 && current == key {
+      mut cycles.push((key, chain))
+      nothing := type_for(mut _types, form: TupleForm { elements: [] })
+      info := type_meaning(meanings, key) or continue
+      keep_meaning(
+        mut meanings,
+        key,
+        meaning: TypeMeant(TypeMeaning { ...info, shape: RefinementShape { base: nothing } }),
+      )
+    }
+  }
+  cycles
+}
+
+/// A type with its refinements taken off, outermost first.
+fn without_refinements(_types: Types, type_: TypeId) -> TypeId {
+  match form_of(_types, type_) {
+    RefinedForm { base, .. } => without_refinements(_types, type_: base),
+    _ => type_,
+  }
+}

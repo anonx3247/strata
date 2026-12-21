@@ -67,6 +67,9 @@ Picked without asking: one clause per loop or function (a tuple for several), st
 
 ## Memory and speed
 
+### Ids typed by their tree, so a child's read needs no bound check (2026-12-21)
+`tree[id]` on a `Flat` compares `id` with the tree's node count. `push` and `of_columns` could also hold a rule: every id a node stores is below the node's own id, which is below the count. A read of an id taken from a view of the same tree would then be in range. But a view is lent, says nothing of the tree it came from, and stores its ids as `u32`. So nothing at a read ties the id to the tree, and `verify` can't carry the rule through `Flat`'s reflective rows to the callers. Rows could instead store an id type branded by its tree (`Id[tree]`), given out only by `push` and by views of that tree. A read of such an id would skip the check, and any other `u32` would keep it. The gain is one compare a read: about 5% of the instructions of a pure hash pass with `--whole`, with cycles level. The cost is a type parameter on every id and on every function that holds one. Not built for now. (user's coordinator, 2026-12-21)
+
 ### Uniqueness inferred at compile time (user, 2026-12-11: the chosen direction)
 Counting stays the language's model, with no annotations. The compiler finds the values that are never shared and treats them as owned: no count operations on them, freed at their last use, changed in place without a check. One analysis replaces three things done separately today: the in-place check (`count == 1` before a write), dup/drop removal in the count pass, and the moves of `Owned`.
 - **Unique**, for a value made at an allocation site: it is only moved or lent, never kept twice, and stored only into a unique holder, by move. Lent means the callee does not keep it (`elaborate/keeping.strata` already tells kept from lent).

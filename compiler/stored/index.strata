@@ -36,7 +36,7 @@ use syntax.tree.{
   Field,
 }
 use syntax.program.{Package, modules_of}
-use stored.identity.TypeIdentity
+use stored.identity.{TypeIdentity, NamedType, AppliedType}
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = { pub module: ModulePath, pub top: Definition, pub method: usize }
@@ -79,7 +79,13 @@ pub type Entry =
 pub type MadeField = { pub id: Id, pub name: String, pub type_: Expression, pub public: Bool }
 
 /// A member a type function makes in its sum (SPEC.md 6.7): an atom when `fields` is None, else a record member with these fields. Its key `id` comes from the made type's key and `name` (`made_member_id`).
-pub type MadeMember = { pub id: Id, pub name: String, pub fields: ([]MadeField)? }
+/// A member a type function makes: a record member with `fields`, a wrapper of `payload`, or an atom with neither.
+pub type MadeMember = {
+  pub id:      Id,
+  pub name:    String,
+  pub fields:  ([]MadeField)?,
+  pub payload: Expression? = None,
+}
 
 /// The type a type function makes for its arguments: a record with these fields, or a sum of these members and then of the members it makes.
 pub type MadeType =
@@ -96,6 +102,63 @@ pub type ImplEntry = {
   pub for_derives: Bool = false,
 }
 
+/// The keys of the types, members and contracts of core the compiler reads by name; None for one the program's core does not declare.
+pub type CoreKeys = {
+  pub allocator:       Id? = None,
+  pub array:           Id? = None,
+  pub atomic_heap:     Id? = None,
+  pub brain_float16:   Id? = None,
+  pub bool:            Id? = None,
+  pub buffer:          Id? = None,
+  pub chunk:           Id? = None,
+  pub chunks:          Id? = None,
+  pub cstring:         Id? = None,
+  pub deadline:        Id? = None,
+  pub debug:           Id? = None,
+  pub dict:            Id? = None,
+  pub display:         Id? = None,
+  pub eq:              Id? = None,
+  pub err_member:      Id? = None,
+  pub float16:         Id? = None,
+  pub float32:         Id? = None,
+  pub float64:         Id? = None,
+  pub false_atom:      Id? = None,
+  pub field_type:      Id? = None,
+  pub freezing_heap:   Id? = None,
+  pub frozen_region:   Id? = None,
+  pub hash:            Id? = None,
+  pub int:             Id? = None,
+  pub list:            Id? = None,
+  pub mask:            Id? = None,
+  pub member:          Id? = None,
+  pub mutex_token:     Id? = None,
+  pub never:           Id? = None,
+  pub none_atom:       Id? = None,
+  pub option:          Id? = None,
+  pub ord:             Id? = None,
+  pub out_of_range:    Id? = None,
+  pub own_heap:        Id? = None,
+  pub owned:           Id? = None,
+  pub panic:           Id? = None,
+  pub ptr:             Id? = None,
+  pub range:           Id? = None,
+  pub range_inclusive: Id? = None,
+  pub real:            Id? = None,
+  pub receiver:        Id? = None,
+  pub ref:             Id? = None,
+  pub resource:        Id? = None,
+  pub result:          Id? = None,
+  pub sealed_heap:     Id? = None,
+  pub set_type:        Id? = None,
+  pub some_member:     Id? = None,
+  pub string:          Id? = None,
+  pub sum:             Id? = None,
+  pub task_type:       Id? = None,
+  pub true_atom:       Id? = None,
+  pub type_type:       Id? = None,
+  pub vector:          Id? = None,
+}
+
 pub type Index = {
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
   pub table:   Modules,
@@ -106,20 +169,24 @@ pub type Index = {
   pub impls: Dict[Id, []ImplEntry],
   /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
   pub named: Dict[String, Id],
+  /// The keys of core's names, as `named` gives them.
+  pub core: CoreKeys = CoreKeys {},
   /// The name each key was declared with.
   pub names: Dict[Id, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
   pub giving: Set[String] = Set {},
   /// The type each type function applied in the program makes, by the applied type's identity (SPEC.md 6.7).
   pub made: Dict[TypeIdentity, MadeType] = Dict {},
+  /// The applied type whose made sum each made member is of (SPEC.md 6.7), by the member's key.
+  pub made_owners: Dict[Id, Expression] = Dict {},
+  /// The types evaluations of type functions read while making those of `made`, by the applied type's key: made, their parts not yet indexed.
+  pub made_on_the_way: Dict[TypeIdentity, MadeType] = Dict {},
   /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
   pub derives: Set[String] = Set {},
   /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).
   pub refinement_names: Set[Id] = Set {},
   /// The keys of the `distinct` types (SPEC.md 10.2).
   pub distinct_names: Set[Id] = Set {},
-  /// The tag the next member a type function makes takes (SPEC.md 6.7): one past every tag given.
-  pub next_tag: Int = 2,
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
@@ -586,42 +653,99 @@ pub fn build_index(_packages: []Package) -> Index {
       _ => {},
     }
   }
-  index.next_tag = tags.next
+  index.core = core_keys(named: index.named)
   index
 }
 
-/// Indexes the members the type function `function` makes (SPEC.md 6.7), each under its key with a fresh tag, owned by the type function's definition as a declared member is by its sum's.
+/// The first tag of a made sum's members: the tags below it are the program's declared members' and records'.
+pub let FIRST_MADE_TAG: Int = 524288
+
+/// How many tags made sums' members share, up to the tag limit.
+let MADE_TAGS: Int = 524288
+
+/// The tag of the first member of a made sum, the others' following it in their order: worked out from the member's key alone, so every part of a build that makes the sum gives its members the same tags. It is a multiple of a power of two no smaller than the count of members, so a member's place among them is the tag's low bits.
+pub fn first_made_tag(made: []MadeMember) -> Int {
+  mut step := 1
+  while step < made.len().to_int() {
+    step *= 2
+  }
+  match made.get(0) {
+    Some(first) => FIRST_MADE_TAG + first.id.id.to_int() % (MADE_TAGS / step).max(1) * step,
+    None => FIRST_MADE_TAG,
+  }
+}
+
+/// `index` with the types `other` holds made that it doesn't: each with its members and its fields' names, as the evaluation that made it left them.
+pub fn with_types_made(index, other: Index) -> Index {
+  mut joined := index
+  for (applied, type_) in other.made.items() {
+    if joined.made.contains(applied) {
+      continue
+    }
+    mut joined.made.insert(key: applied, value: type_)
+    match type_ {
+      MadeRecord(fields) => {
+        for field in fields {
+          mut joined.names.insert(key: field.id, value: field.name)
+        }
+      },
+      MadeSum { made, .. } => match applied {
+        NamedType { key } => add_made_members(index: mut joined, function: key, made),
+        AppliedType { generic: NamedType { key }, .. } => add_made_members(
+          index:    mut joined,
+          function: key,
+          made,
+        ),
+        _ => (),
+      },
+    }
+  }
+  for (applied, type_) in other.made_on_the_way.items() {
+    if !joined.made_on_the_way.contains(applied) {
+      mut joined.made_on_the_way.insert(key: applied, value: type_)
+    }
+  }
+  joined
+}
+
+/// Indexes the members the type function `function` makes (SPEC.md 6.7), each under its key with its tag (`first_made_tag`), owned by the type function's definition as a declared member is by its sum's.
 pub fn add_made_members(mut index: Index, function: Id, made: []MadeMember) {
   (module, owner) := match index.entries.get(function) {
     Some(TypeEntry { module, definition, .. }) => (module, definition),
     _ => return,
   }
-  for member in made {
+  first_tag := first_made_tag(made)
+  for (place, member) in made.enumerate() {
     if index.entries.contains(member.id) {
       continue
     }
-    tag := index.next_tag
-    index.next_tag = tag + 1
+    tag := first_tag + place.to_int()
     mut index.names.insert(key: member.id, value: member.name)
-    entry := match member.fields {
-      Some(fields) => MemberEntry {
-        module,
-        owner,
-        inner: Expression {
-          type_: None,
-          form: RecordType {
-            fields: [Field {
-              id: field.id,
-              public: field.public,
-              type_: field.type_,
-              default: None,
-            } for field in fields],
-            open: false,
+    for field in member.fields or [] {
+      mut index.names.insert(key: field.id, value: field.name)
+    }
+    entry := match member.payload {
+      Some(inner) => MemberEntry { module, owner, inner, tag },
+      None => match member.fields {
+        Some(fields) => MemberEntry {
+          module,
+          owner,
+          inner: Expression {
+            type_: None,
+            form: RecordType {
+              fields: [Field {
+                id: field.id,
+                public: field.public,
+                type_: field.type_,
+                default: None,
+              } for field in fields],
+              open: false,
+            },
           },
+          tag,
         },
-        tag,
+        None => AtomEntry { module, owner, tag },
       },
-      None => AtomEntry { module, owner, tag },
     }
     mut index.entries.insert(key: member.id, value: entry)
   }
@@ -652,6 +776,65 @@ noalloc fn plain_base(_type: Expression) -> Expression {
   match _type.form {
     Refinement { base, .. } => plain_base(base),
     _ => _type,
+  }
+}
+
+/// The keys `named` gives core's names.
+fn core_keys(named: Dict[String, Id]) -> CoreKeys {
+  CoreKeys {
+    allocator: named.get("core:allocator.Allocator"),
+    array: named.get("core:collections.Array"),
+    atomic_heap: named.get("core:allocator.AtomicHeap"),
+    brain_float16: named.get("core:numbers.bf16"),
+    bool: named.get("core:types.Bool"),
+    buffer: named.get("core:collections.Buffer"),
+    chunk: named.get("core:simd.Chunk"),
+    chunks: named.get("core:simd.Chunks"),
+    cstring: named.get("core:foreign.CString"),
+    deadline: named.get("core:channel.Deadline"),
+    debug: named.get("core:text.Debug"),
+    dict: named.get("core:collections.Dict"),
+    display: named.get("core:text.Display"),
+    eq: named.get("core:ops.Eq"),
+    err_member: named.get("core:types.Err"),
+    float16: named.get("core:numbers.f16"),
+    float32: named.get("core:numbers.f32"),
+    float64: named.get("core:numbers.f64"),
+    false_atom: named.get("core:types.False"),
+    field_type: named.get("core:types.Field"),
+    freezing_heap: named.get("core:allocator.FreezingHeap"),
+    frozen_region: named.get("core:memory.FrozenRegion"),
+    hash: named.get("core:numbers.Hash"),
+    int: named.get("core:numbers.Int"),
+    list: named.get("core:collections.List"),
+    mask: named.get("core:simd.Mask"),
+    member: named.get("core:types.Member"),
+    mutex_token: named.get("core:memory.MutexToken"),
+    never: named.get("core:types.Never"),
+    none_atom: named.get("core:types.None"),
+    option: named.get("core:types.Option"),
+    ord: named.get("core:ops.Ord"),
+    out_of_range: named.get("core:numbers.OutOfRange"),
+    own_heap: named.get("core:allocator.OwnHeap"),
+    owned: named.get("core:memory.Owned"),
+    panic: named.get("core:errors.panic"),
+    ptr: named.get("core:foreign.Ptr"),
+    range: named.get("core:collections.Range"),
+    range_inclusive: named.get("core:collections.RangeInclusive"),
+    real: named.get("core:numbers.Real"),
+    receiver: named.get("core:channel.Receiver"),
+    ref: named.get("core:memory.Ref"),
+    resource: named.get("core:resource.Resource"),
+    result: named.get("core:types.Result"),
+    sealed_heap: named.get("core:allocator.SealedHeap"),
+    set_type: named.get("core:collections.Set"),
+    some_member: named.get("core:types.Some"),
+    string: named.get("core:text.String"),
+    sum: named.get("core:types.Sum"),
+    task_type: named.get("core:task.Task"),
+    true_atom: named.get("core:types.True"),
+    type_type: named.get("core:types.Type"),
+    vector: named.get("core:simd.Vector"),
   }
 }
 

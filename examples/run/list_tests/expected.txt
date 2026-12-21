@@ -1,0 +1,15 @@
+Grace 85
+nobody
+Alan 41
+true false
+false true
+nobody
+5 35
+3 4
+b 2 b! 2 3
+true true
+3
+true true
+true false
+[3, 4] true
+3 ["Ada", "Grace", "Alan"]

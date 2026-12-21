@@ -8,7 +8,7 @@ use syntax.program.{Package, Report, Unplaced}
 use storage.files.SourceModule
 use storage.store.read_files
 use package.loading.{Loaded, Parsed, ReadPackage, load_parsed, parsed_files, load_parsed_stored}
-use package.tree_store.{Store, files_hash, holds_entry}
+use package.tree_store.{Store, files_hash, holds_entry, unstored_mark}
 use storage.files.SourcePackage
 use syntax.program.WrittenPackage
 
@@ -86,7 +86,14 @@ pub fn load_read(
   numbering: Modules? = None,
 ) -> Current ! []Report {
   loaded := load_parsed(parsed, dependencies, numbering)!
-  Current { loaded, conflicts: loaded.conflicts }
+  if loaded.conflicts.len() > 0 {
+    return Current { loaded, conflicts: loaded.conflicts }
+  }
+  marked := Loaded {
+    ...loaded,
+    package: Package { ...loaded.package, stored: unstored_mark(files: loaded.files, dependencies) },
+  }
+  Current { loaded: marked, conflicts: loaded.conflicts }
 }
 
 /// The package in `folder` loaded as its text is now.

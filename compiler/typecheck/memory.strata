@@ -1,0 +1,812 @@
+//! Allocators' blocks, arenas, frozen regions and what an `Owned`, a `Frozen` or an `Arc` holds (SPEC.md 10).
+
+use syntax.walk
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Allocated,
+  Call,
+  Construct,
+  Expression,
+  FieldAccess,
+  FieldValue,
+  Id,
+  ListLiteral,
+  Local,
+  RecordLiteral,
+  Static,
+  Target,
+  Tuple,
+}
+use syntax.written.{
+  WrittenAllocated,
+  WrittenApply,
+  WrittenBind,
+  WrittenExpression,
+  WrittenMember,
+  WrittenName,
+  WrittenStatement,
+}
+use typecheck.calls.coerce
+use typecheck.expressions.infer
+use typecheck.following.{
+  ArcBound,
+  ArcGiven,
+  Linear,
+  LockBody,
+  OpenArena,
+  OwnedTake,
+  PartGiven,
+  RegionValue,
+}
+use typecheck.meanings.{FunctionMeaning, ParameterMeaning}
+use typecheck.questions.{crosses_tasks, fields_in, holds_key, implements_contract, is_number, is_of}
+use typecheck.relations.{head, head_form}
+use typecheck.rewritten.{allocator_made_for_block, carries, is_copy_call, is_made_for_block}
+use typecheck.state.{State, Typed, Variable, find_local, make, report, show}
+use typecheck.tasks.lock_body_scan
+use typecheck.type_forms.{NamedForm, RecordForm, TupleForm, form_of, type_for}
+
+/// The frozen region a value is made in, by the binder of its variable: `region { body }` or `region.freeze(x)` (SPEC.md 10.4).
+pub fn region_of(mut state: State, value: WrittenExpression) -> usize? {
+  base := match value.form {
+    WrittenAllocated { allocator, .. } => allocator,
+    WrittenApply { function, .. } => match function.form {
+      WrittenMember { base, name } => if name == "freeze" {
+        base
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    WrittenMember { base, name } => if name == "value" {
+      return region_of(mut state, value: base)
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  match base.form {
+    WrittenName { name } => {
+      found := find_local(state, name)?
+      key_here := state.core.frozen_region
+      if is_of(mut state, type_: found.type_, key: key_here) {
+        found.binder
+      } else {
+        None
+      }
+    },
+    _ => None,
+  }
+}
+
+/// Notes the variables a binding just made from a frozen region's value: each is the region's until it closes.
+pub fn region_valued(mut state: State, value: WrittenExpression, locals_before: usize) {
+  region := region_of(mut state, value) or return
+  for binding in state.locals.drop(locals_before) {
+    mut state.region_values.push(RegionValue { binder: binding.binder, region })
+  }
+}
+
+/// A read of a frozen region's value, or of a part of one, after the region closed is refused: its memory is gone (SPEC.md 10.4). A read before is noted for the statement around it (`region_parts_kept`).
+pub fn region_value_read(mut state: State, position: usize, binding: Variable) {
+  for held in state.region_values {
+    if held.binder == binding.binder {
+      if state.closed_regions.contains(held.region) {
+        report(
+          mut state,
+          position,
+          message: f"`{binding.name}` holds a frozen region's value or a part of one, and the region is closed here: use it before `close`, or keep a `.copy()` of it (SPEC.md 10.4)",
+        )
+        return
+      }
+      mut state.region_reads.push(held.region)
+    }
+  }
+}
+
+/// The frozen region a value comes from, by the binder of the region's variable: a variable bound to its value, or `region.freeze(x)` (SPEC.md 10.4).
+pub fn region_of_value(mut state: State, value: Expression) -> usize? {
+  match value.form {
+    Local { binder } => {
+      for held in state.region_values {
+        if held.binder == binder {
+          return held.region
+        }
+      }
+      None
+    },
+    Call { arguments, .. } => {
+      first := arguments.get(0)?
+      match first.value.form {
+        Local { binder } => {
+          for binding in state.locals {
+            if binding.binder == binder && is_of_frozen(mut state, type_: binding.type_) {
+              return binder
+            }
+          }
+          None
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/// A frozen region's value stored into a receiver declared before the region's variable is refused while the region is open: the receiver outlives the region (SPEC.md 10.4).
+pub fn region_value_stored_outside(
+  mut state: State,
+  position, receiver: usize,
+  stored: Expression,
+) {
+  region := region_of_value(mut state, value: stored) or return
+  if receiver < region && !state.closed_regions.contains(region) {
+    for binding in state.locals {
+      if binding.binder == receiver {
+        report(
+          mut state,
+          position,
+          message: f"a frozen region's value can't be stored in `{binding.name}`, made before the region: it would outlive the region (SPEC.md 10.4)",
+        )
+        return
+      }
+    }
+  }
+}
+
+/// A part read through a frozen region's value is the region's, as the value is (SPEC.md 10.4, law `frozen_parts_borrowed`): when a statement reads one, each variable it binds and each variable it changes (assigned, or given as `mut`) holds a part of the region from then on, unless its type holds no block, or the statement binds a `.copy()`.
+pub fn region_parts_kept(
+  mut state: State,
+  written: WrittenStatement,
+  reads_before, writes_before, locals_before: usize,
+) {
+  if state.region_reads.len() <= reads_before {
+    return
+  }
+  regions: []usize = state.region_reads.drop(reads_before)
+  copied := match written.form {
+    WrittenBind { value, .. } => is_copy_call(written: value),
+    _ => false,
+  }
+  mut holders: []usize = []
+  if !copied {
+    for binding in state.locals.drop(locals_before) {
+      if !holds_no_block(mut state, type_: binding.type_) {
+        mut holders.push(binding.binder)
+      }
+    }
+  }
+  for binder in state.written_binders.drop(writes_before) {
+    for binding in state.locals {
+      if binding.binder == binder && !holds_no_block(mut state, type_: binding.type_) {
+        mut holders.push(binder)
+      }
+    }
+  }
+  for binder in holders {
+    for region in regions {
+      if !state.region_values.any(held -> held.binder == binder && held.region == region) {
+        mut state.region_values.push(RegionValue { binder, region })
+      }
+    }
+  }
+}
+
+/// Whether a value of a type is plain words: a number, a `Bool`, or a tuple of such.
+pub fn holds_no_block(mut state: State, type_: TypeId) -> Bool {
+  whole := head(mut state.solver, type_)
+  if is_number(mut state, type_: whole) {
+    return true
+  }
+  match form_of(state.solver.types, type_: whole) {
+    NamedForm { key, .. } => key == state.core.bool,
+    TupleForm { elements } => all_hold_no_block(mut state, items: elements),
+    _ => false,
+  }
+}
+
+/// `region.close()` on a frozen region's variable: its values can't be read after it, and a task given a part of it must have ended.
+pub fn region_closed(mut state: State, position: usize, receiver: Typed) {
+  match receiver.expression.form {
+    Local { binder } => if is_of_frozen(mut state, type_: receiver.type_) {
+      if state.region_tasks.any(held -> held.region == binder) {
+        report(
+          mut state,
+          position,
+          message: "a task given a frozen region's value or a part of one may still run here: close the region after the `scope` that awaits the task (SPEC.md 10.4)",
+        )
+      }
+      mut state.closed_regions.push(binder)
+    },
+    _ => (),
+  }
+}
+
+/// Owned is deep (SPEC.md 10.7, law `owned_is_deep`): what an `Owned` holds is plain, crosses tasks, or is `Owned` itself, but for the one block of a `String`, a list or an array whose items are so. Then no block inside it has a holder outside it.
+pub fn owned_contents(mut state: State, position: usize, type_: TypeId) {
+  whole := head(mut state.solver, type_)
+  inner: []TypeId = match form_of(state.solver.types, type_: whole) {
+    NamedForm { key, arguments } => if key == state.core.string {
+      []
+    } else if key == state.core.list || key == state.core.array {
+      arguments.take(1)
+    } else {
+      [whole]
+    },
+    _ => [whole],
+  }
+  for part in inner {
+    if !owned_part(mut state, type_: part) {
+      shown := show(mut state, type_: part)
+      report(
+        mut state,
+        position,
+        message: f"an `Owned` holds only what is plain, crosses tasks, or is `Owned` itself, so that nothing inside it has another holder (SPEC.md 10.7): `{shown}` holds blocks; make each such part `Owned`",
+      )
+      return
+    }
+  }
+}
+
+/// `owned(x)` of a variable: `x` is given up there, so a later use is refused, and the value must have no other holder, found once the package is elaborated (`OwnedTake`, SPEC.md 10.7). A fresh value (a call's result, a literal, `x.copy()`) has none.
+pub fn owned_taken(mut state: State, position: usize, value: WrittenExpression) {
+  match value.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => {
+        if binding.depth < state.lambda_depth || binding.task < state.task_depth {
+          report(
+            mut state,
+            position,
+            message: f"`owned({name})` takes a value with one holder, and the variable `{name}` is captured here: write `owned({name}.copy())`",
+          )
+          return
+        }
+        mut state.owned_takes.push(
+          OwnedTake {
+            definition: state.definition,
+            taker: state.core.make_owned,
+            binder: binding.binder,
+            position,
+            name,
+          },
+        )
+        mut state.linear.push(
+          Linear {
+            binder: binding.binder,
+            name,
+            duty: false,
+            gone: position,
+            loops: state.loops,
+            local: 0,
+          },
+        )
+      },
+      None => (),
+    },
+    _ => (),
+  }
+}
+
+/// Whether a part of an `Owned`'s value can have no holder outside it: it crosses tasks, or is made of `Owned` values and such parts.
+pub fn owned_part(mut state: State, type_: TypeId) -> Bool {
+  if crosses_tasks(mut state, type_) {
+    return true
+  }
+  whole := head(mut state.solver, type_)
+  match form_of(state.solver.types, type_: whole) {
+    RecordForm { fields, .. } => {
+      for field in fields {
+        if !owned_part(mut state, type_: field.type_) {
+          return false
+        }
+      }
+      true
+    },
+    TupleForm { elements } => {
+      for element in elements {
+        if !owned_part(mut state, type_: element) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+/// An `arc { … }` given to a call's parameter: refused once the callee is known to neither keep that parameter nor give it to a task (`ArcGiven`, SPEC.md 10.5); a callee not known by its key is taken to keep it.
+pub fn arc_given(
+  mut state: State,
+  position: usize,
+  info: FunctionMeaning,
+  target: Target,
+  parameter: ParameterMeaning,
+) {
+  match target {
+    Static { definition, .. } => mut state.arc_givens.push(
+      ArcGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+      },
+    ),
+    _ => (),
+  }
+}
+
+/// What a block run under an allocator can't hold (SPEC.md 10.3), as the reason, or None: under an allocator that counts nothing (an arena), an `Atomic` or a `Mutex`, whose holder would never be let go of; a counted allocator holds what a task's heap holds.
+pub fn refused_under(mut state: State, counted: Bool, type_: TypeId) -> String? {
+  if !counted && holds_cell(mut state, type_) {
+    "an `Atomic` or a `Mutex`: an arena's blocks are not counted, so a cell's holder would never be let go of (SPEC.md 10.8)"
+  } else {
+    None
+  }
+}
+
+/// `allocator { body }` or `allocator (inputs) { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block. With inputs, the body reads only them, read-only, as an arena's does. Under an arena (`SealedHeap`) the body is sealed, reads only its inputs, may wait, and may run inside another arena.
+pub fn allocator_block(
+  mut state: State,
+  position: usize,
+  allocator: WrittenExpression,
+  inputs: []WrittenExpression,
+  body: WrittenExpression,
+  expected: TypeId?,
+) -> Typed {
+  if allocator.form is (WrittenApply { .. }) {
+    return infer(
+      mut state,
+      written: allocator_made_for_block(position, allocator, inputs, body),
+      expected,
+    )
+  }
+  given := infer(mut state, written: allocator, expected: None)
+  given_type := head(mut state.solver, type_: given.type_)
+  allocator_contract := state.core.allocator_close.contract_
+  if !implements_contract(mut state, type_: given_type, contract_: allocator_contract) {
+    message_ := f"a block runs under an allocator, a value whose type implements `Allocator`, and `{show(mut state, type_: given.type_)}` doesn't (SPEC.md 10.3)"
+    report(mut state, position: allocator.position, message: message_)
+  }
+  own_heap_contract := state.core.own_heap
+  sealed_heap_contract := state.core.sealed_heap
+  own_heap := implements_contract(mut state, type_: given_type, contract_: own_heap_contract)
+  arena_heap := implements_contract(mut state, type_: given_type, contract_: sealed_heap_contract)
+  atomic_heap_contract := state.core.atomic_heap
+  freezing_heap_contract := state.core.freezing_heap
+  wrapper: Id? = if implements_contract(
+    mut state,
+    type_:     given_type,
+    contract_: atomic_heap_contract,
+  ) {
+    state.core.arc_value
+  } else if implements_contract(mut state, type_: given_type, contract_: freezing_heap_contract) {
+    state.core.frozen_value
+  } else {
+    None
+  }
+  wanted := match wrapper {
+    Some(key) => match expected {
+      Some(outer) => read_through_inner(mut state, type_: outer, key),
+      None => None,
+    },
+    None => expected,
+  }
+  if own_heap && !arena_heap && is_made_for_block(allocator) {
+    report(
+      mut state,
+      position: allocator.position,
+      message:  "an allocator made in a block's head is closed when the block ends, and this one keeps the block's value in it: make it before, `mut p := pool()`, and close it when its value is no longer used (SPEC.md 10.3)",
+    )
+  }
+  if state.arenas.len() > 0 && !arena_heap {
+    report(
+      mut state,
+      position,
+      message: "an allocator's block can't run inside an arena: an arena writes nothing outside it and counts nothing, so a counted allocator's blocks can't be made from it (SPEC.md 10.3)",
+    )
+  }
+  mut read: []Expression = []
+  mut binders: []usize = []
+  for input in inputs {
+    named := infer(mut state, written: input, expected: None)
+    if arena_heap {
+      match refused_under(mut state, counted: false, type_: named.type_) {
+        Some(why) => report(
+          mut state,
+          position: input.position,
+          message:  f"an arena's input can't hold {why}",
+        ),
+        None => (),
+      }
+      if holds_end_or_handle(mut state, type_: named.type_) {
+        report(
+          mut state,
+          position: input.position,
+          message:  "an arena sends nothing out: an input can't hold a channel's end or a task's handle (SPEC.md 10.3)",
+        )
+      }
+    }
+    match named.expression.form {
+      Local { binder } => mut binders.push(binder),
+      _ => (),
+    }
+    mut read.push(named.expression)
+  }
+  sealed := arena_heap || !own_heap || inputs.len() > 0
+  saved_loops := state.loops
+  state.loops = 0
+  if sealed {
+    mut state.arenas.push(OpenArena {
+      inputs: if inputs.len() > 0 || arena_heap {
+        binders
+      } else {
+        [binding.binder for binding in state.locals]
+      },
+      scopes: state.scopes,
+      allocator: !arena_heap,
+    })
+  }
+  typed := infer(mut state, written: body, expected: wanted)
+  if sealed {
+    state.arenas = state.arenas.take(state.arenas.len() - 1)
+  }
+  state.loops = saved_loops
+  value := match wanted {
+    Some(inner) => coerce(mut state, typed, expected: inner, position: body.position),
+    None => typed.expression,
+  }
+  type_ := wanted or typed.type_
+  if arena_heap {
+    if refused_under(mut state, counted: false, type_) is Some(_)
+      || makes_cell(mut state, node: walk.ExpressionNode(value)) {
+      report(
+        mut state,
+        position,
+        message: "an arena can't make an `Atomic` or a `Mutex`, nor give one: an arena's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8); make it before the arena",
+      )
+    }
+  } else {
+    mut found: []String = []
+    mut calls: []Id = []
+    lock_body_scan(node: walk.ExpressionNode(value), inside_lambda: false, mut found, mut calls)
+    for what in found {
+      report(
+        mut state,
+        position,
+        message: f"an allocator's block can't {what}: the allocator is the running one until the block ends, which nothing waits for nor skips (SPEC.md 10.3); do it before or after the block",
+      )
+    }
+    mut state.lock_bodies.push(
+      LockBody { position, calls, form: "an allocator's block", section: "10.3" },
+    )
+    match refused_under(mut state, counted: own_heap, type_) {
+      Some(why) => report(mut state, position, message: f"an allocator's block can't give {why}"),
+      None => (),
+    }
+    if wrapper == Some(state.core.frozen_value) {
+      unfreezable_refused(mut state, position, type_)
+    }
+  }
+  allocated := make(
+    mut state,
+    position,
+    type_,
+    form: Allocated { allocator: given.expression, inputs: read, body: value },
+  )
+  match wrapper {
+    Some(key) => wrapped(mut state, position, key, inner: type_, value: allocated),
+    None => Typed { expression: allocated, type_ },
+  }
+}
+
+/// A variable bound alone to an `arc { … }`, or to a literal holding one, is noted, to be refused once its value is found to reach no task (`ArcBound`, SPEC.md 10.5); an `arc { … }` whose value is thrown away is refused here.
+pub fn arc_bound(mut state: State, position: usize, expression: Expression, locals_before: usize) {
+  if !holds_arc_block(mut state, expression) {
+    return
+  }
+  if state.locals.len() == locals_before {
+    report(
+      mut state,
+      position,
+      message: "an `arc` block's value is thrown away here: an `Arc[T]` is counted atomically to be shared between tasks; build a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+    )
+    return
+  }
+  bound: []Variable = state.locals.drop(locals_before)
+  if bound.len() != 1 {
+    return
+  }
+  for binding in bound {
+    mut state.arc_bounds.push(
+      ArcBound {
+        definition: state.definition,
+        binder: binding.binder,
+        position,
+        name: binding.name,
+      },
+    )
+  }
+}
+
+/// Whether a value is an `arc { … }`, or a record, tuple, list or sum literal holding one as a whole part.
+pub fn holds_arc_block(mut state: State, expression: Expression) -> Bool {
+  match expression.form {
+    Construct { named, value } => named == state.core.arc_value && made_by_arc_block(expression)
+      || holds_arc_block(mut state, expression: value),
+    RecordLiteral { fields, .. } => any_holds_arc_block(
+      mut state,
+      items: [field.value for field in fields],
+    ),
+    Tuple { elements } => any_holds_arc_block(mut state, items: elements),
+    ListLiteral { elements } => any_holds_arc_block(mut state, items: elements),
+    _ => false,
+  }
+}
+
+/// Whether an `Arc` wrapper holds an allocator's block: an `arc { … }`, not an `Arc` built by core.
+pub fn made_by_arc_block(expression: Expression) -> Bool {
+  match expression.form {
+    Construct { value: literal, .. } => match literal.form {
+      RecordLiteral { fields, .. } => fields.any(field -> field.value.form is Allocated { .. }),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The `T` of a read-through wrapper `key[T]` (`Frozen`, `Arc`, SPEC.md 10.4, 10.5), when `declared` is one.
+pub fn read_through_inner(mut state: State, type_: TypeId, key: Id) -> TypeId? {
+  match head_form(mut state.solver, type_) {
+    NamedForm { key: named, arguments } => if named == key {
+      arguments.get(0)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// `value`, of type `inner`, in the read-through wrapper `key` (`Frozen`, `Arc`): `key { value }`, one word held in place.
+pub fn wrapped(
+  mut state: State,
+  position: usize,
+  key: Id,
+  inner: TypeId,
+  value: Expression,
+) -> Typed {
+  own := type_for(mut state.solver.types, form: NamedForm { key, arguments: [inner] })
+  mut fields: []FieldValue = []
+  for field in fields_in(mut state, type_: own) or [] {
+    if field.name == "value" {
+      mut fields.push(FieldValue { field: field.key, value })
+    }
+  }
+  key_here := state.core.mutex
+  literal_node := make(mut state, position, type_: own, form: RecordLiteral { base: None, fields })
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_: own,
+      form:  Construct { named: key, value: literal_node },
+    ),
+    type_: own,
+  }
+}
+
+/// Whether a type holds an `Atomic` or a `Mutex` (SPEC.md 10.8): a counted cell, which can't be frozen nor made in an arena.
+pub fn holds_cell(mut state: State, type_: TypeId) -> Bool {
+  keys := [state.core.atomic, state.core.mutex]
+  holds_key(mut state, type_, keys)
+}
+
+/// A call giving a `Frozen[T]` whose `T` can't be frozen is refused (SPEC.md 10.4, 10.8), as `region.freeze(x)` with `x` holding a cell, a channel's end or a task's handle.
+pub fn frozen_cell_refused(mut state: State, position: usize, type_: TypeId) {
+  match head_form(mut state.solver, type_) {
+    NamedForm { key, arguments } => if key == state.core.frozen_value {
+      for argument in arguments {
+        unfreezable_refused(mut state, position, type_: argument)
+      }
+    },
+    _ => (),
+  }
+}
+
+/// A value of type `declared` being frozen is refused when it holds a cell (SPEC.md 10.8), a channel's end or a task's handle (SPEC.md 10.4).
+pub fn unfreezable_refused(mut state: State, position: usize, type_: TypeId) {
+  if holds_cell(mut state, type_) {
+    report(mut state, position, message: FROZEN_CELL)
+  }
+  if holds_end_or_handle(mut state, type_) {
+    report(
+      mut state,
+      position,
+      message: "a value that holds a channel's end or a task's handle can't be frozen: it is one task's (SPEC.md 10.4)",
+    )
+  }
+}
+
+/// Whether code calls `atomic` or `mutex` itself.
+pub fn makes_cell(mut state: State, node: walk.Node) -> Bool {
+  match node {
+    walk.ExpressionNode(expression) => match expression.form {
+      Call { target: Static { definition, .. }, .. } => if definition == state.core.make_atomic
+        || definition == state.core.make_mutex {
+        key_here := state.core.reply
+        key_here_2 := state.core.receiver
+        key_here_3 := state.core.task
+        return true
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  any_makes_cell(mut state, items: walk.children(node))
+}
+
+/// Whether a type holds a channel's end, a task's handle or a `Reply`: what can't be frozen, nor read by an arena.
+pub fn holds_end_or_handle(mut state: State, type_: TypeId) -> Bool {
+  keys := [state.core.sender, state.core.receiver, state.core.task, state.core.reply]
+  holds_key(mut state, type_, keys)
+}
+
+/// A variable read in an arena (SPEC.md 10.3): one bound outside it is among the inputs of each arena between its binder and the read.
+pub fn arena_reads(mut state: State, position: usize, binding: Variable) {
+  mut level := binding.arenas_around
+  while level < state.arenas.len() {
+    named := match state.arenas.get(level) {
+      Some(enclosing) => enclosing.inputs.contains(binding.binder),
+      None => true,
+    }
+    if !named {
+      report(
+        mut state,
+        position,
+        message: f"an arena reads only what it names: write `{binding.name}` among its inputs, `a (…, {binding.name})` (SPEC.md 10.3)",
+      )
+      return
+    }
+    level += 1
+  }
+}
+
+/// The variable a chain of field reads starts from: `x` of `x.f.g`.
+pub fn record_root(expression: Expression) -> usize? {
+  match expression.form {
+    Local { binder } => binder,
+    FieldAccess { record: inner, .. } => record_root(expression: inner),
+    _ => None,
+  }
+}
+
+/// A variable changed in an arena (SPEC.md 10.3): only one bound inside it.
+pub fn arena_writes(mut state: State, position: usize, binding: Variable) {
+  if binding.arenas_around < state.arenas.len() {
+    if state.arenas.any(open -> open.allocator) {
+      message_ := f"an allocator's block that names its inputs, or runs under an allocator with no heap of its own, changes nothing outside it: `{binding.name}` is bound outside the block; give the new value as the block's (SPEC.md 10.3)"
+      report(mut state, position, message: message_)
+      return
+    }
+    report(
+      mut state,
+      position,
+      message: f"an arena changes nothing outside it: `{binding.name}` is bound outside the arena; give the new value as the arena's (SPEC.md 10.3)",
+    )
+  }
+}
+
+/// A part of a frozen region's value given to a call: refused where the callee keeps the parameter (it stores, sends, returns or moves it) or sends it on a channel (`Sender`, `Reply`), since the holder it keeps can outlive the region (SPEC.md 10.4). A static callee is judged once the package's functions are known (`PartGiven`); any other counts as keeping it.
+pub fn region_part_given(
+  mut state: State,
+  info: FunctionMeaning,
+  target: Target,
+  parameter: ParameterMeaning,
+  value: WrittenExpression,
+) {
+  if is_copy_call(written: value) {
+    return
+  }
+  mut part: String? = None
+  for held in state.region_values {
+    if state.closed_regions.contains(held.region) {
+      continue
+    }
+    for binding in state.locals {
+      if binding.binder == held.binder && carries(written: value, name: binding.name) {
+        part = Some(binding.name)
+      }
+    }
+  }
+  mut moved := false
+  if part is None {
+    for held in state.scope_moved {
+      if carries(written: value, name: held.name) {
+        part = Some(held.name)
+        moved = true
+      }
+    }
+  }
+  name := part or return
+  sends := info.has_self
+    && match info.parameters.get(0) {
+      Some(receiver) => receiver.key != parameter.key
+        && match head_form(mut state.solver, type_: receiver.type_) {
+          NamedForm { key, .. } => key == state.core.sender || key == state.core.reply,
+          _ => false,
+        },
+      None => false,
+    }
+  if sends {
+    held := if moved {
+      f"`{name}` is moved into this scope (`scope move`), and nothing may keep a part of it: give `{name}.copy()` (SPEC.md 9.6)"
+    } else {
+      f"`{name}` holds a frozen region's value or a part of one, which can't outlive the region: give `{name}.copy()` (SPEC.md 10.4)"
+    }
+    report(
+      mut state,
+      position: value.position,
+      message:  f"`{info.name}` sends its parameter `{parameter.name}` to another task, and {held}",
+    )
+    return
+  }
+  match target {
+    Static { definition, .. } => mut state.parts_given.push(
+      PartGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position: value.position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+        argument: name,
+        moved,
+      },
+    ),
+    _ => if moved {
+      report(
+        mut state,
+        position: value.position,
+        message:  f"`{info.name}` is called through a function value, a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept, and `{name}` is moved into this scope (`scope move`): give `{name}.copy()` (SPEC.md 9.6)",
+      )
+    },
+  }
+}
+
+/// Why a value holding a cell can't be frozen (SPEC.md 10.8).
+pub let FROZEN_CELL: String = "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen region's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8)"
+
+/// Whether a type is core's `FrozenRegion`.
+pub fn is_of_frozen(mut state: State, type_: TypeId) -> Bool {
+  key := state.core.frozen_region
+  is_of(mut state, type_, key)
+}
+
+/// Whether holds no block is true of each of `items`.
+pub fn all_hold_no_block(mut state: State, items: []TypeId) -> Bool {
+  for item in items {
+    if !holds_no_block(mut state, type_: item) {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether holds arc block is true of one of `items`.
+pub fn any_holds_arc_block(mut state: State, items: []Expression) -> Bool {
+  for item in items {
+    if holds_arc_block(mut state, expression: item) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether makes cell is true of one of `items`.
+pub fn any_makes_cell(mut state: State, items: []walk.Node) -> Bool {
+  for item in items {
+    if makes_cell(mut state, node: item) {
+      return true
+    }
+  }
+  false
+}
