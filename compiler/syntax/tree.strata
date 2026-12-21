@@ -274,6 +274,15 @@ pub fn type_place(mut table: TypeTable, tree: Expression) -> TypeIndex {
   }
 }
 
+/// A table over a module's types `trees`, by place, each place found again by its tree.
+pub fn table_of(trees: []Expression) -> TypeTable {
+  mut places: Dict[Expression, TypeIndex] = Dict {}
+  for (at, tree) in trees.enumerate() {
+    mut places.insert(key: tree, value: TypeIndex(wrap_u32(Int(at))))
+  }
+  TypeTable { trees, places }
+}
+
 /// The type at `place` in a module's types, by place; None for none or a place past them.
 pub fn type_tree(types: []Expression, place: TypeIndex?) -> Expression? {
   types.get(usize(place?.value))
