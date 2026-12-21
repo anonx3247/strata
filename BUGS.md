@@ -88,6 +88,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Printer
 
+- [ ] **the printer drops the type arguments of a generic call whose arguments don't name them.** `match of_columns[Chain, Never](columns) { Ok(tree) => …, Err(_) => … }` (in a module that declares `Chain`) is refused by `strata fmt`: "the printer's text of this package does not check … write the type here: it could not be inferred". `of_columns`'s `T` and `Kept` appear only in its result. The workaround is an annotated binding: `read: Result[Flat[Chain, Never], ColumnsRefused] = of_columns(columns)`.
+  Where: the printer, which reprints a call from the elaborated tree without its explicit type arguments. Source: flat-speed (#1899). Confidence: sure (2026-12-21).
+
 - [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
   Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).
 
