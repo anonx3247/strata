@@ -28,7 +28,6 @@ use typecheck.questions.{
   impls_for,
   is_never,
   is_of,
-  is_open_literal,
   is_unknown,
   method_named,
   named_head,
@@ -368,9 +367,9 @@ pub fn method_call(
   }
   mut choices := methods_of(mut state, receiver: receiver.type_, name, only)
   mut inferred: []Typed = []
-  if choices.len() > 1 && is_open_literal(state, type_: receiver.type_) {
+  if choices.len() > 1 {
     inferred = infer_all(mut state, arguments)
-    choices = literal_methods(mut state, choices, receiver: receiver.type_, inferred)
+    choices = methods_taking(mut state, choices, receiver: receiver.type_, inferred)
   }
   if choices.len() > 1 {
     homes := [home_shown(state, home: choice.info.home) for choice in choices]
@@ -472,8 +471,8 @@ pub fn method_call(
   refuse(mut state, position, message)
 }
 
-/// Of the methods an integer or decimal literal may have, those that take these arguments; when several do, the one of `Int` or `Real`.
-pub fn literal_methods(
+/// Of the methods a receiver may have, those that take these arguments; when several do and the receiver is a literal, the one of `Int` or `Real`.
+pub fn methods_taking(
   mut state: State,
   choices: []MethodChoice,
   receiver: TypeId,
