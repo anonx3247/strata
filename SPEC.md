@@ -873,6 +873,7 @@ type Id = { module_id: u32, id: u32 where it != 0 }
 distinct type NodeIndex = u32
 type Modules = { paths: List[ModulePath], numbers: Dict[ModulePath, u32] }
 type NodeKey = { definition: Id, node: NodeIndex }
+distinct type TypeIndex = u32
 type ModulePath = { package: Name, path: List[Name] }
 type Name = String where is_identifier(it)
 ```
@@ -888,10 +889,16 @@ type Name = String where is_identifier(it)
   - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
   - `strata rename old new` rewrites the name and every use of it in the package's text, and keeps the id with the new name within its run. The next run draws the new name's id from its place: a rename is then a removal and an addition, and what was kept for the old name (verdicts of the definition and of those that depend on it) is computed again.
-- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Clause` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
+- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Clause` reachable from it, except through the `type_` field of an expression or a pattern. That field holds a place in the module's list of types (below), so a type found by the check is not a node of the definition and has no index. A type written in the text (a parameter's, a field's) is an expression, and its nodes are numbered.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
   2. then each body (a function's or a test's body, an example's call and expected value, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
+- **A module's types** (proposed). A module holds each type its nodes have once, in one list, and a node's `type_` is its type's place there, a `TypeIndex`.
+  - A type's parts are places before its own. Place 0 is core's `Type`, whose own type is itself. Equal types of a module have one place.
+  - A type parameter is written by its **position** in the scope the type is read in, outermost first: the type parameters of the contract or impl around the definition (a contract's `Self` is position 0), then the definition's own, then the variables known while compiling (`for f in T.fields`) whose scope holds the node. So a type has one place in every definition that reads it, and a scope inside another keeps the positions of the outer one.
+  - A refinement names its predicate by its place in the module's list of **predicates**. A predicate is a tree apart from the definition's: its nodes have their own numbers and their types are places of the same list. The refined type lists what its predicate reads from around it: a value parameter of a type by position, a variable by its binder's node. In the predicate, `Local { binder: i }` below the count of those is the `i`-th of them, so equal predicates are one even when they read different variables.
+  - Places are the module's own: they are stored as they are, and compared only within it. A run gives every type of every loaded module an id, the same for equal types, in an array by place. Types of two modules are compared by those ids, which are never written.
+  - The list is built in the order of the module's definitions and, in each, of its nodes, so it follows from the module's text.
 - A `NodeKey` names a node in its module: its definition's id and its index. Passes keep their results in tables keyed by it.
 - A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id (a lambda's `Parameter.id` is `None`). A use refers to its binder by node index: `Local { binder }`.
 - **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them. Nodes inside a field that is a record but not a node (`Argument.value`, `FieldValue.value`, `FieldPattern.pattern`, `CalcStep`) are children too, in that record's field order.
@@ -1048,7 +1055,7 @@ Examples:
 
 ### 3.4 Expressions
 
-Every expression has a type, which is itself an expression, in its field `type_` (section 6).
+Every expression has a type (section 6). Its field `type_` holds the type's place in the module's list of types (section 3.1); `None` is an expression not checked yet.
 
 ```strata
 type Expression =
@@ -1121,7 +1128,7 @@ type Expression =
   // a marker, never stored (section 3.7)
   | Inferred
 with {
-  type_: Option[Expression],
+  type_: Option[TypeIndex],
 }
 
 type LiteralNumber = | Small(u64) | Large([..]u8)
@@ -1178,7 +1185,7 @@ Types:
 - A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id, and **first**, in the same order in every member: a read of a shared field finds it at one position whatever the member. Every member must then be a `Named` record. The printer writes `with` when every member starts with the same fields under the same ids.
 - On a sum value, `T { ...d, f: v }` with `f` shared updates that field and keeps the member; `M { ...d, own: v }` makes member `M` from any member, copying the shared fields; `f(...d)` spreads the shared fields. Ref fields may have defaults.
 - `TypeApplication` is a generic type with its arguments: `List[Int]`, `Result[Config, NotFound]`, `Patch[User]`, `Matrix[3, 4]`. It isn't a `Call`, because a call's arguments are by parameter id and a type parameter has none.
-- `it` is its own node, `It`, never a `Local`: inside a `Refinement`'s predicate, the value refined (the nearest enclosing one); in an `ensures`, outside any refinement, the function's result; in a match arm's `where` with no pattern, the matched value. So a `Local` always refers to a node of its definition, in a stored type too (`[]u8 where it.len == size`), and a stored type needs no indices of its own.
+- `it` is its own node, `It`, never a `Local`: inside a `Refinement`'s predicate, the value refined (the nearest enclosing one); in an `ensures`, outside any refinement, the function's result; in a match arm's `where` with no pattern, the matched value. A `Local` refers to a node of the tree it is in: its definition's, or in a predicate of the module's list of types, the predicate's own (`[]u8 where it.len == size` lists `size` as what it reads, section 3.1).
 
 The `type_` field:
 - Every expression's `type_` is `Some(t)`, where `t` is an expression whose own type is `Type`.
@@ -1232,7 +1239,7 @@ type Pattern =
   | TypeTest { tested: Expression, binding: Option[Pattern] }
   | Alternatives { patterns: List[Pattern] }
 with {
-  type_: Option[Expression],
+  type_: Option[TypeIndex],
 }
 
 type FieldPattern = { field: Id, pattern: Pattern }
@@ -1356,7 +1363,7 @@ Every command reads each module from its text and elaborates it. What it keeps b
 
 All hashes are 16 bytes: two lanes of xxHash64's round, each with its own primes, over a stream of 64-bit words, each lane given xxHash64's final mix at the end. The words go into the hash as the definition is walked, with no buffer between. `strata` shows a hash as the hex of its first 8 bytes. 16 bytes are far past any accidental collision; they don't stop someone forging a text, which nothing here tries to. The executable's hash in a certificate (section 8.8) is SHA-256.
 
-The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the type of each node written out in full, each number one word. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A reference to something with an `Id` is written by name, never by its id: `0` and its **name path** for the definition's own module, or `1`, its `ModulePath` with each part as text, then its name path. A name path is the definition's name, then for a field, member, parameter, method or model the name of each scope down to it (`Point`, `x`); an impl, which has no name, is written as its contract's and its target type's name paths, an example as its target's name path and the hash of its call. So a definition's hashes don't depend on the rest of its module, on the order of its definitions, or on the ids of a run (user, 2026-12-12).
+The hashes are taken over a definition's **hashed form**: its interface and bodies as elaborated, nodes in postorder, each with its children's count, its tag, its fields and the hash of its type, each number one word. A type's hash is taken over its tag, its fields and its parts' hashes, a type parameter written by its position; a refinement's also over what it reads from around it and its predicate's hash, and a predicate's over its nodes as a definition's. So a type is hashed once for a module, and no place of the module's list is in a hash. A string is written as its length in bytes, then its UTF-8 bytes eight to a word, a large number likewise. A reference to something with an `Id` is written by name, never by its id: `0` and its **name path** for the definition's own module, or `1`, its `ModulePath` with each part as text, then its name path. A name path is the definition's name, then for a field, member, parameter, method or model the name of each scope down to it (`Point`, `x`); an impl, which has no name, is written as its contract's and its target type's name paths, an example as its target's name path and the hash of its call. So a definition's hashes don't depend on the rest of its module, on the order of its definitions, or on the ids of a run (user, 2026-12-12).
 
 | hash | of | changes when |
 |---|---|---|
