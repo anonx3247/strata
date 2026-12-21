@@ -114,6 +114,7 @@ use verification.obligation.{
 }
 use verification.run.{
   decided_lines,
+  with_borrowed_models,
   Line,
   read_options,
   counts_of,
@@ -653,13 +654,17 @@ fn decide_queued(
   }
   mut ended: [][]Line = []
   for at in 0..asked.len() {
-    mut ended.push(with_the_end(
-      lines:       joined.get(at) or [],
-      callees_end: match asked.get(at) {
-        Some(item) => item.callees_end,
-        None => true,
-      },
-    ))
+    item := asked.get(at) or continue
+    mut ended.push(
+      with_borrowed_models(
+        settings,
+        lines:  with_the_end(lines: joined.get(at) or [], callees_end: item.callees_end),
+        stated: item.stated,
+        terms:  item.terms,
+        cap disk,
+        cap process,
+      ),
+    )
   }
   ended
 }
@@ -1951,17 +1956,15 @@ pub fn verify_packages(
   }
 }
 
-/// For each obligation `item` states, whether a refutation of it may be printed with its model: not a vacuity check, whose line never shows its verdict, and not one `seen_and_asked` reads as no counterexample, unless the definition has a law or an `assert`, which may take its verdict (`with_its_walk`).
+/// For each obligation `item` states, whether a refutation of it may be printed with its model: not a vacuity check, whose line never shows its verdict, and not one `seen_and_asked` reads as no counterexample. A law or `assert` that takes such a refutation is given its model by `with_borrowed_models`.
 fn refutations_shown(item: Pending) -> []Bool {
-  borrowed := item.stated.any(stated -> stated.kind == LawHolds || stated.kind == Asserted)
   [!is_vacuity_check(item.stated[at].kind)
-    && (borrowed
-      || item.soft.get(at.to_int()) is None
-        && doubt_in(
-          terms:      item.terms,
-          gaps:       item.gaps,
-          obligation: item.stated[at].obligation,
-        ) is None) for at in 0..item.stated.len()]
+    && item.soft.get(at.to_int()) is None
+    && doubt_in(
+      terms:      item.terms,
+      gaps:       item.gaps,
+      obligation: item.stated[at].obligation,
+    ) is None for at in 0..item.stated.len()]
 }
 
 /// A line as the ladder left it, with its doubt read in, and what the kernel is asked of it: the line `line`, the `asked_at`-th of `placed`, and whether the kernel is asked first.

@@ -9451,6 +9451,9 @@ pub fn doubt_in(
   gaps: Dict[Int, String],
   obligation: Obligation,
 ) -> String? {
+  if gaps.len() == 0 {
+    return None
+  }
   mut roots: []Int = [obligation.goal]
   for fact in obligation.facts {
     mut roots.push(fact.term)
