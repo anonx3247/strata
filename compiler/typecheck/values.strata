@@ -653,6 +653,7 @@ pub fn made_member_entry(
         key: member_key,
       ) {
         Some(info) => if info.made_in is Some(_) && info.name == name {
+          mut state.names.insert(key: member_key, value: name)
           return Entry { key: member_key, public: true, kind: MemberEntry }
         },
         None => (),
