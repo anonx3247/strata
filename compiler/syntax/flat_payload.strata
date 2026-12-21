@@ -24,6 +24,7 @@ use syntax.tree.{
   Target,
   Static,
   Bound,
+  Call,
   Dynamic,
   Value,
   LiteralNumber,
@@ -81,7 +82,7 @@ use syntax.walk.{
   LawProofNode,
   without_places,
 }
-use syntax.flat.FlatDefinition
+use syntax.flat.{FlatDefinition, flatten}
 use syntax.codec.{
   TreeDecodeError,
   EndOfBytes,
@@ -1444,4 +1445,24 @@ let EMPTY_MODULE: Module = Module {
   local_names: Dict {},
   docs: Dict {},
   comments: Dict {},
+}
+
+/// a call through a type parameter's bound reads back from its words
+test a_call_through_a_bound_reads_back {
+  method := Id { module_id: 1, id: 7 }
+  call := Expression {
+    type_: None,
+    form: Call { target: Bound { type_parameter: 3, method }, arguments: [] },
+  }
+  definition := Definition {
+    ...EMPTY_DEFINITION,
+    form: Constant { type_: Expression { type_: None, form: SelfType }, value: call },
+  }
+  mut writer := PayloadWriter {}
+  written := with_payloads(flat: flatten(definition), mut writer)
+  read := match unflattened(flat: written, types: []) {
+    Ok(found) => found.nodes.get(usize(found.own_node)),
+    Err(_) => None,
+  }
+  assert read == Some(DefinitionNode(definition))
 }

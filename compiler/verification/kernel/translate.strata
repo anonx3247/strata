@@ -8534,7 +8534,65 @@ pub fn recursion_equations_proven(mut t: Translator, key: Id) -> Bool {
   lemmas.contains(f"{name}.zero") && lemmas.contains(f"{name}.step")
 }
 
-/// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis. Statements before the match that do not call the function are read into each arm, after the parameter is rebound to the arm's value; the match may be on a variable they bind to a parameter.
+/// A guard `if c { return x }` read: the bindings `before` it, its test taken apart, and the value it returns.
+type Guard = { before: []Entry, tested: NamedTerm }
+
+/// The statement `guard`, after the statements `before` it.
+fn guard_read(
+  mut t: Translator,
+  mut f: Frame,
+  before: []Statement,
+  guard: Statement,
+  result: Expression,
+) -> Guard ! ProofError {
+  entries := entries_of(mut t, mut f, statements: before, result)!
+  start := f.next
+  tested := match guard {
+    Evaluate { value: tested } => tested,
+    _ => {
+      return unsupported("a guard that is no `if`")
+    },
+  }
+  if !is_plain_guard(tested) {
+    return unsupported("a guard that does more than `return` in a function that calls itself")
+  }
+  outer := f.may_return
+  f.may_return = true
+  attempt := value(mut t, mut f, e: tested)
+  f.may_return = outer
+  f.next = start + size(StatementNode(guard)).to_int()
+  read := attempt!
+  match read {
+    MatchOn { arms, .. } where arms.len() == 2 => Guard { before: entries, tested: read },
+    _ => unsupported("a guard that is no `if`"),
+  }
+}
+
+/// `inner`, of the type `whole`, as the `else` of each of `guards`, the first outermost.
+fn guarded_by(guards: []Guard, inner, whole: NamedTerm) -> NamedTerm {
+  mut guarded := inner
+  for guard in guards.reversed() {
+    guarded = match guard.tested {
+      MatchOn { others, inductive, parameters, subject, arms, .. } => wrapped(
+        entries: guard.before,
+        inner:   MatchOn {
+          others,
+          inductive,
+          parameters,
+          motive: function_of(binders: [("_", Name("Bool"))], body: whole),
+          subject,
+          arms: arms.take(1)
+            + [NamedArm { names: arm.names, body: guarded } for arm in arms.drop(1)],
+        },
+        whole,
+      ),
+      _ => guarded,
+    }
+  }
+  guarded
+}
+
+/// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis. Statements before the match that do not call the function are read into each arm, after the parameter is rebound to the arm's value, guards (`if c { return x }`) among them; the match may be on a variable they bind to a parameter.
 fn recursive_value(
   mut t: Translator,
   mut f: Frame,
@@ -8545,6 +8603,7 @@ fn recursive_value(
   body: Expression,
 ) -> NamedTerm ! ProofError {
   mut before: []Entry = []
+  mut guards: []Guard = []
   matched := match body.form {
     Block { statements, result: result_ } => if statements.len() == 0 {
       result_
@@ -8554,7 +8613,27 @@ fn recursive_value(
       ) {
         return unsupported("a function that calls itself in a statement before its last place")
       }
-      before = entries_of(mut t, mut f, statements, result: result_)!
+      mut from: usize = 0
+      for place in 0..statements.len() {
+        if is_guard(statements[place]) {
+          mut guards.push(
+            guard_read(
+              mut t,
+              mut f,
+              before: statements.slice(from, to: place),
+              guard:  statements[place],
+              result: result_,
+            )!,
+          )
+          from = place + 1
+        }
+      }
+      before = entries_of(
+        mut t,
+        mut f,
+        statements: statements.slice(from, to: statements.len()),
+        result:     result_,
+      )!
       result_
     },
     _ => body,
@@ -8569,7 +8648,7 @@ fn recursive_value(
           }
         }
         subject_name := bound_name(frame: f, binder: binder.to_int())
-        for entry in before {
+        for entry in guards.flat_map(guard -> guard.before) + before {
           if entry.parts is None && entry.name == subject_name {
             found = None
             for index in 0..parameters.len() {
@@ -8623,19 +8702,23 @@ fn recursive_value(
           for index in constructor.fields.len()..arm.names.len() {
             mut names.push(arm.names[index])
           }
-          inside := if before.len() == 0 {
+          inside := if before.len() == 0 && guards.len() == 0 {
             arm.body
           } else {
             function_of(
               binders: others,
-              body:    wrapped(
-                entries: before,
-                inner:   if others.len() == 0 {
-                  arm.body
-                } else {
-                  Applied { function: arm.body, arguments: other_names }
-                },
-                whole:   result,
+              body:    guarded_by(
+                guards,
+                inner: wrapped(
+                  entries: before,
+                  inner:   if others.len() == 0 {
+                    arm.body
+                  } else {
+                    Applied { function: arm.body, arguments: other_names }
+                  },
+                  whole:   result,
+                ),
+                whole: result,
               ),
             )
           }

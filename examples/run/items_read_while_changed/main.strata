@@ -51,8 +51,10 @@ fn main(cap console: Console) {
   console.print(f"{held.grid}")
   mut rows: [][]usize = [[1, 0], [3]]
   rows[0][rows[0][1]] = 7
-  mut rows[0].push(rows[0].len())
-  grow(row: mut rows[1], size: rows[1].len() + rows.len())
+  length := rows[0].len()
+  mut rows[0].push(length)
+  size := rows[1].len() + rows.len()
+  grow(row: mut rows[1], size)
   rows[1] += rows[1]
   console.print(f"{rows}")
   mut even: [][]s64 = [[6], [7]]

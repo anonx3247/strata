@@ -75,7 +75,6 @@ use typecheck.memory.{arc_bound, arena_writes, region_parts_kept, region_valued}
 use typecheck.names.{FunctionEntry, MemberEntry, no_key}
 use typecheck.operators.{operator_call, operator_result}
 use typecheck.questions.{
-  fields_in,
   top,
   bound_contracts,
   close_unknowns,
@@ -83,26 +82,25 @@ use typecheck.questions.{
   default_literals,
   impls_for,
   is_never,
-  is_of,
   unrefined_type,
   wide_type,
   with_arguments,
 }
 use typecheck.relations.{commit, fresh_types, head, mark, undo, unify}
+use typecheck.lent.{changes_key, place_type}
 use typecheck.rewritten.{
-  Ahead,
-  with_keys_ahead,
-  names_or_leaves,
-  written_binding,
-  written_name,
-  written_statement,
+  assigned_first,
+  compound_value,
+  steady,
+  steady_place,
+  with_bound_keys,
+  written_assign,
   appended_block,
   arm_names_or_leaves,
   has_bracket,
   item_matched,
   nameless_binding,
   place_statements,
-  plain_key,
   same_written,
   statement_names_or_leaves,
   taken_match_block,
@@ -338,13 +336,24 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
       state.named_lambda = named
       state.lambda_spawned = false
       state.lambda_holds = false
+      assigned := match pattern.form {
+        WrittenBinding { name, .. } => if name.starts_with("0assigned")
+          || name.starts_with("0more") {
+          state.assigned_type
+        } else {
+          None
+        },
+        _ => None,
+      }
+      if assigned is Some(_) {
+        state.assigned_type = None
+      }
       typed := match pattern.annotation {
         Some(annotation) => {
           type_ := annotation_type(mut state, written: annotation)
           Typed { expression: check(mut state, written: value, expected: type_), type_ }
         },
-        None => if state.bound_type is Some(type_) {
-          state.bound_type = None
+        None => if assigned is Some(type_) {
           Typed { expression: check(mut state, written: value, expected: type_), type_ }
         } else {
           given := infer(mut state, written: value, expected: None)
@@ -673,6 +682,17 @@ pub fn assignment(
     Some(info) => return global_assignment(mut state, position, info, place, value),
     None => (),
   }
+  nested := match place.form {
+    WrittenBracket { base, .. } => has_bracket(base),
+    WrittenMember { base, .. } => has_bracket(base),
+    _ => false,
+  }
+  if !steady_place(place) && (nested || compound_value(place, value) is Some(_)) {
+    return bound_keys_assignment(mut state, position, marked, place, value)
+  }
+  if nested && !steady(value) && changes_key(state, place, around: value) {
+    return bound_keys_assignment(mut state, position, marked, place, value)
+  }
   root := place_root(mut state, written: place)
   match root {
     Some(binding) => {
@@ -697,14 +717,11 @@ pub fn assignment(
       message: "an assignment's place starts from a `mut` variable",
     ),
   }
-  nested := match place.form {
-    WrittenBracket { base, .. } => has_bracket(base),
-    WrittenMember { base, .. } => has_bracket(base),
-    _ => false,
-  }
   match (root, item_appended_to(mut state, place, value)) {
-    (Some(binding), Some(more)) => if lists_of_lists(mut state, type_: binding.original) {
+    (Some(_), Some(more)) => if place_type(mut state, place) is Some(item)
+      && appends(mut state, type_: item) {
       block := appended_block(position, place, more)
+      state.assigned_type = Some(head(mut state.solver, type_: item))
       return Evaluate { value: infer(mut state, written: block, expected: None).expression }
     },
     _ => (),
@@ -719,7 +736,13 @@ pub fn assignment(
     _ => (),
   }
   if nested {
-    return nested_assignment(mut state, position, root, place, value)
+    (first, assigned) := assigned_first(position, value)
+    statements := first + place_statements(position, place, value: assigned, depth: 1)
+    given := place_type(mut state, place)
+    state.assigned_type = given
+    return Evaluate {
+      value: block(mut state, position, statements, result: None, expected: None).expression,
+    }
   }
   match place.form {
     WrittenName { .. } => {
@@ -733,6 +756,7 @@ pub fn assignment(
           match appended_to(mut state, binding, value) {
             Some(more) => {
               block := appended_block(position, place, more)
+              state.assigned_type = Some(head(mut state.solver, type_: binding.original))
               return Evaluate { value: infer(mut state, written: block, expected: None).expression }
             },
             None => (),
@@ -855,80 +879,34 @@ pub fn appended_to(
   }
 }
 
-/// An assignment to an item inside an item. What reads the variable the place starts from, or may leave the function, is worked out before any item is taken out: in `grid[i][j] = grid[i][k] + 1` the value, then `grid[i]` taken out, changed and set back.
-fn nested_assignment(
+/// `place = value` or `place += more` with the place's keys bound first, so each is worked out once.
+fn bound_keys_assignment(
   mut state: State,
   position: usize,
-  root: Variable?,
+  marked: Bool,
   place, value: WrittenExpression,
 ) -> Statement {
-  name := match root {
-    Some(binding) => binding.name,
-    None => "",
-  }
-  mut ahead: []Ahead = []
-  settled_place := with_keys_ahead(place, root: name, mut ahead)
-  keys := ahead.len()
-  settled_value := if names_or_leaves(written: value, name) {
-    mut ahead.push(Ahead { name: "0value", value })
-    written_name(position: value.position, given: "0value")
-  } else {
-    value
-  }
-  locals_before := state.locals.len()
-  mut stored: []Statement = list_with_room(room: ahead.len())
-  for (at, each) in ahead.enumerate() {
-    state.bound_type = if at == keys {
-      place_type(mut state, place)
-    } else {
-      None
-    }
-    statement := written_statement(
-      position: each.value.position,
-      form:     WrittenBind {
-        pattern: written_binding(position: each.value.position, given: each.name, mutable: false),
-        value: each.value,
-      },
-    )
-    mut stored.push(next_statement(mut state, written: statement))
-  }
-  statements := place_statements(position, place: settled_place, value: settled_value, depth: 1)
-  assigned := block(mut state, position, statements, result: None, expected: None).expression
-  leave_scope(mut state, count: locals_before)
-  match assigned.form {
-    Block { statements: after, result } => Evaluate {
-      value: Expression { ...assigned, form: Block { statements: stored + after, result } },
+  mut statements: []WrittenStatement = []
+  bound := with_bound_keys(position, place, mut statements)
+  given := match compound_value(place, value) {
+    Some((operator, more)) => WrittenExpression {
+      ...value,
+      form: WrittenOperator { operator, operands: [bound, more] },
     },
-    _ => Evaluate { value: assigned },
+    None => value,
+  }
+  mut statements.push(written_assign(position, marked, place: bound, value: given))
+  Evaluate {
+    value: block(mut state, position, statements, result: None, expected: None).expression,
   }
 }
 
-/// The type of a place's value where its variable, its fields and its lists' items give it; None for any other place.
-fn place_type(mut state: State, place: WrittenExpression) -> TypeId? {
-  match place.form {
-    WrittenName { name } => find_local(state, name)?.original,
-    WrittenMember { base, name } => {
-      holder := place_type(mut state, place: base)?
-      for field in fields_in(mut state, type_: holder)? {
-        if field.name == name {
-          return field.type_
-        }
-      }
-      None
-    },
-    WrittenBracket { base, .. } => {
-      holder := place_type(mut state, place: base)?
-      list := state.core.list
-      match top(mut state, type_: holder) {
-        NamedForm { key, arguments } => if key == list {
-          arguments.get(0)
-        } else {
-          None
-        },
-        _ => None,
-      }
-    },
-    _ => None,
+/// Whether a type's `+` is `append` on its left side: a list's or a text's.
+fn appends(mut state: State, type_: TypeId) -> Bool {
+  core := state.core
+  match top(mut state, type_) {
+    NamedForm { key, .. } => key == core.list || key == core.string,
+    _ => false,
   }
 }
 
@@ -937,7 +915,7 @@ pub fn item_appended_to(mut state: State, place, value: WrittenExpression) -> Wr
   match place.form {
     WrittenBracket { base, items } => if !(base.form is WrittenName { .. })
       || items.len() != 1
-      || !plain_key(items.item(0)) {
+      || !steady(items.item(0)) {
       return None
     },
     _ => return None,
@@ -952,21 +930,6 @@ pub fn item_appended_to(mut state: State, place, value: WrittenExpression) -> Wr
       None
     },
     _ => None,
-  }
-}
-
-/// Whether a type is a list of lists.
-pub fn lists_of_lists(mut state: State, type_: TypeId) -> Bool {
-  match form_of(state.solver.types, type_) {
-    NamedForm { key, arguments } => key == state.core.list
-      && match arguments {
-        [inner] => {
-          list := state.core.list
-          is_of(mut state, type_: inner, key: list)
-        },
-        _ => false,
-      },
-    _ => false,
   }
 }
 

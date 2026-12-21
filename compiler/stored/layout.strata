@@ -198,6 +198,33 @@ pub fn callable_interfaces(_top: Definition) -> []Interface {
   }
 }
 
+/// The interface at `method` of `callable_interfaces`, the others not made.
+pub fn callable_interface(_top: Definition, method: usize) -> Interface? {
+  match _top.form {
+    Contract { methods, .. } | Impl { methods, .. } => {
+      mut before: usize = 0
+      for given in methods {
+        match given.form {
+          Function { type_parameters, parameters, result, contracts, body, .. } => {
+            if before == method {
+              return Interface { type_parameters, parameters, result, contracts, body }
+            }
+            before += 1
+          },
+          _ => {},
+        }
+      }
+      None
+    },
+    _ => callable_interfaces(_top).get(method),
+  }
+}
+
+/// One interface is the one at its place among them all.
+law callable_interface_is_its_item(_top: Definition, method: usize)
+  holds callable_interface(_top, method) == callable_interfaces(_top).get(method)
+  by ?hole
+
 pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   match _top.form {
     Test { parameters, .. } => {

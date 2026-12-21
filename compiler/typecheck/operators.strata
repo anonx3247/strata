@@ -177,6 +177,14 @@ pub fn structural_equality(mut state: State, operands: []TypeId) -> OperatorFoun
 
 /// Keeps in the solver what choosing an impl's method says of its operands, and gives the method's result.
 pub fn take_impl(mut state: State, choice: ImplChoice, operands: []TypeId) -> TypeId {
+  if choice.closed {
+    for (given, taken) in operands.zip(choice.operands) {
+      if given != taken && is_open(state.solver.types, type_: given) {
+        _ := unify(mut state.solver, left: given, right: taken)
+      }
+    }
+    return choice.result
+  }
   implementation := state.solver.meanings.impls[choice.place]
   info := function_meaning(state.solver.meanings, key: choice.definition) or {
     return choice.result

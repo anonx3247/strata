@@ -61,6 +61,7 @@ use typecheck.names.entries_of
 use typecheck.opening.{Opened, opened_modules}
 use typecheck.reading.{keep_derive, read_module, read_names}
 use typecheck.relations.Solver
+use typecheck.questions.held_by_definitions
 use typecheck.state.{State, keep_filled, report, state_for}
 use typecheck.type_forms.{NamedForm, Types, all_shared, form_of, no_types}
 use typecheck.variances.{break_cycles, find_variances}
@@ -99,6 +100,13 @@ pub fn check_package(
   if read_late_interfaces(mut modules) {
     filled := with_predicates(types, modules)
     share_predicates(mut modules, types: filled)
+  }
+  mut asking := modules[0].state
+  holdings := held_by_definitions(state: mut asking)
+  for at in 0..modules.len() {
+    mut working := modules[at]
+    working.state.holdings = holdings
+    modules[at] = working
   }
   checked: []CheckedModule = spread(context: early, items: modules, work: with_definitions)
   for module in checked {
