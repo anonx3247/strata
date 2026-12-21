@@ -8,6 +8,7 @@ use syntax.tree.{
   Expression,
   Id,
   Large,
+  number_value,
   LiteralNumber,
   Small,
   Static,
@@ -285,18 +286,9 @@ fn below_power(number, width: Int) -> Bool {
   width >= 63 && number <= 9223372036854775807 || number < 2 ** width
 }
 
-/// The natural number a literal's digits write; a large one's bytes are least significant first.
+/// The integer a literal's digits write.
 pub fn literal_value(value: LiteralNumber) -> Int {
-  match value {
-    Small(number) => number,
-    Large(bytes) => {
-      mut total := 0
-      for byte in bytes.reversed() {
-        total = total * 256 + Int(byte)
-      }
-      total
-    },
-  }
+  number_value(value)
 }
 
 /// A literal as a message writes it.
@@ -308,7 +300,7 @@ pub fn literal_text(value: LiteralNumber, negative: Bool) -> String {
   }
   match value {
     Small(number) => f"{sign}{number}",
-    Large(_) => f"{sign}(a number of 2^64 or more)",
+    Large { .. } => f"{sign}(a number outside s64)",
   }
 }
 

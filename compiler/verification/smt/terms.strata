@@ -55,6 +55,7 @@ pub type Operator =
   | FieldOf { pub datatype: String, pub constructor: String, pub field: String }
   | IsConstructor { pub datatype: String, pub constructor: String }
   | Call { pub function: String }
+  | ForAll
 
 /// The place of a term in its store.
 pub type TermId = Int where it >= 0
@@ -66,6 +67,7 @@ pub type TermForm =
   | BooleanLiteral { pub value: Bool }
   | BitVectorLiteral { pub value: Int, pub width: u32 }
   | EmptySequence { pub element: Sort }
+  | Bound { pub name: String }
   | Apply { pub operator: Operator, pub arguments: []TermId }
 
 /// A term of a store: its form, its sort, and a hash of its whole structure, which the order terms were made in never enters.
@@ -89,6 +91,8 @@ pub type Terms = {
   pub ids:       Dict[TermForm, Int],
   pub datatypes: []DatatypeDeclaration,
   pub functions: []FunctionDeclaration,
+  /// How many quantifier variables the store holds: none, and no term needs `under_quantifier`.
+  pub bound_count: Int = 0,
 }
 
 /// Why a term could not be made.
@@ -192,6 +196,7 @@ pub fn operator_text(_operator: Operator) -> String {
     FieldOf { datatype, constructor, field } => f"|{datatype}.{constructor}.{field}|",
     IsConstructor { datatype, constructor } => f"(_ is |{datatype}.{constructor}|)",
     Call { function } => "|" + function + "|",
+    ForAll => "forall",
   }
 }
 
@@ -239,6 +244,7 @@ pub fn operator_key(_operator: Operator) -> String {
     FieldOf { datatype, constructor, field } => f"FieldOf|{datatype}|{constructor}|{field}",
     IsConstructor { datatype, constructor } => f"IsConstructor|{datatype}|{constructor}",
     Call { function } => f"Call|{function}",
+    ForAll => "ForAll",
   }
 }
 
@@ -254,6 +260,7 @@ fn form_head(_form: TermForm) -> String {
     },
     BitVectorLiteral { value, width } => f"bits|{width}|{value}",
     EmptySequence { element } => "empty|" + sort_text(element),
+    Bound { name } => "bound|" + name,
     Apply { operator, .. } => "apply|" + operator_key(operator),
   }
 }
@@ -446,6 +453,39 @@ pub fn empty_sequence(mut terms: Terms, element: Sort) -> TermId ! TermError {
   intern(mut terms, form: EmptySequence { element }, sort: SequenceSort { element })
 }
 
+/// The variable `name` of a quantifier, of `sort`: a term no script declares.
+pub fn bound(mut terms: Terms, name: String, sort: Sort) -> TermId ! TermError {
+  if !is_symbol_text(name) || !sort_is_printable(sort) {
+    return NotASymbol { name }
+  }
+  count := terms.nodes.len()
+  made := intern(mut terms, form: Bound { name }, sort)
+  if terms.nodes.len() > count {
+    terms.bound_count += 1
+  }
+  made
+}
+
+/// `body` for every value of `variable`, a `Bound` term: Z3 makes an instance for each value at which one of the `patterns` matches a term of the query.
+pub fn for_all(mut terms: Terms, variable, body: TermId, patterns: []TermId) -> TermId ! TermError {
+  for argument in [variable, body] + patterns {
+    if !has_term(terms, id: argument) {
+      return NoSuchTerm { id: argument }
+    }
+  }
+  if !(terms.nodes[variable].form is Bound { .. }) {
+    return NotASymbol { name: "a quantifier's variable" }
+  }
+  if terms.nodes[body].sort != BooleanSort {
+    return WrongSort { operator: "ForAll", position: 1, found: terms.nodes[body].sort }
+  }
+  intern(
+    mut terms,
+    form: Apply { operator: ForAll, arguments: [variable, body] + patterns },
+    sort: BooleanSort,
+  )
+}
+
 /// Checks that between `least` and `most` sorts are given (any number when `most` is negative) and that each is `expected`.
 fn each_is(operator: Operator, sorts: []Sort, expected: Sort, least, most: Int) -> () ! TermError {
   count := sorts.len()
@@ -476,6 +516,7 @@ fn first_sort(operator: Operator, sorts: []Sort, least: Int) -> Sort ! TermError
 /// The sort of an operator applied to terms of these sorts, or why it can't be applied to them.
 pub fn result_sort(terms: Terms, operator: Operator, sorts: []Sort) -> Sort ! TermError {
   match operator {
+    ForAll => WrongArgumentCount { operator: "ForAll", given: sorts.len() },
     Not => {
       each_is(operator, sorts, expected: BooleanSort, least: 1, most: 1)!
       BooleanSort
@@ -782,6 +823,26 @@ fn term_parts(terms: Terms, id: TermId, names: []String, top: Bool, mut parts: [
     }),
     BitVectorLiteral { value, width } => mut parts.push("#b" + binary_digits(value, width)),
     EmptySequence { element } => mut parts.push(f"(as seq.empty (Seq {sort_text(element)}))"),
+    Bound { name } => mut parts.push("|" + name + "|"),
+    Apply { operator: ForAll, arguments } => {
+      if arguments.len() < 2 || !(0 <= arguments[0] < id) || !(0 <= arguments[1] < id) {
+        mut parts.push("true")
+        return
+      }
+      mut parts.push("(forall ((")
+      term_parts(terms, id: arguments[0], names, top: false, mut parts)
+      mut parts.push(f" {sort_text(terms.nodes[arguments[0]].sort)})) (! ")
+      term_parts(terms, id: arguments[1], names, top: false, mut parts)
+      for position in 2..arguments.len() {
+        pattern := arguments[position]
+        if 0 <= pattern < id {
+          mut parts.push(" :pattern (")
+          term_parts(terms, id: pattern, names, top: false, mut parts)
+          mut parts.push(")")
+        }
+      }
+      mut parts.push("))")
+    },
     Apply { operator, arguments } => {
       if arguments.len() == 0 {
         mut parts.push(operator_text(operator))
@@ -865,6 +926,30 @@ fn datatypes_text(terms: Terms, mut datatypes, uninterpreted: []String) -> Strin
   }
 }
 
+/// For each term a root reaches, whether it reads a quantifier's variable outside that quantifier: such a term is written where it stands, never shared by name.
+pub fn under_quantifier(terms: Terms, marks: []Bool) -> []Bool
+  requires marks.len() == terms.nodes.len()
+  ensures it.len() == terms.nodes.len() {
+  mut open: []Bool = []
+  if terms.bound_count == 0 {
+    for id in 0..terms.nodes.len() {
+      mut open.push(false)
+    }
+    return open
+  }
+  for id in 0..terms.nodes.len().to_int() {
+    here := marks[id]
+      && match terms.nodes[id].form {
+        Bound { .. } => true,
+        Apply { operator: ForAll, .. } => false,
+        Apply { arguments, .. } => arguments.any(argument -> 0 <= argument < id && open[argument]),
+        _ => false,
+      }
+    mut open.push(here)
+  }
+  open
+}
+
 /// The declarations and named assertions of a query, as SMT-LIB text: only what the assertions reach, each shared term defined once.
 pub fn script(terms: Terms, assertions: []Assertion) -> String {
   roots := [assertion.term for assertion in assertions]
@@ -912,11 +997,16 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
   }
   mut lines.push(datatype_lines)
   mut lines.push(function_lines)
+  open := if terms.bound_count == 0 {
+    []
+  } else {
+    under_quantifier(terms, marks)
+  }
   mut names: []String = []
   mut shared := 0
   for id in 0..terms.nodes.len().to_int() {
     mut name := ""
-    if marks[id] {
+    if marks[id] && !(open.len() > 0 && open[id]) {
       match terms.nodes[id].form {
         Unknown { standing } => {
           mut lines.push(

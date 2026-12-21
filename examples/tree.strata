@@ -53,7 +53,7 @@ type ModelValue = { model: Key, value: Expression }
 type Expression =
   // literals
   | Integer { value: LiteralNumber }
-  | Decimal { digits: LiteralNumber, exponent: s32 }
+  | Decimal { digits: LiteralNumber, exponent: s64 }
   | Text { value: String }
   // names
   | Local { binder: NodeIndex }
@@ -115,7 +115,7 @@ with {
   _type: Option[Expression],
 }
 
-type LiteralNumber = | Small(u64) | Large(Bytes)
+type LiteralNumber = | Small(s64) | Large { bytes: Bytes, negative: Bool }
 
 type Target =
   | Static { definition: Key, written_as: Option[Key] }

@@ -26,7 +26,7 @@ pub fn computed_by(
   method_of: (Target) -> String?,
 ) -> Int? {
   match expression.form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     It => it_value,
     Local { binder } => value_of(binder),
     Global { key } => atom_value(key),
