@@ -3437,7 +3437,17 @@ fn eval_call(
     _ => (),
   }
   mut values: []Int = []
-  for argument in arguments {
+  if is_range_all(walk, target, arguments) {
+    range := eval(mut walk, mut frame, expression: arguments[0].value, start: next)
+    next = past(next, count: size(ExpressionNode(arguments[0].value)))
+    match quantified_all(mut walk, frame, range, lambda: arguments[1].value, start: next) {
+      Some(term) => return term,
+      None => (),
+    }
+    mut values.push(range)
+  }
+  for position in values.len()..arguments.len() {
+    argument := arguments[position]
     mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
     next = past(next, count: size(ExpressionNode(argument.value)))
   }
@@ -6895,6 +6905,117 @@ fn shared_field(
     }
   }
   value
+}
+
+/// Whether a call is core's `Range.all` with a lambda of one parameter as its test.
+fn is_range_all(walk: Walk, target: Target, arguments: []Argument) -> Bool {
+  match target {
+    Static { definition, .. } => if walk.logic.keys.range_all != Some(definition) {
+      return false
+    },
+    _ => return false,
+  }
+  arguments.len() == 2
+    && match arguments[1].value.form {
+      Lambda { parameters, .. } => parameters.len() == 1,
+      _ => false,
+    }
+}
+
+/// `range.all(x -> P(x))` as `forall x. first <= x < end => P(x)`, triggered on the reads of `P` that take `x` directly (`a.item(x)`, `f(c, x)`), so Z3 instantiates it only at such terms of the query. None when the range is not of integers, when `P` reads anything the encoder makes an unknown for (its value could change with `x`), or when no read of `P` can trigger. `P` is run with no obligation stated and its facts dropped: they would hold for one `x`.
+fn quantified_all(
+  mut walk: Walk,
+  frame: Frame,
+  range: Int,
+  lambda: Expression,
+  start: usize?,
+) -> Int? {
+  (first, second, inclusive) := range_ends(mut walk, iterated: range)?
+  if sort_at(walk, term: first) != IntegerSort {
+    return None
+  }
+  (parameter, body) := match lambda.form {
+    Lambda { parameters, body } => (parameters[0], body),
+    _ => return None,
+  }
+  parameter_size := size(ParameterNode(parameter))
+  binder := last_node(start, count: parameter_size)?
+  name := f"all.{frame.name}.{binder}"
+  variable := smt_terms.bound(terms: mut walk.logic.terms, name, sort: IntegerSort) except {
+    return None
+  }
+  terms_before := walk.logic.terms.nodes.len().to_int()
+  mut inside := Frame { ...frame, emit: false }
+  mut inside.env.insert(key: binder.to_int(), value: variable)
+  held := eval(
+    mut walk,
+    frame:      mut inside,
+    expression: body,
+    start:      past(start, count: parameter_size),
+  )
+  if sort_at(walk, term: held) != BooleanSort {
+    return None
+  }
+  marks := smt_terms.reached(terms: walk.logic.terms, roots: [held])
+  mut reads_variable: []Bool = []
+  mut patterns: []Int = []
+  for id in 0..marks.len().to_int() {
+    node_ := walk.logic.terms.nodes[id]
+    here := marks[id]
+      && match node_.form {
+        smt_terms.Bound { .. } => id == variable,
+        smt_terms.Unknown { .. } => {
+          if id >= terms_before {
+            return None
+          }
+          false
+        },
+        Apply { operator: smt_terms.ForAll, .. } => return None,
+        Apply { operator, arguments } => {
+          takes_variable := arguments.contains(variable)
+          if takes_variable
+            && (operator is smt_terms.Call { .. } || operator == smt_terms.SequenceAt) {
+            mut patterns.push(id)
+          }
+          arguments.any(argument -> 0 <= argument < id && reads_variable[argument])
+        },
+        _ => false,
+      }
+    mut reads_variable.push(here)
+  }
+  if patterns.len() == 0 {
+    return None
+  }
+  mut past_last := second
+  if inclusive {
+    one := integer(terms: mut walk.logic.terms, value: 1)
+    past_last = apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Add,
+      arguments: [second, one],
+    ) except { return None }
+  }
+  low := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [first, variable],
+  ) except { return None }
+  high := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
+    arguments: [variable, past_last],
+  ) except { return None }
+  inside_range := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.And,
+    arguments: [low, high],
+  ) except { return None }
+  guarded := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Implies,
+    arguments: [inside_range, held],
+  ) except { return None }
+  smt_terms.for_all(terms: mut walk.logic.terms, variable, body: guarded, patterns) except None
 }
 
 /// The name of a form the encoder does not read, for what it reports.
