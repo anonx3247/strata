@@ -1,0 +1,22 @@
+//! Arrays whose elements are records held in place, each holding a block: an element takes the record's words, so filling, setting, slicing and turning into a list keep one holder of each text for each place it is in (SPEC.md 10.1, 10.2, 12.6).
+
+use std.io.Console
+
+type Named = { name: String, size: s64 }
+
+fn made(_number: s64) -> String {
+  "t" + f"{_number}"
+}
+
+fn main(cap console: Console) {
+  mut records: [3]Named = filled_array(element: Named { name: made(1), size: 1 })
+  before := records
+  records[1] = Named { name: made(2), size: 2 }
+  console.print(f"{records[0].name} {records[1].name} {records[2].size} {before[1].name}")
+  mut open := [Named { name: made(3), size: 3 }, Named { name: made(4), size: 4 }].to_array()
+  part := open[0..1]
+  open[0] = Named { name: made(5), size: 5 }
+  console.print(f"{open[0].name} {open[1].name} {part[0].name} {open.to_list().len()}")
+  options: [2]String? = filled_array(element: Some(made(6)))
+  console.print(f"{options[1]}")
+}
