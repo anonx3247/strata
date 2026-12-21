@@ -138,6 +138,8 @@ use syntax.walk.{
   Node,
   size,
   children,
+  push_children,
+  RaceArmNode,
   ClauseNode,
   ExpressionNode,
   PatternNode,
@@ -335,7 +337,6 @@ use backend.mir.parts.{sum_prefix, sum_dup_name, sum_drop_name}
 use backend.mir.under.{UNDER_BEGIN, UNDER_END}
 use backend.mir.library.{LibraryFacts, library_externs}
 use backend.lower.debug_texts.{debug_key, debug_texts}
-use backend.lower.replay.{reaching, reached_definitions, type_mentions, type_keys}
 use backend.lower.narrow.{
   IntRange,
   NARROW_LOW,
@@ -675,15 +676,13 @@ type Lowering = {
   released: Dict[String, Expression],
   /// The payload types, by `type_key`, whose `Some` is held in a block: some sum of the program holds their `Some` beside another member whose values are blocks.
   boxed: Set[String],
-  /// The payload types found so far whose `Some` was held as the pointer itself in a sum beside another member whose values are blocks: lowering runs again with them boxed.
+  /// The payload types found so far whose `Some` must be held in a block: `boxed` must hold each (`settle_definitions`).
   confused: Set[String],
-  /// The keys each of `confused` names, by its key: a next attempt lowers again only what reaches them (`backend.lower.replay`).
-  confused_keys: Dict[String, Set[Id]] = Dict {},
   /// The locals of the routine being lowered whose values are known while compiling, by their binders: its parameters of types that exist only while compiling, and what is bound from them.
   known: Dict[usize, KnownValue] = Dict {},
   /// The record definitions, by key, whose values are blocks that hold their tag: a sum or a contract value of the program holds them, and reads the tag.
   tagged: Set[Id],
-  /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: lowering runs again with them `tagged`.
+  /// The record definitions found so far held inline (`inline_record`) where a sum or a contract value reads their tag: `tagged` must hold each (`settle_definitions`).
   needs_tag: Set[Id],
   /// The layouts of the functions of each top-level definition, by the definition's key: made for the whole index before the waves (`fill_tables`), then only read.
   layouts: Dict[Id, []FunctionLayout] = Dict {},
@@ -693,7 +692,9 @@ type Lowering = {
   aligned: Dict[Id, usize] = Dict {},
   /// Each definition that is a refinement, by its key (`refinement_home`): made before the waves, then only read.
   refined: Dict[Id, Home] = Dict {},
-  /// `held_words` of each type definition written bare, by depth then by key: made before the waves (`fill_tables`) for the attempt's `tagged`, then only read.
+  /// The keys of the type definitions, as `fill_tables` found them.
+  type_keys: []Id = [],
+  /// `held_words` of each type definition written bare, by depth then by key: made before the waves (`fill_tables`) for `tagged`, then only read.
   held: []Dict[Id, usize] = [],
   /// The words of each sum held in place (`sum_in_place`), by its key: made before the waves (`fill_tables`), then only read.
   sum_words: Dict[Id, usize] = Dict {},
@@ -713,18 +714,8 @@ type Lowering = {
   view_takers: Dict[String, Bool] = Dict {},
   /// What `takes_view` found since the wave began, in order.
   view_found: []ViewFound = [],
-  /// What the attempt before lowered, by instance name, when it gave `Again` with the same `boxed` (`Replay`).
-  replayed: Dict[String, InstanceLowered] = Dict {},
-  /// The type definitions whose layout may hang on a record tagged since that attempt (`backend.lower.replay.reaching`).
-  replay_types: Set[Id] = Set {},
-  /// The top-level definitions that name one of `replay_types`.
-  replay_definitions: Set[Id] = Set {},
-  /// What this attempt lowered, by instance name, for the next attempt's `replayed`.
-  lowered_apart: Dict[String, InstanceLowered] = Dict {},
   /// The instances made once for a class of type arguments asked for since the queue was last empty, by name (`request_merged`).
   class_requests: Dict[String, Instance] = Dict {},
-  /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
-  kind_lookups: []KindLookup = [],
   /// Changed whenever `bindings` or `self_type` change: what was read under one number holds while it stays.
   bindings_version: u64 = 0,
   /// `kind_read` of each type read from the stored trees, by its place, under the bindings numbered `read_kinds_version`.
@@ -1007,47 +998,6 @@ fn machine_type_of(mut l: Lowering, type_: NodeId) -> ValueType {
   }
 }
 
-/// A kind `kind_of` looked for past the instance's own: whether the instances lowered before it had found it. An instance that finds one asks for less, so a replayed instance must see the same answers (`lowered_again`).
-type KindLookup = { key: TypeIdentity, earlier: Bool }
-
-/// Whether an instance the attempt before lowered must be lowered again: its definition, type arguments, subject or known values may read a layout a newly tagged record changed.
-fn lowered_again(l: Lowering, instance: Instance) -> Bool {
-  if l.replay_definitions.contains(instance.home.top.id) || instance.known.len() > 0 {
-    return true
-  }
-  if instance.arguments.any(argument -> type_mentions(type_: argument, keys: l.replay_types)) {
-    return true
-  }
-  match instance.kind {
-    DynamicInstance { .. } => true,
-    EqualInstance { subject } => subject_reached(l, subject),
-    HashInstance { subject } => subject_reached(l, subject),
-    OrderInstance { subject } => subject_reached(l, subject),
-    LessInstance { subject } => subject_reached(l, subject),
-    ShowInstance { subject } => subject_reached(l, subject),
-    ReleaseInstance { subject } => subject_reached(l, subject),
-    UniqueInstance { subject } => subject_reached(l, subject),
-    UniqueCopyInstance { subject } => subject_reached(l, subject),
-    CopyInstance { subject } => subject_reached(l, subject),
-    TextInstance { subject, .. } => subject_reached(l, subject),
-    WalkInstance { subject, .. } => subject_reached(l, subject),
-    _ => false,
-  }
-}
-
-/// Whether the layout of a generated routine's subject may have changed: it names one of `replay_types`, or is a contract a type that names one implements, whose value the routine takes as the type its tag says.
-fn subject_reached(l: Lowering, subject: Expression) -> Bool {
-  if type_mentions(type_: subject, keys: l.replay_types) {
-    return true
-  }
-  match head_key(subject) {
-    Some(key) => (l.index.impls.get(key) or []).any(
-      candidate -> type_mentions(type_: candidate.target, keys: l.replay_types),
-    ),
-    None => false,
-  }
-}
-
 /// One answer of `takes_view`, by its key.
 type ViewFound = { key: String, taken: Bool }
 
@@ -1057,21 +1007,19 @@ type Earlier = { kinds: Dict[TypeIdentity, Kind], released: Dict[String, Express
 /// What lowering one instance on its own adds to the program, merged in the instances' order (`merge_lowered`): its routines, with its texts and integers numbered from 0; the C functions it calls and the instances it asks for, in the order it first does; what it found.
 type InstanceLowered = {
   /// The instance's name.
-  name:          String,
-  routines:      []Code,
-  texts:         []String,
-  integers:      []Int,
-  foreign:       []ForeignFunction,
-  pending:       []Instance,
-  problems:      []Problem,
-  kinds:         Dict[TypeIdentity, Kind],
-  released:      Dict[String, Expression],
-  confused:      Set[String],
-  confused_keys: Dict[String, Set[Id]] = Dict {},
-  needs_tag:     Set[Id],
+  name:      String,
+  routines:  []Code,
+  texts:     []String,
+  integers:  []Int,
+  foreign:   []ForeignFunction,
+  pending:   []Instance,
+  problems:  []Problem,
+  kinds:     Dict[TypeIdentity, Kind],
+  released:  Dict[String, Expression],
+  confused:  Set[String],
+  needs_tag: Set[Id],
   /// What `takes_view` found while lowering it.
-  view_found:   []ViewFound,
-  kind_lookups: []KindLookup,
+  view_found: []ViewFound,
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -1317,24 +1265,7 @@ fn released_type(l: Lowering, release: String) -> Expression? {
 fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
   mut shapes: []MemberShape = []
   member_shapes(mut l, type_, found: mut shapes)
-  for shape in shapes {
-    match shape.whole {
-      Some(member) => note_tagged(mut l, type_: member),
-      None => {},
-    }
-    for field in shape.fields {
-      note_held_in_place(mut l, type_: field.declared, depth: 0)
-    }
-    match shape.payload {
-      Some(payload) => note_held_in_place(mut l, type_: payload, depth: 0),
-      None => {},
-    }
-    if shape.held is InPair && shapes.len() > 2 {
-      payload := without_names(index: l.index, type_: shape.payload or unknown_type())
-      payload_key := type_key(payload, table: l.index.table)
-      note_confused(mut l, payload: payload_key, types: [payload])
-    }
-  }
+  note_sum_shapes(mut l, shapes)
   owner := sum_of(l, type_)
   if definition_words(l, owner) > 0 {
     return in_place_sum_kind(mut l, owner)
@@ -1351,6 +1282,28 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
     }
   }
   Plain
+}
+
+/// Notes what the members `shapes` of a sum hold in blocks: a record listed whole (`note_tagged`), the parts of its fields and payloads, and an option held as a pair beside more members (`confused`).
+fn note_sum_shapes(mut l: Lowering, shapes: []MemberShape) {
+  for shape in shapes {
+    match shape.whole {
+      Some(member) => note_tagged(mut l, type_: member),
+      None => {},
+    }
+    for field in shape.fields {
+      note_held_in_place(mut l, type_: field.declared, depth: 0)
+    }
+    match shape.payload {
+      Some(payload) => note_held_in_place(mut l, type_: payload, depth: 0),
+      None => {},
+    }
+    if shape.held is InPair && shapes.len() > 2 {
+      payload := without_names(index: l.index, type_: shape.payload or unknown_type())
+      payload_key := type_key(payload, table: l.index.table)
+      mut l.confused.insert(payload_key)
+    }
+  }
 }
 
 /// Whether a result of `type_` holds a word lent inside a new block: some `lent(…)` gives a value of another type, and `type_` is a sum whose members are held in blocks, not as their payload's pointer. A routine whose result is `lent(…)` gives its caller no holder, so such a block would be let go before the caller reads it.
@@ -1400,10 +1353,10 @@ fn pointer_member(mut l: Lowering, shapes: []MemberShape) -> MemberShape? {
       if shape.held is AsPayload {
         payload_key := payload_layout_key(l, payload)
         owner := atom_owner(l, type_: payload) or payload
-        note_confused(mut l, payload: payload_key, types: [payload, owner])
+        mut l.confused.insert(payload_key)
       } else {
         payload_key := type_key(payload, table: l.index.table)
-        note_confused(mut l, payload: payload_key, types: [payload])
+        mut l.confused.insert(payload_key)
       }
       None
     } else {
@@ -1727,12 +1680,10 @@ fn kind_by_key(mut l: Lowering, key: TypeIdentity, type_: Expression) -> Kind {
   }
   match l.earlier.kinds.get(key) {
     Some(found) => {
-      mut l.kind_lookups.push(KindLookup { key, earlier: true })
       return found
     },
     None => {},
   }
-  mut l.kind_lookups.push(KindLookup { key, earlier: false })
   // a list's kind asks its item's, which may hold the list: counted until found
   if holds_items(l, type_) {
     mut l.kinds.insert(key, value: released_kind(mut l, type_))
@@ -3600,6 +3551,184 @@ fn fill_tables(mut l: Lowering) {
   }
   fill_held(mut l, types)
   fill_sum_words(mut l, types)
+  l.type_keys = types
+}
+
+/// Holds in blocks (`tagged`, `boxed`) what the program's definitions note (`note_definitions`), before any instance reads a layout. A record a newly held block changes the layout of is noted when an instance reads it (`settled_late`).
+fn settle_definitions(mut l: Lowering) {
+  note_definitions(mut l)
+  more_tagged := l.needs_tag.difference(l.tagged)
+  more_boxed := l.confused.difference(l.boxed)
+  if more_tagged.len() > 0 || more_boxed.len() > 0 {
+    l.tagged = l.tagged.union(more_tagged)
+    l.boxed = l.boxed.union(more_boxed)
+    l.sum_words = Dict {}
+    l.made_words = Dict {}
+    layouts_forgotten(mut l)
+    types := l.type_keys
+    fill_held(mut l, types)
+    fill_sum_words(mut l, types)
+  }
+  l.types_seen = Set {}
+  layouts_forgotten(mut l)
+  l.batch = BatchTypes { overlay: types_overlay(types: l.types), machine: Dict {} }
+}
+
+/// Notes the records and options held in blocks by what the definitions say: a sum of no type parameters (`note_sum_shapes`), the types a record of no type parameters or a function of none holds (`note_held_in_types`), a record crossing to C (`note_crossing`), a record of a contract held as a value (`contracts_held_as_values`), a task's or an allocator block's value (`note_bodies`).
+fn note_definitions(mut l: Lowering) {
+  mut functions: []Home = []
+  for (key, entry) in l.index.entries.items() {
+    match entry {
+      TypeEntry { definition, .. } => match definition.form {
+        TypeDefinition { type_parameters, value, .. } => if type_parameters.len() == 0 {
+          match unrefined(value).form {
+            SumType { .. } => {
+              mut shapes: []MemberShape = []
+              member_shapes(
+                mut l,
+                type_: Expression { type_: None, form: Global { key } },
+                found: mut shapes,
+              )
+              note_sum_shapes(mut l, shapes)
+              _ := pointer_member(mut l, shapes)
+            },
+            RecordType { fields, .. } => {
+              for field in fields {
+                note_held_in_types(mut l, type_: field.type_)
+              }
+            },
+            _ => {},
+          }
+        },
+        _ => {},
+      },
+      FunctionEntry { home } | ContractMethodEntry { home, .. } | ForeignEntry { home, .. } => {
+        mut functions.push(home)
+        match interface_at(home) {
+          Some(interface) => if interface.type_parameters.len() == 0
+            && (home.top.form is Function { .. } || home.top.form is Extern { .. }) {
+            for parameter in interface.parameters {
+              note_held_in_types(mut l, type_: parameter.type_)
+            }
+            note_held_in_types(mut l, type_: interface.result)
+          },
+          None => {},
+        }
+        match home.top.form {
+          Extern { parameters, result: declared, .. } => if home.module.package != "core" {
+            note_crossing(mut l, type_: declared, depth: 0)
+            for parameter in parameters {
+              note_crossing(mut l, type_: parameter.type_, depth: 0)
+            }
+          },
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  }
+  for contract_ in contracts_held_as_values(l, functions).to_list() {
+    for candidate in l.index.impls.get(contract_) or [] {
+      note_tagged(mut l, type_: substituted(bindings: Dict {}, type_: candidate.target))
+    }
+  }
+  note_bodies(mut l, functions)
+}
+
+/// Notes each record or sum held in place with a counted word that a body gives as a task's value (a `spawn`'s, a `race` arm's) or as an allocator block's value (`arc { … }`, an arena's): the runtime holds such a value in one word (`boxes_aggregate`).
+fn note_bodies(mut l: Lowering, functions: []Home) {
+  mut walked: Set[Id] = Set {}
+  mut pending: []Node = []
+  for home in functions {
+    if !walked.contains(home.top.id) {
+      mut walked.insert(home.top.id)
+      mut pending.push(DefinitionNode(home.top))
+    }
+  }
+  loop {
+    node := mut pending.pop() or break
+    match node {
+      ExpressionNode(expression) => match expression.form {
+        Spawn { supervised_, .. } => if !supervised_ {
+          match expression.type_ {
+            Some(task) => match type_arguments(task).get(0) {
+              Some(result) => note_one_word(mut l, type_: result),
+              None => {},
+            },
+            None => {},
+          }
+        },
+        Allocated { .. } => match expression.type_ {
+          Some(value) => note_one_word(mut l, type_: value),
+          None => {},
+        },
+        _ => {},
+      },
+      RaceArmNode(arm) => if !arm.supervised_ {
+        match arm.task.type_ {
+          Some(result) => note_one_word(mut l, type_: result),
+          None => {},
+        }
+      },
+      _ => {},
+    }
+    push_children(node, into: mut pending)
+  }
+}
+
+/// Notes a type whose values the runtime holds in one word when it is held in place in several words with a counted word, as `boxes_aggregate` does.
+fn note_one_word(mut l: Lowering, type_: Expression) {
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
+  if sum_in_place(l, type_: plain) > 0
+    || in_several_words(mut l, type_: plain) && counted_held(mut l, type_: plain, depth: 0) > 0 {
+    note_tagged(mut l, type_: plain)
+  }
+}
+
+/// The contracts whose values the program holds: named, as a type or a part of one, by a function's parameter or result or a type's definition.
+fn contracts_held_as_values(l: Lowering, functions: []Home) -> Set[Id] {
+  mut found: Set[Id] = Set {}
+  for home in functions {
+    match interface_at(home) {
+      Some(interface) => {
+        for parameter in interface.parameters {
+          contracts_named(l, type_: parameter.type_, mut found)
+        }
+        contracts_named(l, type_: interface.result, mut found)
+      },
+      None => {},
+    }
+  }
+  for (_, entry) in l.index.entries.items() {
+    match entry {
+      TypeEntry { definition, .. } => match definition.form {
+        TypeDefinition { value, .. } => contracts_named(l, type_: value, mut found),
+        _ => {},
+      },
+      MemberEntry { inner, .. } => contracts_named(l, type_: inner, mut found),
+      _ => {},
+    }
+  }
+  found
+}
+
+/// Adds to `found` each contract `type_` names, itself or as a part.
+fn contracts_named(l: Lowering, type_: Expression, mut found: Set[Id]) {
+  match type_.form {
+    Global { key } => if entry_of(index: l.index, key) is None && l.index.impls.contains(key) {
+      mut found.insert(key)
+    },
+    RecordType { fields, .. } => {
+      for field in fields {
+        contracts_named(l, type_: field.type_, mut found)
+      }
+    },
+    _ => {
+      for part in type_parts(type_) {
+        contracts_named(l, type_: part, mut found)
+      }
+    },
+  }
 }
 
 /// Fills `held`: `held_words` of each type definition among `types` written bare at each depth, deepest first so that each depth reads the one below it.
@@ -3803,20 +3932,6 @@ fn in_place_sum_kind(mut l: Lowering, owner: Expression) -> Kind {
     mut l.released.insert(key: release, value: owner)
   }
   Counted { release }
-}
-
-/// `keys` and the members and atoms of the sums among them: a sum boxed since an attempt changes its members' layout too.
-fn with_members(index: Index, keys: Set[Id]) -> Set[Id] {
-  mut found := keys
-  for (key, entry) in index.entries.items() {
-    match entry {
-      MemberEntry { owner, .. } | AtomEntry { owner, .. } => if keys.contains(owner.id) {
-        mut found.insert(key)
-      },
-      _ => {},
-    }
-  }
-  found
 }
 
 /// Adds the two routines of each sum held in place a kind of the program names (`in_place_sum_kind`).
@@ -4616,16 +4731,6 @@ fn atoms_only(mut l: Lowering, type_: Expression) -> Bool {
   }
 }
 
-/// Notes a payload, by its key `payload`, whose `Some` a next attempt holds in a block, and the keys `types` name, which a next attempt lowers again what reaches.
-fn note_confused(mut l: Lowering, payload: String, types: []Expression) {
-  mut l.confused.insert(payload)
-  mut keys: Set[Id] = l.confused_keys.get(payload) or { Set {} }
-  for type_ in types {
-    mut keys.insert_all(type_keys(type_))
-  }
-  mut l.confused_keys.insert(key: payload, value: keys)
-}
-
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
   plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
@@ -4642,7 +4747,7 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
     Some(payload) => {
       plain_payload := without_names(index: l.index, type_: concrete(mut l, type_: payload))
       payload_key := type_key(plain_payload, table: l.index.table)
-      note_confused(mut l, payload: payload_key, types: [plain_payload])
+      mut l.confused.insert(payload_key)
       return
     },
     None => {},
@@ -4653,7 +4758,7 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
   }
     && inline_array_length(mut l, type_: plain) > 0 {
     plain_key := type_key(plain, table: l.index.table)
-    note_confused(mut l, payload: plain_key, types: [plain])
+    mut l.confused.insert(plain_key)
     return
   }
   if inline_record(mut l, type_) {
@@ -4718,6 +4823,7 @@ fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
     None => false,
   }
   in_blocks := holds_parts_in_blocks(l, type_)
+    || core_record(l, type_)
     || type_.form is SumType { .. } && sum_in_place(l, type_) > 0
     || type_.form is FunctionType { .. }
     || is_core(type_, core: l.index.core.list)
@@ -15768,7 +15874,6 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
   }
   binder := take(mut l)
   kind := kind_read(mut l, type_: parameter.type_)
-  note_captured(mut l, f, body)
   length := core_routine(mut l, name: "core:collections.List.len", arguments: element)
   item := core_routine(mut l, name: "core:collections.List.loop_item", arguments: element)
   zero := constant(b: mut f.builder, value: 0)
@@ -15901,22 +16006,6 @@ fn found_item(
   )
   l.next = following
   typed(mut l, mut f, value: built, type_: option)
-}
-
-/// Notes the records `body` reads from variables around it as a closure's captures are noted (`boxes_aggregate`), so a lambda lowered in place settles on the layouts its closure would.
-fn note_captured(mut l: Lowering, f: Frame, body: Expression) {
-  mut used: []usize = []
-  collect_locals(node: ExpressionNode(body), found: mut used)
-  for binder in used {
-    if f.variables.contains(binder) {
-      match f.kinds.get(binder) or Plain {
-        Counted { release } => {
-          _ := boxes_aggregate(mut l, release)
-        },
-        Plain | CountedBy { .. } => {},
-      }
-    }
-  }
 }
 
 /// Whether a lambda's body may be lowered in place of a call of it: it returns from nowhere, breaks or continues no loop, assigns nothing, starts or waits on no task, and holds no lambda or scope of its own.
@@ -18963,6 +19052,7 @@ fn lower_pending(mut _l: Lowering) {
   mut position: usize = 0
   mut context := lowering_context(mut _l)
   mut merged_since: usize = 0
+  mut merged: usize = 0
   scope {
     (finished, done) := batches_ended(capacity: Int(workers))
     mut running: Dict[usize, Task[BatchLowered]] = Dict {}
@@ -19005,9 +19095,10 @@ fn lower_pending(mut _l: Lowering) {
             for lowered in ended_batch.instances {
               merge_lowered(l: mut _l, lowered)
               merged_since += 1
+              merged += 1
             }
             merge_batch_types(l: mut _l, batch: ended_batch.types)
-            if merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
+            if merged_since * 4 > merged + workers * 64 {
               context = lowering_context(mut _l)
               merged_since = 0
             }
@@ -19043,9 +19134,7 @@ fn lowering_context(mut _l: Lowering) -> Arc[Lowering] {
     needs_tag: Set {},
     made: Set {},
     view_found: [],
-    lowered_apart: Dict {},
     class_requests: Dict {},
-    kind_lookups: [],
   }
   arc {
     context
@@ -19159,15 +19248,6 @@ fn lower_apart(
   instance: Instance,
   mut carried: BatchTypes,
 ) -> InstanceLowered {
-  match context.replayed.get(instance.name) {
-    Some(done) => if !lowered_again(l: context, instance)
-      && done.kind_lookups.all(
-        lookup -> (context.earlier.kinds.get(lookup.key) is Some(_)) == lookup.earlier,
-      ) {
-      return done
-    },
-    None => {},
-  }
   mut l := Lowering { ...context, batch: carried }
   lower_instance(mut l, instance)
   carried = l.batch
@@ -19182,16 +19262,13 @@ fn lower_apart(
     kinds: l.kinds,
     released: l.released,
     confused: l.confused,
-    confused_keys: l.confused_keys,
     needs_tag: l.needs_tag,
     view_found: l.view_found,
-    kind_lookups: l.kind_lookups,
   }
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
-  mut l.lowered_apart.insert(key: lowered.name, value: lowered)
   mut texts: []usize = list_with_room(room: lowered.texts.len())
   for text in lowered.texts {
     mut texts.push(text_number(mut l, text))
@@ -19228,9 +19305,6 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
     }
   }
   mut l.confused.insert_all(lowered.confused)
-  for (payload, keys) in lowered.confused_keys.items() {
-    mut l.confused_keys.insert(key: payload, value: keys)
-  }
   mut l.needs_tag.insert_all(lowered.needs_tag)
   for found in lowered.view_found {
     mut l.view_takers.insert(key: found.key, value: found.taken)
@@ -19300,7 +19374,6 @@ pub fn lower_program(
       None => tagged,
     },
     library,
-    previous: None,
   )
 }
 
@@ -19354,7 +19427,7 @@ fn dev_hash() -> String {
   "dev"
 }
 
-/// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4). Lowering starts again with more layouts boxed or tagged until an attempt needs none it was not given.
+/// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4). Its state is kept until the process exits (`kept_until_exit`), since freeing it would only cost time.
 fn lower_indexed(
   index: Arc[Index],
   packages: []Package,
@@ -19365,89 +19438,7 @@ fn lower_indexed(
   boxed: Set[String],
   tagged: Set[Id],
   library: LibraryFacts?,
-  previous: Replay?,
 ) -> Program ! []Problem {
-  match lowering_attempt(
-    index,
-    packages,
-    packages_hash,
-    left_out,
-    checks_invariants,
-    debug,
-    notes_allocations,
-    boxed,
-    tagged,
-    library,
-    previous,
-  )! {
-    Lowered { program } => program,
-    Again { boxed: more_boxed, tagged: more_tagged, lowered, store, confused_keys } => lower_indexed(
-      index,
-      packages,
-      packages_hash,
-      left_out,
-      checks_invariants,
-      debug,
-      notes_allocations,
-      boxed:  more_boxed,
-      tagged: more_tagged,
-      library,
-      previous: Replay { boxed, tagged, lowered, store, confused_keys },
-    ),
-  }
-}
-
-/// What an attempt that gave `Again` lowered, with the layouts it lowered with: the next attempt reuses each instance no newly tagged record reaches (`backend.lower.replay`).
-type Replay = {
-  boxed:   Set[String],
-  tagged:  Set[Id],
-  lowered: Dict[String, InstanceLowered],
-  /// The types by id every attempt so far added: kept, since a type's id does not hang on layouts.
-  store: TypeStore,
-  /// The keys each payload boxed since names (`Lowering.confused_keys`).
-  confused_keys: Dict[String, Set[Id]],
-}
-
-/// The program's types by id and their facts: made once a program, grown by each batch's overlay.
-type TypeStore = { types: Types, facts: TypeFacts }
-
-/// The keys whose layout changed since the attempt `replay` tells of, lowered with `boxed` and `tagged`: the records newly tagged and those each newly boxed payload names. None when some newly boxed payload names none.
-fn changed_keys(replay: Replay, boxed: Set[String], tagged: Set[Id]) -> Set[Id]? {
-  mut changed := tagged.difference(replay.tagged)
-  for payload in boxed.difference(replay.boxed).to_list() {
-    keys: Set[Id] = replay.confused_keys.get(payload) or { Set {} }
-    if keys.len() == 0 {
-      return None
-    }
-    mut changed.insert_all(keys)
-  }
-  changed
-}
-
-/// What one attempt at lowering gives: the program, or the layouts to lower again with, the attempt's state let go of.
-type LoweringAttempt =
-  | Lowered { program: Program }
-  | Again {
-    boxed:         Set[String],
-    tagged:        Set[Id],
-    lowered:       Dict[String, InstanceLowered],
-    store:         TypeStore,
-    confused_keys: Dict[String, Set[Id]],
-  }
-
-/// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
-fn lowering_attempt(
-  index: Arc[Index],
-  packages: []Package,
-  packages_hash: String,
-  left_out: Set[String],
-  checks_invariants, debug: Bool,
-  notes_allocations: Bool = false,
-  boxed: Set[String],
-  tagged: Set[Id],
-  library: LibraryFacts?,
-  previous: Replay?,
-) -> LoweringAttempt ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index: index, packages) {
     Some(found) => found,
@@ -19522,25 +19513,7 @@ fn lowering_attempt(
       Some(facts) => set(facts.routines.keys()),
       None => Set {},
     },
-    store:      match previous {
-      Some(replay) => replay.store,
-      None => None,
-    },
   )
-  match previous {
-    Some(replay) => match changed_keys(replay, boxed, tagged) {
-      Some(changed) => {
-        l.replay_types = reaching(
-          index:   l.index,
-          changed: with_members(index: l.index, keys: changed),
-        )
-        l.replay_definitions = reached_definitions(index: l.index, reached: l.replay_types)
-        l.replayed = replay.lowered
-      },
-      None => {},
-    },
-    None => {},
-  }
   entry := request_function(mut l, key, home, arguments: [])
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   options := options_routine(mut l, home)
@@ -19556,15 +19529,20 @@ fn lowering_attempt(
       return misfit
     }
   }
-  if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
-    spent("lowering thrown away")
-    return Again {
-      boxed: boxed.union(l.confused),
+  if settled_late(l) {
+    spent("lowering again")
+    return lower_indexed(
+      index,
+      packages,
+      packages_hash,
+      left_out,
+      checks_invariants,
+      debug,
+      notes_allocations,
+      boxed:  boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),
-      lowered: l.lowered_apart,
-      store: TypeStore { types: l.types, facts: l.facts },
-      confused_keys: l.confused_keys,
-    }
+      library,
+    )
   }
   if l.problems.len() > 0 {
     return l.problems
@@ -19575,7 +19553,12 @@ fn lowering_attempt(
   }
   program := lowered_program(mut l, entry: "strata$entry")
   kept_until_exit(l)
-  Lowered { program }
+  program
+}
+
+/// Whether an instance found a record or an option held in a block that `settle_definitions` did not hold so, as a type argument a generic function holds in one word. The code lowered before read it held otherwise: lowering starts again, with it held in a block from the start.
+fn settled_late(l: Lowering) -> Bool {
+  l.confused.difference(l.boxed).len() > 0 || l.needs_tag.difference(l.tagged).len() > 0
 }
 
 /// The problem lowering against a library gives (`mismatch_prefix`) when `l` needs a layout or a tag of core's or std's that the library, lowered with `boxed` and `tagged`, did not settle on; none when the program fits it.
@@ -19848,7 +19831,7 @@ fn lower_library_indexed(
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   allocator_requested(mut l)
   lower_pending(mut l)
-  if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
+  if settled_late(l) {
     return lower_library_indexed(
       index,
       packages,
@@ -19873,12 +19856,12 @@ fn lower_library_indexed(
     return l.problems
   }
   mut written: Set[String] = Set {}
-  for key in tagged.to_list() {
+  for key in l.tagged.to_list() {
     mut written.insert(key_text(key, table: index.table))
   }
   LoweredLibrary {
     program: lowered_program(mut l, entry: "", every_task_supervised: true),
-    boxed,
+    boxed: l.boxed,
     tagged: written,
   }
 }
@@ -19912,7 +19895,6 @@ fn started_lowering(
   source: Module,
   definition: Id,
   library: Set[String],
-  store: TypeStore? = None,
 ) -> Lowering {
   mut l := Lowering {
     index,
@@ -19971,17 +19953,11 @@ fn started_lowering(
       None => {},
     }
   }
-  made := match store {
-    Some(kept) => kept,
-    None => {
-      mut types := types_of_packages(packages)
-      facts := type_facts(mut types, index: l.index)
-      TypeStore { types, facts }
-    },
-  }
-  l.types = made.types
-  l.facts = made.facts
-  l.batch = BatchTypes { overlay: types_overlay(types: made.types), machine: Dict {} }
+  mut types := types_of_packages(packages)
+  l.facts = type_facts(mut types, index: l.index)
+  l.types = types
+  l.batch = BatchTypes { overlay: types_overlay(types: l.types), machine: Dict {} }
+  settle_definitions(mut l)
   l
 }
 
@@ -20173,7 +20149,7 @@ fn lower_tests_indexed(
       return misfit
     }
   }
-  if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
+  if settled_late(l) {
     return lower_tests_indexed(
       index,
       packages,
@@ -21284,3 +21260,18 @@ fn check_invariants(mut l: Lowering, mut f: Frame, invariants: []Expression, sta
 law same_key_same_text(left, right: Id, table: Modules)
   requires same_key(left: left, right: right)
   holds key_text(left, table) == key_text(right, table)
+
+/// Whether a type is one of core's records, whose block holds each field in as many words as its type takes.
+fn core_record(l: Lowering, type_: Expression) -> Bool {
+  match head_key(type_) {
+    Some(key) => key_module(index: l.index, key).package == "core"
+      && match entry_of(index: l.index, key) {
+        Some(TypeEntry { definition, .. }) => match definition.form {
+          TypeDefinition { value, .. } => unrefined(value).form is RecordType { .. },
+          _ => false,
+        },
+        _ => false,
+      },
+    None => false,
+  }
+}
