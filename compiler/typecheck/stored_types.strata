@@ -305,17 +305,22 @@ fn stored_all(
 /// `expression` with each node type, a place in `from`, turned into the place of the same type in `into`.
 pub fn re_placed(expression: Expression, from: []Expression, mut into: TypeTable) -> Expression {
   mut places: Dict[u32, TypeIndex] = Dict {}
+  re_placed_with(expression, from, mut into, mut places)
+}
+
+/// `re_placed`, with the places found so far in `places`; a place met again while its tree is being re-placed keeps its number.
+fn re_placed_with(
+  expression: Expression,
+  from: []Expression,
+  mut into: TypeTable,
+  mut places: Dict[u32, TypeIndex],
+) -> Expression {
   add_places(node: ExpressionNode(expression), from, mut into, mut places)
   map_types(expression, change: Retyped { places })
 }
 
 /// Adds to `places` the new place of each node type under `node` that `from` holds past `INT_TYPE`, its tree re-placed first.
-fn add_places(
-  node: Node,
-  from: []Expression,
-  mut into: TypeTable,
-  mut places: Dict[u32, TypeIndex],
-) {
+fn add_places(node: Node, from: []Expression, mut into: TypeTable, mut places: Dict[u32, TypeIndex]) {
   own := match node {
     ExpressionNode(expression) => expression.type_,
     PatternNode(pattern) => pattern.type_,
@@ -325,7 +330,8 @@ fn add_places(
     Some(place) => if place.value > INT_TYPE.value && !places.contains(place.value) {
       match from.get(usize(place.value)) {
         Some(tree) => {
-          moved := re_placed(expression: tree, from, mut into)
+          mut places.insert(key: place.value, value: place)
+          moved := re_placed_with(expression: tree, from, mut into, mut places)
           mut places.insert(key: place.value, value: type_place(table: mut into, tree: moved))
         },
         None => (),
