@@ -1525,6 +1525,7 @@ fn hashes_of(mut walk: Walk, module: ModulePath, top: Definition) -> (String, St
           module_id: top.id.module_id,
           table: walk.logic.index.table,
           names: walk.key_names,
+          types: types_at(index: walk.logic.index, path: module),
         },
         definition: top,
       )
@@ -1550,6 +1551,7 @@ pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
             module_id: top.id.module_id,
             table: walk.logic.index.table,
             names: walk.key_names,
+            types: item.types,
           },
           definition: top,
         )
