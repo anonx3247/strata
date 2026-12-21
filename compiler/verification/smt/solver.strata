@@ -468,12 +468,12 @@ fn retried(
   }
 }
 
-/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, a `sat` answer's model given only where `models_wanted` says (else it is empty), in the kept process `kept` (started when none runs). A query whose answer the kept process doesn't give, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before. A query whose text is that of one before it, as when two differ only in their assertions' names, takes that one's decided answer without asking.
+/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, a `sat` answer's model given only where `model_wanted` of the query's place says (else it is empty), in the kept process `kept` (started when none runs). A query whose answer the kept process doesn't give, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before. A query whose text is that of one before it, as when two differ only in their assertions' names, takes that one's decided answer without asking.
 pub fn ask_together(
   solver: String,
   terms: Terms,
   queries: [][]Assertion,
-  models_wanted: []Bool,
+  model_wanted: (usize) -> Bool,
   budget: u64 where it > 0,
   answers: String?,
   mut kept: SolverProcess,
@@ -484,27 +484,30 @@ pub fn ask_together(
   ensures it.len() == queries.len() {
   arguments := first_arguments(budget)
   mut decided: []SolverAnswer = []
-  mut given_before: Dict[String, SolverAnswer] = Dict {}
+  mut given_before: Dict[String, (SolverAnswer, Bool)] = Dict {}
   for at in 0..queries.len()
     invariant decided.len() == at {
     assertions := queries[at]
     text := query_text(terms, assertions)
-    model_wanted := models_wanted.get(at) or true
-    seen_key := if model_wanted {
-      text
-    } else {
-      "without model\n" + text
+    wanted: () -> Bool = () -> model_wanted(at)
+    before: SolverAnswer? = match given_before.get(text) {
+      Some((answer, with_model)) => if with_model || !(answer is Satisfiable { .. }) || !wanted() {
+        answer
+      } else {
+        None
+      },
+      None => None,
     }
-    answer := match given_before.get(seen_key) {
-      Some(before) => before,
+    answer := match before {
+      Some(given) => given,
       None => {
-        found := answered_in(
+        (found, with_model) := answered_in(
           solver,
           terms,
           assertions,
           text,
           arguments,
-          model_wanted,
+          wanted,
           budget,
           answers,
           mut kept,
@@ -513,7 +516,7 @@ pub fn ask_together(
           cap system,
         )
         if decides(found) {
-          mut given_before.insert(key: seen_key, value: found)
+          mut given_before.insert(key: text, value: (found, with_model))
         }
         found
       },
@@ -533,65 +536,85 @@ fn decides(_answer: SolverAnswer) -> Bool {
   }
 }
 
-/// The answer to the query `text` of `assertions`, its core named as in `numbered(assertions)`: kept in the folder `answers`, else given by the kept process `kept`, else by a process of its own (`numbered_answer`).
+/// The answer to the query `text` of `assertions`, its core named as in `numbered(assertions)`, and whether a model was asked for it (a `sat` answer's only when `wanted()`): kept in the folder `answers`, else given by the kept process `kept`, else by a process of its own (`numbered_answer`).
 fn answered_in(
   solver: String,
   terms: Terms,
   assertions: []Assertion,
   text: String,
   arguments: []String,
-  model_wanted: Bool,
+  wanted: () -> Bool,
   budget: u64 where it > 0,
   answers: String?,
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
   cap system: SolverSystem,
-) -> SolverAnswer {
-  kept_text := if model_wanted {
-    text
-  } else {
-    query_text_without_model(text)
+) -> (SolverAnswer, Bool) {
+  without_model := query_text_without_model(text)
+  mut output: (String, Bool)? = match kept_output(answers, arguments, text, cap disk) {
+    Some(given) => Some((given, true)),
+    None => match kept_output(answers, arguments, text: without_model, cap disk) {
+      Some(given) => if answer_read(output: given, model_asked: false) is (Satisfiable { .. })
+        && wanted() {
+        None
+      } else {
+        Some((given, false))
+      },
+      None => None,
+    },
   }
-  mut output := kept_output(answers, arguments, text: kept_text, cap disk)
   if output is None {
     match asked_kept(
       mut kept,
       solver,
       arguments: kept_arguments(budget),
-      query:     query_text_without_model(text),
-      after_sat: if model_wanted {
-        MODEL_QUESTION
-      } else {
-        None
-      },
-      seconds:   crash_guard_seconds(),
+      query:     without_model,
+      after_sat: MODEL_QUESTION,
+      wanted,
+      seconds: crash_guard_seconds(),
       cap disk,
       cap system,
     ) {
-      Some(given) => if is_kept_answer(
-        answer: answer_read(output: given, model_asked: model_wanted),
+      Some((given, with_model)) => if is_kept_answer(
+        answer: answer_read(output: given, model_asked: with_model),
       ) {
-        keep_output(answers, arguments, text: kept_text, output: given, cap disk)
-        output = Some(given)
+        keep_output(
+          answers,
+          arguments,
+          text:   if with_model {
+            text
+          } else {
+            without_model
+          },
+          output: given,
+          cap disk,
+        )
+        output = Some((given, with_model))
       },
       None => (),
     }
   }
   match output {
-    Some(given) => finished_answer(
-      solver,
-      terms,
-      assertions,
-      text,
-      output: given,
-      model_wanted,
-      budget,
-      answers,
-      cap disk,
-      cap process,
+    Some((given, with_model)) => (
+      finished_answer(
+        solver,
+        terms,
+        assertions,
+        text,
+        output:       given,
+        model_wanted: with_model,
+        budget,
+        answers,
+        cap disk,
+        cap process,
+      ),
+      with_model,
     ),
-    None => numbered_answer(solver, terms, assertions, budget, answers, cap disk, cap process),
+    None => (
+      numbered_answer(solver, terms, assertions, budget, answers, cap disk, cap process),
+      true,
+    ),
   }
 }
 

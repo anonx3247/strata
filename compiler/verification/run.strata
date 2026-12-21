@@ -40,6 +40,7 @@ use verification.ladder.{
 use verification.smt.solver.{ask_together, ask}
 use verification.smt.facts.{assertions_of, goal_name}
 use verification.smt.verdict.verdict_of
+use verification.obligation.walk.doubt_in
 use verification.smt.solver_process.{SolverProcess, Stopped, stop}
 use solver_system.SolverSystem
 use verification.obligation.{
@@ -140,7 +141,7 @@ pub fn verify_stated(
     mut terms,
     mut cache,
     stated,
-    shown: [true for _ in stated],
+    doubts: None,
     mut kept,
     cap disk,
     cap process,
@@ -150,13 +151,26 @@ pub fn verify_stated(
   with_the_end(lines, callees_end)
 }
 
-/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`), the solver's queries asked of the kept process `kept`. The solver gives a model for a `sat` answer only where `shown`, one for each of `stated`, says its refutation may be printed.
+/// What makes a refutation of an obligation no counterexample, so its model is not printed: the parts of terms the encoder left out (`doubt_in`), and for each obligation stated, whether its walk left it a reason of its own.
+pub type Doubts = { pub gaps: Dict[Int, String], pub soft: []Bool }
+
+/// Whether a refutation of `stated` may be printed with its model, given `doubts` (every one may when None): not a vacuity check, whose line never shows its verdict, and not one `verify` reads as no counterexample. A law or `assert` that takes such a refutation is given its model by `with_borrowed_models`.
+pub fn refutation_shown(doubts: Doubts?, stated: Stated, at: usize, terms: Terms) -> Bool {
+  match doubts {
+    Some(known) => !is_vacuity_check(stated.kind)
+      && !known.soft.get(at) or false
+      && doubt_in(terms, gaps: known.gaps, obligation: stated.obligation) is None,
+    None => true,
+  }
+}
+
+/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`), the solver's queries asked of the kept process `kept`. The solver gives a model for a `sat` answer only where `refutation_shown` says so under `doubts`.
 pub fn decided_lines(
   settings: Settings where it.budget > 0,
   mut terms: Terms,
   mut cache: ProofCache,
   stated: []Stated,
-  shown: []Bool,
+  doubts: Doubts?,
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
@@ -164,7 +178,7 @@ pub fn decided_lines(
 ) -> []Line {
   mut ready: []Prepared = []
   mut queries: [][]Assertion = []
-  mut models_wanted: []Bool = []
+  mut asked_of: []usize = []
   mut formulas: Dict[Int, Formula] = Dict {}
   for at in 0..stated.len() {
     stated_ := stated[at]
@@ -183,19 +197,23 @@ pub fn decided_lines(
     match standing {
       Asking { assertions } => {
         mut queries.push(assertions)
-        mut models_wanted.push(shown.get(at) or true)
+        mut asked_of.push(at)
       },
       _ => (),
     }
     mut ready.push(standing)
   }
+  known_terms := terms
   answers := ask_together(
     solver: settings.solver,
     terms,
     queries,
-    models_wanted,
-    budget:  settings.budget,
-    answers: settings.answers,
+    model_wanted: query -> match asked_of.get(query) {
+      Some(at) => refutation_shown(doubts, stated: stated[at], at, terms: known_terms),
+      None => true,
+    },
+    budget:       settings.budget,
+    answers:      settings.answers,
     mut kept,
     cap disk,
     cap process,

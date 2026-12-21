@@ -226,17 +226,17 @@ fn sent(
   true
 }
 
-/// The output of one query asked of the kept process, started first when none runs with `solver` and `arguments`, waiting at most `seconds` for each piece of its output, with the output of `after_sat` asked next when the query's answer is `sat`; then `(reset)`. None when the process failed, ended or ran out of time: it is then stopped.
+/// The output of one query asked of the kept process, started first when none runs with `solver` and `arguments`, waiting at most `seconds` for each piece of its output, with the output of `after_sat` asked next when the query's answer is `sat` and `wanted()`; then `(reset)`. With whether `after_sat` was asked. None when the process failed, ended or ran out of time: it is then stopped.
 pub fn asked_kept(
   mut kept: SolverProcess,
   solver: String,
   arguments: []String,
-  query: String,
-  after_sat: String?,
+  query, after_sat: String,
+  wanted: () -> Bool,
   seconds: Int,
   cap disk: Files,
   cap system: SolverSystem,
-) -> String? {
+) -> (String, Bool)? {
   match kept {
     Running { solver: running, arguments: given, .. } => if running != solver
       || given != arguments {
@@ -260,16 +260,14 @@ pub fn asked_kept(
     None => (),
   }
   answered := first?
-  more := match after_sat {
-    Some(question) => if answered.trimmed().starts_with("sat") {
-      sent_and_answered(mut kept, query: question, seconds, cap system)?
-    } else {
-      ""
-    },
-    None => "",
+  asked_more := answered.trimmed().starts_with("sat") && wanted()
+  more := if asked_more {
+    sent_and_answered(mut kept, query: after_sat, seconds, cap system)?
+  } else {
+    ""
   }
   _ := sent_and_answered(mut kept, query: "(reset)\n", seconds, cap system)?
-  answered + more
+  (answered + more, asked_more)
 }
 
 /// The file of the kept process's folder its next query, `query`, is written to, its count of queries sent one more; None when no process runs, it has no folder or the file can't be written, so the query is sent as text.
