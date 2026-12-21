@@ -1,0 +1,612 @@
+//! Core's definitions the compiler names itself, found by name once.
+
+use syntax.tree.{Id, ModulePath, numbered_path}
+use syntax.written.{
+  CoreItem,
+  CoreRange,
+  CoreRangeFrom,
+  CoreRangeInclusive,
+  CoreRangeTo,
+  Operator,
+  OperatorAdd,
+  OperatorBitAnd,
+  OperatorBitOr,
+  OperatorBitXor,
+  OperatorDivide,
+  OperatorEqual,
+  OperatorGreater,
+  OperatorGreaterOrEqual,
+  OperatorLess,
+  OperatorLessOrEqual,
+  OperatorMultiply,
+  OperatorNegate,
+  OperatorPower,
+  OperatorRange,
+  OperatorRangeFrom,
+  OperatorRangeInclusive,
+  OperatorRangeTo,
+  OperatorRemainder,
+  OperatorShiftLeft,
+  OperatorShiftRight,
+  OperatorSubtract,
+}
+use typecheck.names.{Entry, no_key}
+
+pub type CoreKeys = {
+  pub type_of_types: Id,
+  /// `TypeView`: the fields a `Type` value reads while compiling (SPEC.md 6.7).
+  pub type_view: Id,
+  /// `Kind` and `Field`: what a `TypeView` holds, values only while compiling as `Type` is.
+  pub type_kind: Id,
+  /// `MemberKind`: the kind of a member a sum declares, `Kind` without `SumKind`.
+  pub member_kind: Id,
+  pub type_field:  Id,
+  /// `Record` and `Sum`: what a type function's value makes; `Record` is also the kind bound `T: Record`.
+  pub record_kind: Id,
+  pub sum_kind:    Id,
+  /// `Key`: what `t.key` and `f.key` read (SPEC.md 12.10), a value only while compiling as `Type` is.
+  pub key_type:   Id,
+  pub never:      Id,
+  pub bool:       Id,
+  pub true_atom:  Id,
+  pub false_atom: Id,
+  pub option:     Id,
+  pub some:       Id,
+  pub none:       Id,
+  pub result:     Id,
+  pub ok:         Id,
+  pub err:        Id,
+  pub string:     Id,
+  /// `CString`, a text C reads NUL-terminated (SPEC.md 12.11).
+  pub c_string: Id,
+  /// `ForeignError`, the error of an extern returning a `Result` (SPEC.md 12.11).
+  pub foreign_error: Id,
+  pub list:          Id,
+  /// `Array[T]`, written `[..]T` (SPEC.md 12.6).
+  pub array:                       Id,
+  pub dict:                        Id,
+  pub set:                         Id,
+  pub range_type:                  Id,
+  pub signed_integer:              Id,             // `Signed[n]`: the signed machine integers of width `n`
+  pub unsigned_integer:            Id,             // `Unsigned[n]`
+  pub usize:                       Id,             // `usize`: distinct from `Unsigned[64]`
+  pub int:                         Id,             // `Int`: an integer of any size
+  pub real:                        Id,             // `Real`: an exact rational
+  pub floats:                      []Id,
+  pub range_inclusive_type:        Id,
+  pub range_to_type:               Id,
+  pub range_from_type:             Id,
+  pub where_type:                  Id,
+  pub predicate_compare:           Id,
+  pub predicate_both:              Id,
+  pub predicate_either:            Id,
+  pub predicate_negated:           Id,
+  pub predicate_opaque:            Id,
+  pub operand_it:                  Id,
+  pub operand_constant:            Id,
+  pub comparison_equal:            Id,
+  pub comparison_less:             Id,
+  pub comparison_less_or_equal:    Id,
+  pub comparison_greater:          Id,
+  pub comparison_greater_or_equal: Id,
+  pub debug_text:                  OperatorMethod,
+  pub capability:                  Id,             // the contract every capability contract is under
+  pub iterable:                    Id,             // `Iterable` and `Iterator`: what `for` goes through
+  pub iterator:                    Id,
+  pub hash:                        OperatorMethod,
+  pub task:                        Id,             // tasks and channels (SPEC.md 12.8)
+  pub panic_type:                  Id,
+  pub placement:                   Id,
+  pub bytes:                       Id,             // a size of memory: a spawn's stack
+  pub sender:                      Id,
+  pub receiver:                    Id,
+  pub reply:                       Id,
+  pub deadline:                    Id,
+  pub no_receiver:                 Id,
+  pub resource_close:              OperatorMethod, // `Resource.close`: what a value with a duty is closed by
+  pub allocator_close:             OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
+  pub own_heap:                    Id,             // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
+  pub sealed_heap:                 Id,             // `SealedHeap`: an allocator whose block is sealed and whose value leaves it, an arena (SPEC.md 10.3)
+  pub owned:                       Id,             // `Owned`: a value moved, never copied
+  pub frozen_value:                Id,             // `Frozen`: a value frozen in a region, which reads through (SPEC.md 10.4)
+  pub arc_value:                   Id,             // `Arc`: a value counted atomically, which reads through (SPEC.md 10.5)
+  pub vector:                      Id,             // `Vector` and `Mask`: SIMD values held in registers, plain data (SPEC.md 9.6)
+  pub mask:                        Id,
+  pub make_owned:                  Id,             // `owned`: its value's contents are owned or cross tasks (SPEC.md 10.7)
+  pub crosses:                     Id,             // `Crosses`: a type parameter whose values cross tasks (SPEC.md 9.6)
+  pub copied:                      Id,             // `x.copy()` of a type with no `copy` of its own: a deep copy (SPEC.md 9.6)
+  pub make_channel:                Id,             // `channel` and `reply_channel`: what they carry crosses tasks (SPEC.md 9.6)
+  pub make_reply_channel:          Id,
+  pub frozen_region:               Id,             // `FrozenRegion`: its values are used only before it closes (SPEC.md 10.4)
+  pub atomic_heap:                 Id,             // `AtomicHeap`: an allocator whose block gives an `Arc` (SPEC.md 10.5)
+  pub freezing_heap:               Id,             // `FreezingHeap`: an allocator whose block gives a `Frozen` (SPEC.md 10.4)
+  /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
+  pub reference: Id,
+  /// `Mutex` (SPEC.md 10.8): holds a channel's ends, and carries no duty to close: the last copy let go of closes them.
+  pub mutex: Id,
+  /// `Atomic` (SPEC.md 10.8), and the functions that make an `Atomic` and a `Mutex`: what can't be frozen nor made in an arena.
+  pub atomic: Id,
+  /// `MutexToken`: a `Mutex`'s value with its channel's one sender, the one message that may hold a `Sender`.
+  pub mutex_token:      Id,
+  pub make_atomic:      Id,
+  pub make_mutex:       Id,
+  pub weak:             Id,
+  pub add:              OperatorMethod,
+  pub subtract:         OperatorMethod,
+  pub multiply:         OperatorMethod,
+  pub divide:           OperatorMethod,
+  pub remainder:        OperatorMethod,
+  pub power:            OperatorMethod,
+  pub negate:           OperatorMethod,
+  pub equal:            OperatorMethod,
+  pub less:             OperatorMethod,
+  pub less_or_equal:    OperatorMethod,
+  pub greater:          OperatorMethod,
+  pub greater_or_equal: OperatorMethod,
+  pub bit_and:          OperatorMethod,
+  pub bit_or:           OperatorMethod,
+  pub bit_xor:          OperatorMethod,
+  pub shift_left:       OperatorMethod,
+  pub shift_right:      OperatorMethod,
+  pub index_at:         OperatorMethod,
+  pub index_set:        OperatorMethod,
+  pub index_lend:       OperatorMethod,
+  pub display_text:     OperatorMethod,
+  pub convert:          OperatorMethod,
+  pub concat:           Id,
+  pub dict_function:    Id,
+  pub set_function:     Id,
+  pub panic:            Id,
+  pub out_of_range:     Id,
+  pub missing:          []String,
+}
+
+/// A contract of core and the method an operator is a call of.
+pub type OperatorMethod = { pub contract_: Id, pub method: Id }
+
+/// What finding core's keys reads: each module's names, and each contract's methods by name.
+pub type CoreNames = {
+  pub modules: Dict[ModulePath, Dict[String, Entry]],
+  pub methods: Dict[Id, [](String, Id)],
+}
+
+/// The keys of core, read from names that hold core's modules. `missing`
+/// lists what core lacks.
+pub fn find_builtin_keys(_names: CoreNames) -> CoreKeys {
+  mut missing: []String = []
+  signed_integer := lookup(names: _names, module: "numbers", name: "Signed", mut missing)
+  unsigned_integer := lookup(names: _names, module: "numbers", name: "Unsigned", mut missing)
+  usize := lookup(names: _names, module: "numbers", name: "usize", mut missing)
+  int := lookup(names: _names, module: "numbers", name: "Int", mut missing)
+  real := lookup(names: _names, module: "numbers", name: "Real", mut missing)
+  floats := [
+    lookup(names: _names, module: "numbers", name: "f16", mut missing),
+    lookup(names: _names, module: "numbers", name: "bf16", mut missing),
+    lookup(names: _names, module: "numbers", name: "f32", mut missing),
+    lookup(names: _names, module: "numbers", name: "f64", mut missing),
+  ]
+  range_inclusive_type := lookup(
+    names:  _names,
+    module: "collections",
+    name:   "RangeInclusive",
+    mut missing,
+  )
+  range_to_type := lookup(names: _names, module: "collections", name: "RangeTo", mut missing)
+  range_from_type := lookup(names: _names, module: "collections", name: "RangeFrom", mut missing)
+  where_type := lookup(names: _names, module: "types", name: "Where", mut missing)
+  predicate_compare := lookup(names: _names, module: "types", name: "Compare", mut missing)
+  predicate_both := lookup(names: _names, module: "types", name: "Both", mut missing)
+  predicate_either := lookup(names: _names, module: "types", name: "Either", mut missing)
+  predicate_negated := lookup(names: _names, module: "types", name: "Negated", mut missing)
+  predicate_opaque := lookup(names: _names, module: "types", name: "Opaque", mut missing)
+  operand_it := lookup(names: _names, module: "types", name: "It", mut missing)
+  operand_constant := lookup(names: _names, module: "types", name: "Constant", mut missing)
+  comparison_equal := lookup(names: _names, module: "types", name: "Equal", mut missing)
+  comparison_less := lookup(names: _names, module: "types", name: "Less", mut missing)
+  comparison_less_or_equal := lookup(
+    names:  _names,
+    module: "types",
+    name:   "LessOrEqual",
+    mut missing,
+  )
+  comparison_greater := lookup(names: _names, module: "types", name: "Greater", mut missing)
+  comparison_greater_or_equal := lookup(
+    names:  _names,
+    module: "types",
+    name:   "GreaterOrEqual",
+    mut missing,
+  )
+  debug_text := find_method(
+    names:  _names,
+    module: "text",
+    name:   "Debug",
+    method: "debug",
+    mut missing,
+  )
+  capability := lookup(names: _names, module: "resource", name: "Capability", mut missing)
+  iterable := lookup(names: _names, module: "iter", name: "Iterable", mut missing)
+  iterator := lookup(names: _names, module: "iter", name: "Iterator", mut missing)
+  hash := find_method(names: _names, module: "numbers", name: "Hash", method: "hash", mut missing)
+  task := lookup(names: _names, module: "task", name: "Task", mut missing)
+  panic_type := lookup(names: _names, module: "task", name: "Panic", mut missing)
+  placement := lookup(names: _names, module: "task", name: "Placement", mut missing)
+  bytes := lookup(names: _names, module: "task", name: "Bytes", mut missing)
+  sender := lookup(names: _names, module: "channel", name: "Sender", mut missing)
+  receiver := lookup(names: _names, module: "channel", name: "Receiver", mut missing)
+  reply := lookup(names: _names, module: "channel", name: "Reply", mut missing)
+  deadline := lookup(names: _names, module: "channel", name: "Deadline", mut missing)
+  no_receiver := lookup(names: _names, module: "channel", name: "NoReceiver", mut missing)
+  resource_close := find_method(
+    names:  _names,
+    module: "resource",
+    name:   "Resource",
+    method: "close",
+    mut missing,
+  )
+  allocator_close := find_method(
+    names:  _names,
+    module: "allocator",
+    name:   "Allocator",
+    method: "close",
+    mut missing,
+  )
+  own_heap := lookup(names: _names, module: "allocator", name: "OwnHeap", mut missing)
+  sealed_heap := lookup(names: _names, module: "allocator", name: "SealedHeap", mut missing)
+  owned := lookup(names: _names, module: "memory", name: "Owned", mut missing)
+  frozen_value := lookup(names: _names, module: "allocator", name: "Frozen", mut missing)
+  arc_value := lookup(names: _names, module: "allocator", name: "Arc", mut missing)
+  vector := lookup(names: _names, module: "simd", name: "Vector", mut missing)
+  mask := lookup(names: _names, module: "simd", name: "Mask", mut missing)
+  make_owned := lookup(names: _names, module: "memory", name: "owned", mut missing)
+  crosses := lookup(names: _names, module: "allocator", name: "Crosses", mut missing)
+  copied := lookup(names: _names, module: "memory", name: "copied", mut missing)
+  make_channel := lookup(names: _names, module: "channel", name: "channel", mut missing)
+  make_reply_channel := lookup(names: _names, module: "channel", name: "reply_channel", mut missing)
+  frozen_region := lookup(names: _names, module: "memory", name: "FrozenRegion", mut missing)
+  atomic_heap := lookup(names: _names, module: "allocator", name: "AtomicHeap", mut missing)
+  freezing_heap := lookup(names: _names, module: "allocator", name: "FreezingHeap", mut missing)
+  reference := lookup(names: _names, module: "memory", name: "Ref", mut missing)
+  mutex := lookup(names: _names, module: "memory", name: "Mutex", mut missing)
+  atomic := lookup(names: _names, module: "memory", name: "Atomic", mut missing)
+  mutex_token := lookup(names: _names, module: "memory", name: "MutexToken", mut missing)
+  make_atomic := lookup(names: _names, module: "memory", name: "atomic", mut missing)
+  make_mutex := lookup(names: _names, module: "memory", name: "mutex", mut missing)
+  weak := lookup(names: _names, module: "memory", name: "Weak", mut missing)
+  type_of_types := lookup(names: _names, module: "types", name: "Type", mut missing)
+  type_view := lookup(names: _names, module: "types", name: "TypeView", mut missing)
+  type_kind := lookup(names: _names, module: "types", name: "Kind", mut missing)
+  member_kind := lookup(names: _names, module: "types", name: "MemberKind", mut missing)
+  type_field := lookup(names: _names, module: "types", name: "Field", mut missing)
+  record_kind := lookup(names: _names, module: "types", name: "Record", mut missing)
+  sum_kind := lookup(names: _names, module: "types", name: "Sum", mut missing)
+  key_type := lookup(names: _names, module: "keys", name: "Key", mut missing)
+  never := lookup(names: _names, module: "types", name: "Never", mut missing)
+  bool := lookup(names: _names, module: "types", name: "Bool", mut missing)
+  true_atom := lookup(names: _names, module: "types", name: "True", mut missing)
+  false_atom := lookup(names: _names, module: "types", name: "False", mut missing)
+  option := lookup(names: _names, module: "types", name: "Option", mut missing)
+  some := lookup(names: _names, module: "types", name: "Some", mut missing)
+  none := lookup(names: _names, module: "types", name: "None", mut missing)
+  result := lookup(names: _names, module: "types", name: "Result", mut missing)
+  ok := lookup(names: _names, module: "types", name: "Ok", mut missing)
+  err := lookup(names: _names, module: "types", name: "Err", mut missing)
+  string := lookup(names: _names, module: "text", name: "String", mut missing)
+  c_string := lookup(names: _names, module: "foreign", name: "CString", mut missing)
+  foreign_error := lookup(names: _names, module: "foreign", name: "ForeignError", mut missing)
+  list := lookup(names: _names, module: "collections", name: "List", mut missing)
+  array := lookup(names: _names, module: "collections", name: "Array", mut missing)
+  dict := lookup(names: _names, module: "collections", name: "Dict", mut missing)
+  set := lookup(names: _names, module: "collections", name: "Set", mut missing)
+  range_type := lookup(names: _names, module: "collections", name: "Range", mut missing)
+  add := find_method(names: _names, module: "ops", name: "Add", method: "add", mut missing)
+  subtract := find_method(names: _names, module: "ops", name: "Sub", method: "sub", mut missing)
+  multiply := find_method(names: _names, module: "ops", name: "Mul", method: "mul", mut missing)
+  divide := find_method(names: _names, module: "ops", name: "Div", method: "div", mut missing)
+  remainder := find_method(names: _names, module: "ops", name: "Rem", method: "rem", mut missing)
+  power := find_method(names: _names, module: "ops", name: "Pow", method: "pow", mut missing)
+  negate := find_method(names: _names, module: "ops", name: "Neg", method: "neg", mut missing)
+  equal := find_method(names: _names, module: "ops", name: "Eq", method: "eq", mut missing)
+  less := find_method(names: _names, module: "ops", name: "Ord", method: "lt", mut missing)
+  less_or_equal := find_method(names: _names, module: "ops", name: "Ord", method: "le", mut missing)
+  greater := find_method(names: _names, module: "ops", name: "Ord", method: "gt", mut missing)
+  greater_or_equal := find_method(
+    names:  _names,
+    module: "ops",
+    name:   "Ord",
+    method: "ge",
+    mut missing,
+  )
+  bit_and := find_method(
+    names:  _names,
+    module: "ops",
+    name:   "BitAnd",
+    method: "bit_and",
+    mut missing,
+  )
+  bit_or := find_method(names: _names, module: "ops", name: "BitOr", method: "bit_or", mut missing)
+  bit_xor := find_method(
+    names:  _names,
+    module: "ops",
+    name:   "BitXor",
+    method: "bit_xor",
+    mut missing,
+  )
+  shift_left := find_method(names: _names, module: "ops", name: "Shl", method: "shl", mut missing)
+  shift_right := find_method(names: _names, module: "ops", name: "Shr", method: "shr", mut missing)
+  index_at := find_method(names: _names, module: "ops", name: "Index", method: "at", mut missing)
+  index_set := find_method(names: _names, module: "ops", name: "Index", method: "set", mut missing)
+  index_lend := find_method(
+    names:  _names,
+    module: "ops",
+    name:   "Index",
+    method: "lend",
+    mut missing,
+  )
+  display_text := find_method(
+    names:  _names,
+    module: "text",
+    name:   "Display",
+    method: "text",
+    mut missing,
+  )
+  convert := find_method(
+    names:  _names,
+    module: "numbers",
+    name:   "Conversion",
+    method: "convert",
+    mut missing,
+  )
+  concat := lookup(names: _names, module: "text", name: "concat", mut missing)
+  dict_function := lookup(names: _names, module: "collections", name: "dict", mut missing)
+  set_function := lookup(names: _names, module: "collections", name: "set", mut missing)
+  panic := lookup(names: _names, module: "errors", name: "panic", mut missing)
+  out_of_range := lookup(names: _names, module: "numbers", name: "OutOfRange", mut missing)
+  CoreKeys {
+    type_of_types,
+    type_view,
+    type_kind,
+    member_kind,
+    type_field,
+    record_kind,
+    sum_kind,
+    key_type,
+    never,
+    bool,
+    true_atom,
+    false_atom,
+    option,
+    some,
+    none,
+    result,
+    ok,
+    err,
+    string,
+    c_string,
+    foreign_error,
+    list,
+    array,
+    dict,
+    set,
+    range_type,
+    signed_integer,
+    unsigned_integer,
+    usize,
+    int,
+    real,
+    floats,
+    range_inclusive_type,
+    range_to_type,
+    range_from_type,
+    where_type,
+    predicate_compare,
+    predicate_both,
+    predicate_either,
+    predicate_negated,
+    predicate_opaque,
+    operand_it,
+    operand_constant,
+    comparison_equal,
+    comparison_less,
+    comparison_less_or_equal,
+    comparison_greater,
+    comparison_greater_or_equal,
+    debug_text,
+    capability,
+    iterable,
+    iterator,
+    hash,
+    task,
+    panic_type,
+    placement,
+    bytes,
+    sender,
+    receiver,
+    reply,
+    deadline,
+    no_receiver,
+    resource_close,
+    allocator_close,
+    own_heap,
+    sealed_heap,
+    owned,
+    frozen_value,
+    arc_value,
+    vector,
+    mask,
+    make_owned,
+    crosses,
+    copied,
+    make_channel,
+    make_reply_channel,
+    frozen_region,
+    atomic_heap,
+    freezing_heap,
+    reference,
+    mutex,
+    atomic,
+    mutex_token,
+    make_atomic,
+    make_mutex,
+    weak,
+    add,
+    subtract,
+    multiply,
+    divide,
+    remainder,
+    power,
+    negate,
+    equal,
+    less,
+    less_or_equal,
+    greater,
+    greater_or_equal,
+    bit_and,
+    bit_or,
+    bit_xor,
+    shift_left,
+    shift_right,
+    index_at,
+    index_set,
+    index_lend,
+    display_text,
+    convert,
+    concat,
+    dict_function,
+    set_function,
+    panic,
+    out_of_range,
+    missing,
+  }
+}
+
+fn lookup(names: CoreNames, module, name: String, mut missing: []String) -> Id {
+  match names.modules.get(core_module(module)) {
+    Some(module_names) => match module_names.get(name) {
+      Some(entry) => entry.key,
+      None => {
+        mut missing.push(f"core.{module}.{name}")
+        no_key()
+      },
+    },
+    None => {
+      mut missing.push(f"core.{module}.{name}")
+      no_key()
+    },
+  }
+}
+
+pub fn core_module(_name: String) -> ModulePath {
+  numbered_path(package: "core", path: [_name])
+}
+
+fn find_method(
+  names: CoreNames,
+  module, name, method: String,
+  mut missing: []String,
+) -> OperatorMethod {
+  implemented := lookup(names, module, name, mut missing)
+  match names.methods.get(implemented) {
+    Some(found) => {
+      for (candidate, key) in found {
+        if candidate == method {
+          return OperatorMethod { contract_: implemented, method: key }
+        }
+      }
+      mut missing.push(f"core.{module}.{name}.{method}")
+      OperatorMethod { contract_: implemented, method: no_key() }
+    },
+    None => {
+      mut missing.push(f"core.{module}.{name}.{method}")
+      OperatorMethod { contract_: implemented, method: no_key() }
+    },
+  }
+}
+
+/// The contract method an operator is a call of: None for the range operators,
+/// which are functions.
+pub fn operator_method(core: CoreKeys, operator: Operator) -> OperatorMethod? {
+  match operator {
+    OperatorAdd => core.add,
+    OperatorSubtract => core.subtract,
+    OperatorMultiply => core.multiply,
+    OperatorDivide => core.divide,
+    OperatorRemainder => core.remainder,
+    OperatorPower => core.power,
+    OperatorNegate => core.negate,
+    OperatorEqual => core.equal,
+    OperatorLess => core.less,
+    OperatorLessOrEqual => core.less_or_equal,
+    OperatorGreater => core.greater,
+    OperatorGreaterOrEqual => core.greater_or_equal,
+    OperatorBitAnd => core.bit_and,
+    OperatorBitOr => core.bit_or,
+    OperatorBitXor => core.bit_xor,
+    OperatorShiftLeft => core.shift_left,
+    OperatorShiftRight => core.shift_right,
+    OperatorRange => None,
+    OperatorRangeInclusive => None,
+    OperatorRangeTo => None,
+    OperatorRangeFrom => None,
+  }
+}
+
+/// The record literal a range operator is: core's type and the fields its
+/// operands fill, in order. None for the other operators.
+pub fn range_literal(operator: Operator) -> RangeLiteral? {
+  match operator {
+    OperatorRange => RangeLiteral { item: CoreRange, fields: ["start", "end"] },
+    OperatorRangeInclusive => RangeLiteral { item: CoreRangeInclusive, fields: ["start", "last"] },
+    OperatorRangeTo => RangeLiteral { item: CoreRangeTo, fields: ["end"] },
+    OperatorRangeFrom => RangeLiteral { item: CoreRangeFrom, fields: ["start"] },
+    _ => None,
+  }
+}
+
+/// One of core's range types and the names of its fields.
+pub type RangeLiteral = { pub item: CoreItem, pub fields: []String }
+
+/// `left op right` for `key`, core's `Add`, `Sub`, `Mul`, `Div` or `Rem` contract; None for another key, or a quotient or remainder by zero.
+pub fn core_arithmetic(core: CoreKeys, key: Id, left, right: Int) -> Int? {
+  if key == core.add.contract_ {
+    return left + right
+  }
+  if key == core.subtract.contract_ {
+    return left - right
+  }
+  if key == core.multiply.contract_ {
+    return left * right
+  }
+  if right == 0 {
+    return None
+  }
+  if key == core.divide.contract_ {
+    return left / right
+  }
+  if key == core.remainder.contract_ {
+    return left % right
+  }
+  None
+}
+
+/// The core contract an arithmetic operator in a type argument calls (`m * n` calls `Mul`), which a type argument `Mul[m, n]` holds: None for an operator that is not `+`, `-`, `*`, `/` or `%`.
+pub fn type_arithmetic_contract(core: CoreKeys, operator: Operator) -> Id? {
+  match operator {
+    OperatorAdd => core.add.contract_,
+    OperatorSubtract => core.subtract.contract_,
+    OperatorMultiply => core.multiply.contract_,
+    OperatorDivide => core.divide.contract_,
+    OperatorRemainder => core.remainder.contract_,
+    _ => None,
+  }
+}
+
+/// The core contracts `type_arithmetic_contract` gives.
+pub fn type_arithmetic_contracts(core: CoreKeys) -> []Id {
+  [
+    core.add.contract_,
+    core.subtract.contract_,
+    core.multiply.contract_,
+    core.divide.contract_,
+    core.remainder.contract_,
+  ]
+}

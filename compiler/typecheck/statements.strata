@@ -1,0 +1,1000 @@
+//! Blocks, statements and assignments (SPEC.md 2.7, 2.8).
+
+use syntax.tree
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Assert,
+  Assign,
+  Assume,
+  Bind,
+  Block,
+  Calc,
+  CalcStep,
+  Debug,
+  Decide,
+  Evaluate,
+  Expression,
+  ExpressionForm,
+  For,
+  Global,
+  Hole,
+  Id,
+  Lemma,
+  Local,
+  Pattern,
+  Simplify,
+  Statement,
+  Tuple,
+  Unfold,
+  While,
+  Witness,
+}
+use syntax.written.{
+  MarkedMutable,
+  WrittenAssert,
+  WrittenAssign,
+  WrittenAssume,
+  WrittenBind,
+  WrittenBinding,
+  WrittenBracket,
+  WrittenCalc,
+  WrittenDebug,
+  WrittenDecide,
+  WrittenEvaluate,
+  WrittenExpression,
+  WrittenFact,
+  WrittenFor,
+  WrittenHole,
+  WrittenIf,
+  WrittenInteger,
+  WrittenLambda,
+  WrittenLemma,
+  WrittenMarked,
+  WrittenMatch,
+  WrittenMember,
+  WrittenName,
+  WrittenOperator,
+  WrittenPattern,
+  WrittenRecordPattern,
+  WrittenSimplify,
+  WrittenStatement,
+  WrittenTuplePattern,
+  WrittenUnfold,
+  WrittenWhile,
+  WrittenWildcard,
+  WrittenWitness,
+}
+use typecheck.branches.{condition, logic, require_unit}
+use typecheck.builtin_keys.operator_method
+use typecheck.calls.{coerce, place_root}
+use typecheck.expressions.{check, index_key, infer}
+use typecheck.given_up.{duties_met, hold_linear, hold_replies, loop_closed, loop_duty, owned_copied}
+use typecheck.matched.pattern_node
+use typecheck.meanings.{ConstantMeaning, MutableGlobalStorage}
+use typecheck.memory.{arc_bound, arena_writes, region_parts_kept, region_valued}
+use typecheck.names.{FunctionEntry, MemberEntry, no_key}
+use typecheck.operators.{operator_call, operator_result}
+use typecheck.questions.{
+  top,
+  bound_contracts,
+  close_unknowns,
+  compile_time_only,
+  default_literals,
+  impls_for,
+  is_never,
+  unrefined_type,
+  wide_type,
+  with_arguments,
+}
+use typecheck.relations.{commit, fresh_types, head, mark, undo, unify}
+use typecheck.lent.{changes_key, place_type}
+use typecheck.rewritten.{
+  assigned_first,
+  compound_value,
+  steady,
+  steady_place,
+  with_bound_keys,
+  written_assign,
+  appended_block,
+  arm_names_or_leaves,
+  has_bracket,
+  item_matched,
+  nameless_binding,
+  place_statements,
+  same_written,
+  statement_names_or_leaves,
+  taken_match_block,
+}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  bind_local,
+  boolean,
+  count_node,
+  document,
+  end_narrowing,
+  find_global,
+  find_local,
+  is_key,
+  leave_scope,
+  make,
+  name_node,
+  narrow,
+  never,
+  report,
+  show,
+  unit,
+}
+use typecheck.tasks.{refuse_moved_change, stored_outside}
+use typecheck.type_forms.{GenericForm, NamedForm, form_of}
+use typecheck.values.{field_access, global_place, mutable_in_task}
+use typecheck.written_types.{annotation_type, type_entry}
+
+pub fn block(
+  mut state: State,
+  position: usize,
+  statements: []WrittenStatement,
+  result: WrittenExpression?,
+  expected: TypeId?,
+) -> Typed {
+  locals_before := state.locals.len()
+  mut stored: []Statement = list_with_room(room: statements.len())
+  mut at: usize = 0
+  while at < statements.len() {
+    match written_back(state, statements, at) {
+      Some(back) => {
+        bind := statements.item(at)
+        lent := match bind.form {
+          WrittenBind { pattern, value } => WrittenStatement {
+            ...bind,
+            form: WrittenBind {
+              pattern,
+              value: WrittenExpression {
+                position: value.position,
+                annotation: None,
+                form: WrittenMarked { mark: MarkedMutable, value },
+              },
+            },
+          },
+          _ => bind,
+        }
+        state.lending_back = true
+        mut stored.push(next_statement(mut state, written: lent))
+        state.lending_back = false
+        for between in at + 1..back + 1 {
+          mut stored.push(next_statement(mut state, written: statements.item(between)))
+        }
+        at = back + 1
+        continue
+      },
+      None => (),
+    }
+    mut stored.push(next_statement(mut state, written: statements.item(at)))
+    at += 1
+  }
+  value := match result {
+    Some(result_written) => {
+      typed := infer(mut state, written: result_written, expected)
+      match expected {
+        Some(wanted) => Typed {
+          expression: coerce(mut state, typed, expected: wanted, position: result_written.position),
+          type_: if is_never(mut state, type_: typed.type_) {
+            typed.type_
+          } else {
+            wanted
+          },
+        },
+        None => typed,
+      }
+    },
+    None => {
+      empty := Typed {
+        expression: {
+          nothing := unit(mut state)
+          make(mut state, position, type_: nothing, form: Tuple { elements: [] })
+        },
+        type_: unit(mut state),
+      }
+      match expected {
+        Some(wanted) => Typed {
+          expression: coerce(mut state, typed: empty, expected: wanted, position),
+          type_: wanted,
+        },
+        None => empty,
+      }
+    },
+  }
+  duties_met(mut state, mark: locals_before, position, result)
+  leave_scope(mut state, count: locals_before)
+  state.exit_facts = []
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_: value.type_,
+      form:  Block { statements: stored, result: value.expression },
+    ),
+    type_: value.type_,
+  }
+}
+
+/// A statement of a block, and the facts an `if` statement leaves for the ones after it.
+pub fn next_statement(mut state: State, written: WrittenStatement) -> Statement {
+  state.exit_facts = []
+  made := statement_node(mut state, written)
+  is_test := match written.form {
+    WrittenEvaluate { value } => value.form is WrittenIf { .. },
+    _ => false,
+  }
+  if is_test {
+    for fact in state.exit_facts {
+      narrow(mut state, fact)
+    }
+  }
+  state.exit_facts = []
+  made
+}
+
+/// Where `mut v := xs[k]` at `at` is written back by `xs[k] = v`, with nothing between that names `xs`, returns, breaks or continues: `xs` a variable, `k` read from integers and variables no statement changes.
+pub fn written_back(state: State, statements: []WrittenStatement, at: usize) -> usize? {
+  (name, place) := match statements.item(at).form {
+    WrittenBind { pattern, value } => match (pattern.form, pattern.annotation) {
+      (WrittenBinding { name, .. }, None) => (name, value),
+      _ => return None,
+    },
+    _ => return None,
+  }
+  list := match place.form {
+    WrittenBracket { base, items } => match base.form {
+      WrittenName { name: list } => if items.len() == 1 && fixed_key(state, key: items.item(0)) {
+        list
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    _ => return None,
+  }
+  _ := find_local(state, name: list)?
+  for end in at + 1..statements.len() {
+    statement := statements.item(end)
+    match statement.form {
+      WrittenAssign { place: written_place, value, .. } => if same_written(
+        left:  written_place,
+        right: place,
+      )
+        && value.form == (WrittenName { name }) {
+        return end
+      },
+      _ => (),
+    }
+    if statement_names_or_leaves(statement, name: list) {
+      return None
+    }
+  }
+  None
+}
+
+/// Whether a key is integers, operators and variables bound without `mut`: it reads the same wherever it is read.
+pub fn fixed_key(state: State, key: WrittenExpression) -> Bool {
+  match key.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => !binding.mutable,
+      None => false,
+    },
+    WrittenInteger { .. } => true,
+    WrittenOperator { operands, .. } => {
+      for operand in operands {
+        if !fixed_key(state, key: operand) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
+  position := written.position
+  reads_before := state.region_reads.len()
+  writes_before := state.written_binders.len()
+  locals_before_statement := state.locals.len()
+  mut statement_name: String? = None
+  stored: Statement = match written.form {
+    WrittenBind { pattern, value } => {
+      size: usize = bind_size(mut state, written: pattern) or {
+        report(
+          mut state,
+          position: pattern.position,
+          message:  "a binding's pattern can't fail: bind a name, a tuple or a record, or use `match`",
+        )
+        1
+      }
+      base := state.next_node
+      state.next_node = base + size
+      mutable := match pattern.form {
+        WrittenBinding { mutable: is_mutable, .. } => is_mutable,
+        _ => false,
+      }
+      lent_index := match value.form {
+        WrittenMarked { mark: written_mark, value: marked } => written_mark == MarkedMutable
+          && marked.form is WrittenBracket { .. },
+        _ => false,
+      }
+      if lent_index && !nameless_binding(pattern) && !state.lending_back {
+        report(
+          mut state,
+          position: value.position,
+          message:  "a `mut` mark stands before a call that changes its receiver, or before an argument",
+        )
+      }
+      named := value.form is WrittenLambda { .. }
+        && pattern.form is WrittenBinding { .. }
+        && !mutable
+      state.named_lambda = named
+      state.lambda_spawned = false
+      state.lambda_holds = false
+      assigned := match pattern.form {
+        WrittenBinding { name, .. } => if name.starts_with("0assigned")
+          || name.starts_with("0more") {
+          state.assigned_type
+        } else {
+          None
+        },
+        _ => None,
+      }
+      if assigned is Some(_) {
+        state.assigned_type = None
+      }
+      typed := match pattern.annotation {
+        Some(annotation) => {
+          type_ := annotation_type(mut state, written: annotation)
+          Typed { expression: check(mut state, written: value, expected: type_), type_ }
+        },
+        None => if assigned is Some(type_) {
+          Typed { expression: check(mut state, written: value, expected: type_), type_ }
+        } else {
+          given := infer(mut state, written: value, expected: None)
+          default_literals(mut state, type_: given.type_)
+          plain := unrefined_type(mut state, type_: given.type_)
+          if mutable {
+            Typed {
+              expression: given.expression,
+              type_: {
+                type_here := head(mut state.solver, type_: plain)
+                wide_type(mut state, type_: type_here)
+              },
+            }
+          } else {
+            Typed { expression: given.expression, type_: plain }
+          }
+        },
+      }
+      type_ := if mutable && pattern.annotation is None {
+        typed.type_
+      } else {
+        typed.type_
+      }
+      if mutable && compile_time_only(mut state, type_) {
+        report(
+          mut state,
+          position: pattern.position,
+          message:  "a `Type`, `Field`, `Kind` or `Key` is a value only while compiling (SPEC.md 6.7): a variable that changes can't hold one",
+        )
+      }
+      owned_copied(mut state, value)
+      locals_before := state.locals.len()
+      bound := late_pattern(mut state, written: pattern, type_, base, size)
+      hold_linear(mut state, locals_before, value)
+      state.named_lambda = false
+      if named && state.lambda_spawned {
+        for binding in state.locals.drop(locals_before) {
+          mut state.spawning_names.push(binding.binder)
+        }
+      }
+      region_valued(mut state, value, locals_before)
+      arc_bound(mut state, position: pattern.position, expression: typed.expression, locals_before)
+      if named && state.lambda_holds {
+        for binding in state.locals.drop(locals_before) {
+          mut state.holding_names.push(binding.binder)
+        }
+      }
+      state.lambda_spawned = false
+      state.lambda_holds = false
+      Bind { pattern: bound, value: typed.expression }
+    },
+    WrittenAssign { marked, place, value } => assignment(mut state, position, marked, place, value),
+    WrittenWhile { condition: condition_written, invariants, decreases_: decreasing, body } => {
+      locals_before := state.locals.len()
+      tested := condition(mut state, written: condition_written)
+      for fact in tested.when_true {
+        narrow(mut state, fact)
+      }
+      mut stored_invariants: []Expression = list_with_room(room: invariants.len())
+      for invariant_ in invariants {
+        expected := boolean(mut state)
+        mut stored_invariants.push(check(mut state, written: invariant_, expected))
+      }
+      mut stored_decreasing: []Expression = list_with_room(room: decreasing.len())
+      for measure in decreasing {
+        mut stored_decreasing.push(infer(mut state, written: measure, expected: None).expression)
+      }
+      state.loops += 1
+      looped := infer(mut state, written: body, expected: None)
+      state.loops -= 1
+      require_unit(mut state, position: body.position, typed: looped, what: "the loop's body")
+      leave_scope(mut state, count: locals_before)
+      While {
+        condition: tested.expression,
+        invariants: stored_invariants,
+        decreases_: stored_decreasing,
+        body: looped.expression,
+      }
+    },
+    WrittenFor { pattern, iterable, invariants, decreases_: decreasing, body } => {
+      locals_before := state.locals.len()
+      size: usize = bind_size(mut state, written: pattern) or {
+        report(
+          mut state,
+          position: pattern.position,
+          message:  "a loop's pattern can't fail: bind a name, a tuple or a record",
+        )
+        1
+      }
+      base := state.next_node
+      state.next_node = base + size
+      source := infer(mut state, written: iterable, expected: None)
+      element := match pattern.annotation {
+        Some(annotation) => annotation_type(mut state, written: annotation),
+        None => element_type(mut state, position: iterable.position, iterable: source.type_),
+      }
+      locals_before_pattern := state.locals.len()
+      stored_pattern := late_pattern(mut state, written: pattern, type_: element, base, size)
+      each_closed := loop_duty(mut state, locals_before: locals_before_pattern, iterable)
+      hold_replies(mut state, locals_before: locals_before_pattern)
+      mut stored_invariants: []Expression = list_with_room(room: invariants.len())
+      for invariant_ in invariants {
+        expected_2 := boolean(mut state)
+        mut stored_invariants.push(check(mut state, written: invariant_, expected: expected_2))
+      }
+      mut stored_decreasing: []Expression = list_with_room(room: decreasing.len())
+      for measure in decreasing {
+        mut stored_decreasing.push(infer(mut state, written: measure, expected: None).expression)
+      }
+      state.loops += 1
+      looped := infer(mut state, written: body, expected: None)
+      state.loops -= 1
+      require_unit(mut state, position: body.position, typed: looped, what: "the loop's body")
+      loop_closed(mut state, each: each_closed, iterable, position)
+      leave_scope(mut state, count: locals_before)
+      For {
+        pattern: stored_pattern,
+        iterable: source.expression,
+        invariants: stored_invariants,
+        decreases_: stored_decreasing,
+        unrolled: compile_time_only(mut state, type_: element),
+        body: looped.expression,
+      }
+    },
+    WrittenAssert { condition: condition_written, proof } => {
+      tested := logic(mut state, written: condition_written).expression
+      stored_proof := match proof {
+        Some(steps) => Some(infer(mut state, written: steps, expected: None).expression),
+        None => None,
+      }
+      Assert { condition: tested, proof: stored_proof }
+    },
+    WrittenDebug { value } => Debug {
+      value: infer(mut state, written: value, expected: None).expression,
+    },
+    WrittenEvaluate { value } => {
+      typed := if value.form is (WrittenHole { .. }) {
+        nothing_3 := unit(mut state)
+        infer(mut state, written: value, expected: nothing_3)
+      } else {
+        infer(mut state, written: value, expected: None)
+      }
+      require_unit(mut state, position: value.position, typed, what: "this statement")
+      Evaluate { value: typed.expression }
+    },
+    WrittenSimplify { laws, once_ } => {
+      mut stored_laws: []Expression = list_with_room(room: laws.len())
+      for used in laws {
+        named := infer(mut state, written: used, expected: None)
+        close_unknowns(mut state, type_: named.type_)
+        mut stored_laws.push(named.expression)
+      }
+      Simplify { laws: stored_laws, once_ }
+    },
+    WrittenFact { law_: used } => tree.Fact {
+      law_: if used.form is (WrittenHole { .. }) {
+        nothing_2 := unit(mut state)
+        infer(mut state, written: used, expected: nothing_2).expression
+      } else {
+        infer(mut state, written: used, expected: None).expression
+      },
+    },
+    WrittenUnfold { functions } => {
+      mut keys: []Id = []
+      for function in functions {
+        entry := match function.form {
+          WrittenName { name } => find_global(mut state, name),
+          _ => None,
+        }
+        match entry {
+          Some(found) => if found.kind == FunctionEntry {
+            mut keys.push(found.key)
+          } else {
+            report(mut state, position: function.position, message: "`unfold` names functions")
+          },
+          None => report(
+            mut state,
+            position: function.position,
+            message:  "`unfold` names a function in scope",
+          ),
+        }
+      }
+      Unfold { functions: keys }
+    },
+    WrittenWitness { value } => Witness {
+      value: infer(mut state, written: value, expected: None).expression,
+    },
+    WrittenAssume { condition: condition_written } => Assume {
+      condition: match condition_written {
+        Some(given) => logic(mut state, written: given).expression,
+        None => None,
+      },
+    },
+    WrittenLemma { name, condition: condition_written, proof } => {
+      tested := logic(mut state, written: condition_written).expression
+      steps := infer(mut state, written: proof, expected: None).expression
+      statement_name = Some(name)
+      Lemma { condition: tested, proof: steps }
+    },
+    WrittenCalc { first, steps } => {
+      start := infer(mut state, written: first, expected: None)
+      mut stored_steps: []CalcStep = list_with_room(room: steps.len())
+      for step in steps {
+        relation := match operator_method(core: state.core, operator: step.relation) {
+          Some(method) => method.method,
+          None => {
+            report(
+              mut state,
+              position: step.value.position,
+              message:  "a `calc` step relates by `==`, `<`, `<=`, `>` or `>=`",
+            )
+            no_key()
+          },
+        }
+        value := check(mut state, written: step.value, expected: start.type_)
+        stored_proof := match step.proof {
+          Some(by_) => Some(infer(mut state, written: by_, expected: None).expression),
+          None => None,
+        }
+        mut stored_steps.push(CalcStep { relation, value, proof: stored_proof })
+      }
+      Calc { first: start.expression, steps: stored_steps }
+    },
+    WrittenDecide { procedure } => Decide { procedure },
+  }
+  index := count_node(mut state)
+  document(mut state, node: index, doc: [], comments: written.comments)
+  match statement_name {
+    Some(name) => {
+      name_node(mut state, node: index, name)
+      nothing := unit(mut state)
+      bind_local(
+        mut state,
+        position,
+        name,
+        binder:     index,
+        type_:      nothing,
+        mutable:    false,
+        capability: false,
+      )
+    },
+    None => (),
+  }
+  region_parts_kept(
+    mut state,
+    written,
+    reads_before,
+    writes_before,
+    locals_before: locals_before_statement,
+  )
+  stored
+}
+
+/// The number of nodes a binding statement's pattern is stored as: None for a
+/// pattern that can fail.
+pub fn bind_size(mut state: State, written: WrittenPattern) -> usize? {
+  match written.form {
+    WrittenWildcard => 1,
+    WrittenBinding { .. } => 1,
+    WrittenTuplePattern { elements } => {
+      mut total: usize = 1
+      for element in elements {
+        total += bind_size(mut state, written: element)?
+      }
+      total
+    },
+    WrittenRecordPattern { named: record_name, fields, .. } => {
+      mut total: usize = 1
+      match record_name {
+        Some(named) => match type_entry(mut state, written: named) {
+          Some(entry) => if entry.kind == MemberEntry {
+            total = 2
+          },
+          None => (),
+        },
+        None => (),
+      }
+      for field in fields {
+        match field.pattern {
+          Some(inner) => {
+            total += bind_size(mut state, written: inner)?
+          },
+          None => {
+            total += 1
+          },
+        }
+      }
+      total
+    },
+    _ => None,
+  }
+}
+
+/// A binder's pattern, elaborated after the value it takes its type from, at
+/// the node indices that come before that value's.
+pub fn late_pattern(
+  mut state: State,
+  written: WrittenPattern,
+  type_: TypeId,
+  base, size: usize,
+) -> Pattern {
+  after := state.next_node
+  state.next_node = base
+  found := pattern_node(mut state, written, expected: type_, binds: true)
+  if state.next_node != base + size && state.problems.len() == 0 {
+    report(
+      mut state,
+      position: written.position,
+      message:  "internal: a binding pattern's node count differs from the one reserved for it",
+    )
+  }
+  state.next_node = after
+  found.pattern
+}
+
+/// An assignment. A whole `mut` variable is assigned with no mark; an element
+/// is set by `Index.set`, and a field of a `mut` variable is assigned in
+/// place, both written with `mut` (SPEC.md 2.8).
+pub fn assignment(
+  mut state: State,
+  position: usize,
+  marked: Bool,
+  place, value: WrittenExpression,
+) -> Statement {
+  match global_place(mut state, place) {
+    Some(info) => return global_assignment(mut state, position, info, place, value),
+    None => (),
+  }
+  nested := match place.form {
+    WrittenBracket { base, .. } => has_bracket(base),
+    WrittenMember { base, .. } => has_bracket(base),
+    _ => false,
+  }
+  if !steady_place(place) && (nested || compound_value(place, value) is Some(_)) {
+    return bound_keys_assignment(mut state, position, marked, place, value)
+  }
+  if nested && !steady(value) && changes_key(state, place, around: value) {
+    return bound_keys_assignment(mut state, position, marked, place, value)
+  }
+  root := place_root(mut state, written: place)
+  match root {
+    Some(binding) => {
+      if !binding.mutable {
+        report(mut state, position, message: f"`{binding.name}` is not `mut`: it can't be assigned")
+      }
+      refuse_moved_change(mut state, position, binding, how: "assigned")
+      if binding.depth < state.lambda_depth {
+        report(
+          mut state,
+          position,
+          message: f"a lambda can't assign `{binding.name}`, which it captures",
+        )
+      }
+      stored_outside(mut state, position, binding)
+      arena_writes(mut state, position, binding)
+      mut state.written_binders.push(binding.binder)
+    },
+    None => report(
+      mut state,
+      position,
+      message: "an assignment's place starts from a `mut` variable",
+    ),
+  }
+  match (root, item_appended_to(mut state, place, value)) {
+    (Some(_), Some(more)) => if place_type(mut state, place) is Some(item)
+      && appends(mut state, type_: item) {
+      block := appended_block(position, place, more)
+      state.assigned_type = Some(head(mut state.solver, type_: item))
+      return Evaluate { value: infer(mut state, written: block, expected: None).expression }
+    },
+    _ => (),
+  }
+  match (root, item_matched(place, value)) {
+    (Some(binding), Some(taken_match)) => {
+      if !changes_around(taken_match, name: binding.name) {
+        block := taken_match_block(position, place, taken_match)
+        return Evaluate { value: infer(mut state, written: block, expected: None).expression }
+      }
+    },
+    _ => (),
+  }
+  if nested {
+    (first, assigned) := assigned_first(position, value)
+    statements := first + place_statements(position, place, value: assigned, depth: 1)
+    given := place_type(mut state, place)
+    state.assigned_type = given
+    return Evaluate {
+      value: block(mut state, position, statements, result: None, expected: None).expression,
+    }
+  }
+  match place.form {
+    WrittenName { .. } => {
+      match root {
+        Some(binding) => {
+          form: ExpressionForm = if binding.binder >= 0 && binding.binder < 4294967296 {
+            Local { binder: binding.binder }
+          } else {
+            Hole { choices: [] }
+          }
+          match appended_to(mut state, binding, value) {
+            Some(more) => {
+              block := appended_block(position, place, more)
+              state.assigned_type = Some(head(mut state.solver, type_: binding.original))
+              return Evaluate { value: infer(mut state, written: block, expected: None).expression }
+            },
+            None => (),
+          }
+          target := make(mut state, position: place.position, type_: binding.original, form)
+          stored := check(mut state, written: value, expected: binding.original)
+          end_narrowing(mut state, binder: binding.binder)
+          Assign { place: target, value: stored }
+        },
+        None => Evaluate { value: infer(mut state, written: value, expected: None).expression },
+      }
+    },
+    WrittenBracket { base, items } => {
+      subject := infer(mut state, written: base, expected: None)
+      key := index_key(mut state, position: place.position, items)
+      at := state.core.index_at
+      element := operator_result(mut state, method: at, operands: [subject.type_, key.type_])
+      given := match element {
+        Some(type_) => Typed {
+          expression: check(mut state, written: value, expected: type_),
+          type_,
+        },
+        None => infer(mut state, written: value, expected: None),
+      }
+      method := state.core.index_set
+      Evaluate {
+        value: operator_call(
+          mut state,
+          position,
+          method,
+          operands: [subject, key, given],
+        ).expression,
+      }
+    },
+    WrittenMember { base, name } => {
+      subject := infer(mut state, written: base, expected: None)
+      target := field_access(mut state, position: place.position, subject, name)
+      Assign {
+        place: target.expression,
+        value: check(mut state, written: value, expected: target.type_),
+      }
+    },
+    _ => {
+      report(
+        mut state,
+        position,
+        message: "this is no place to assign: a variable, a field or an element is",
+      )
+      Evaluate { value: infer(mut state, written: value, expected: None).expression }
+    },
+  }
+}
+
+/// Whether the definition at hand is the program's `main`.
+pub fn in_main(mut state: State) -> Bool {
+  state.module_id == 0 && state.names.get(state.definition) == Some("main")
+}
+
+/// `name = value` for a global: `main` assigns any global, a function of a `global mut`'s module assigns it (SPEC.md 2.3).
+pub fn global_assignment(
+  mut state: State,
+  position: usize,
+  info: ConstantMeaning,
+  place, value: WrittenExpression,
+) -> Statement {
+  if !in_main(mut state) {
+    match info.storage {
+      MutableGlobalStorage => if info.key.module_id != state.module_id {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is another module's `global mut`: only `main` or its own module assigns it",
+        )
+      },
+      _ => report(
+        mut state,
+        position,
+        message: f"`{info.name}` is a `global`: only `main` assigns it",
+      ),
+    }
+  }
+  mutable_in_task(mut state, position, info)
+  target := make(
+    mut state,
+    position: place.position,
+    type_:    info.type_,
+    form:     Global { key: info.key },
+  )
+  Assign { place: target, value: check(mut state, written: value, expected: info.type_) }
+}
+
+/// The list `ys` of `xs = xs + ys` for a list variable `xs`: appended where `xs` is, with no copy of it when it is held once.
+pub fn appended_to(
+  mut state: State,
+  binding: Variable,
+  value: WrittenExpression,
+) -> WrittenExpression? {
+  match form_of(state.solver.types, type_: binding.original) {
+    NamedForm { key, .. } => if key != state.core.list && key != state.core.string {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenOperator { operator, operands } => if operator_method(core: state.core, operator)
+      == Some(state.core.add)
+      && operands.len() == 2 {
+      match (operands.item(0).form, operands.item(1).form) {
+        (WrittenName { name }, _) => if name == binding.name {
+          operands.item(1)
+        } else {
+          None
+        },
+        _ => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// `place = value` or `place += more` with the place's keys bound first, so each is worked out once.
+fn bound_keys_assignment(
+  mut state: State,
+  position: usize,
+  marked: Bool,
+  place, value: WrittenExpression,
+) -> Statement {
+  mut statements: []WrittenStatement = []
+  bound := with_bound_keys(position, place, mut statements)
+  given := match compound_value(place, value) {
+    Some((operator, more)) => WrittenExpression {
+      ...value,
+      form: WrittenOperator { operator, operands: [bound, more] },
+    },
+    None => value,
+  }
+  mut statements.push(written_assign(position, marked, place: bound, value: given))
+  Evaluate {
+    value: block(mut state, position, statements, result: None, expected: None).expression,
+  }
+}
+
+/// Whether a type's `+` is `append` on its left side: a list's or a text's.
+fn appends(mut state: State, type_: TypeId) -> Bool {
+  core := state.core
+  match top(mut state, type_) {
+    NamedForm { key, .. } => key == core.list || key == core.string,
+    _ => false,
+  }
+}
+
+/// The list `ys` of `xs[k] = xs[k] + ys`, `xs` a variable and `k` a key read without effects.
+pub fn item_appended_to(mut state: State, place, value: WrittenExpression) -> WrittenExpression? {
+  match place.form {
+    WrittenBracket { base, items } => if !(base.form is WrittenName { .. })
+      || items.len() != 1
+      || !steady(items.item(0)) {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenOperator { operator, operands } => if operator_method(core: state.core, operator)
+      == Some(state.core.add)
+      && operands.len() == 2
+      && same_written(left: operands.item(0), right: place) {
+      operands.item(1)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The type of the values a `for` goes through (SPEC.md 12.7): the `T` of the
+/// `Iterable[T]` its type implements, or of the `Iterator[T]` or
+/// `Iterable[T]` it is.
+pub fn element_type(mut state: State, position: usize, iterable: TypeId) -> TypeId {
+  subject := head(mut state.solver, type_: iterable)
+  match form_of(state.solver.types, type_: subject) {
+    NamedForm { key, arguments } => {
+      if key == state.core.never {
+        return never(mut state)
+      }
+      if key == state.core.iterable || key == state.core.iterator {
+        return arguments.get(0) or never(mut state)
+      }
+    },
+    GenericForm { index } => {
+      for through in bound_contracts(mut state, index) {
+        if through.contract_ == state.core.iterable || through.contract_ == state.core.iterator {
+          match through.arguments.get(0) {
+            Some(element) => return element,
+            None => (),
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  (iterable_contract, iterator_contract) := (state.core.iterable, state.core.iterator)
+  form := form_of(state.solver.types, type_: subject)
+  for contract_key in [iterable_contract, iterator_contract] {
+    for place in impls_for(state, contract_key, form) {
+      implementation := state.solver.meanings.impls[place]
+      at := mark(mut state.solver)
+      instantiation := fresh_types(mut state.solver, count: implementation.generics)
+      target := with_arguments(mut state, type_: implementation.target, arguments: instantiation)
+      if unify(mut state.solver, left: subject, right: target) {
+        commit(mut state.solver)
+        match implementation.arguments {
+          [element, ..] => return with_arguments(
+            mut state,
+            type_:     element,
+            arguments: instantiation,
+          ),
+          _ => (),
+        }
+      } else {
+        undo(mut state.solver, to: at)
+      }
+    }
+  }
+  message := if is_key(state, type_: subject, key: state.core.string) {
+    "`for` goes through an `Iterable`, and a `String` is none: go through its parts, `s.bytes()`, `s.code_points()` or `s.graphemes()` (SPEC.md 12.5)"
+  } else {
+    f"`for` goes through an `Iterable`, and `{show(mut state, type_: iterable)}` implements none"
+  }
+  report(mut state, position, message)
+  never(mut state)
+}
+
+/// Whether a `match`'s arms name the variable `name`, or return, break or continue.
+pub fn changes_around(taken_match: WrittenExpression, name: String) -> Bool {
+  match taken_match.form {
+    WrittenMatch { arms, .. } => arms.any(arm -> arm_names_or_leaves(arm, name)),
+    _ => true,
+  }
+}

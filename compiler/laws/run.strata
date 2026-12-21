@@ -4,7 +4,7 @@ use syntax.tree.{Definition, Expression, Id}
 use syntax.program.Package
 use syntax.number.nodes
 use storage.nodes.stored_type
-use elaborate.purity.pure_functions
+use typecheck.purity.pure_functions
 use verification.proof_cache.{CachedVerdict, CachedProven, CachedProvenIfItEnds}
 
 /// All that happened in one run of a program, by its number among the runs of the model.

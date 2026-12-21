@@ -1,6 +1,7 @@
 //! LLVM run inside the compiler through its C API, linked in: a module's IR text through the passes `opt` runs and compiled to an object as `llc` does, with no process and no file but the object.
 //! The calls run on the calling task's stack (SPEC.md 9.10, 8 MiB), as `opt` and `llc` run on a main thread's: not `blocking`, whose helper threads have the system's 512 KiB, which LLVM's recursive analyses overflow. Each part is a task of its own on a carrier of its own.
 
+use backend.llvm.spent.spent
 use backend.llvm.llvm_c.{LlvmContext, LlvmModule}
 
 extern c "LLVMInitializeAArch64TargetInfo" fn initialize_target_info()
@@ -346,8 +347,11 @@ pub fn object_of_module(
   generation: CodeGeneration,
 ) -> String {
   found := passed(module: module.pointer, passes, generation)
+  spent("LLVM passes")
   if found == "" {
-    emitted(context, module: module.pointer, object_path, generation)
+    problem := emitted(context, module: module.pointer, object_path, generation)
+    spent("LLVM code generation")
+    problem
   } else {
     found
   }

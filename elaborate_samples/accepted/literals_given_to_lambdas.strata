@@ -1,0 +1,14 @@
+//! Lambda parameters with no written type whose type a literal takes from later code (SPEC.md 6.8).
+
+fn total(xs: []s64) -> s64 {
+  xs.fold(
+    start:   0,
+    combine: (sum, x) -> {
+      sum + x
+    },
+  )
+}
+
+fn chosen(saved: []u8) -> []u8 {
+  [19, 21].filter(first -> saved.contains(first))
+}

@@ -1,0 +1,1026 @@
+//! Conditions, `if` and `match` (SPEC.md 6.5), and what each branch knows of the variables tested.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  And,
+  Arm,
+  ArmGenerator,
+  Expression,
+  Id,
+  If,
+  Iff,
+  Implies,
+  Is,
+  Match,
+  MemberPayload,
+  Not,
+  Or,
+  Tuple,
+  TypeTest,
+  Wildcard,
+}
+use syntax.written.{
+  WrittenAlternatives,
+  WrittenAnd,
+  WrittenArm,
+  WrittenArmGenerator,
+  WrittenBinding,
+  WrittenExpression,
+  WrittenIff,
+  WrittenImplies,
+  WrittenIs,
+  WrittenListPattern,
+  WrittenLiteralPattern,
+  WrittenMatch,
+  WrittenName,
+  WrittenNamedPattern,
+  WrittenNot,
+  WrittenOr,
+  WrittenPattern,
+  WrittenRecordPattern,
+  WrittenTuplePattern,
+  WrittenTypeTest,
+  WrittenWildcard,
+}
+use typecheck.calls.coerce
+use typecheck.coverage.{
+  ListConstructor,
+  LiteralConstructor,
+  MemberConstructor,
+  PatternShape,
+  ShapeAny,
+  ShapeEither,
+  ShapeField,
+  ShapeFields,
+  ShapeNode,
+  TupleConstructor,
+  reachable,
+  uncovered,
+}
+use typecheck.expressions.{check, infer}
+use typecheck.following.{Fact, Linear}
+use typecheck.given_up.{hold_replies, merged_linear}
+use typecheck.matched.{
+  PatternResult,
+  binding_pattern,
+  constant_pattern,
+  pattern_node,
+  shape_of_type,
+}
+use typecheck.meanings.{MemberBound, TuplePayload, WrapperPayload, member_meaning}
+use typecheck.names.{ConstantEntry, MemberEntry, TypeEntry}
+use typecheck.questions.{
+  fields_in,
+  fits_here,
+  is_never,
+  is_of,
+  members_of,
+  named_head,
+  tuple_types,
+  wide_type,
+  with_arguments,
+}
+use typecheck.records.known_type_parameter
+use typecheck.relations.{fresh_types, head, head_form, joined, settled}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  boolean,
+  count_node,
+  document,
+  find_local,
+  kind_type,
+  leave_scope,
+  make,
+  make_pattern,
+  narrow,
+  never,
+  report,
+  show,
+  unit,
+  widened_branch,
+}
+use typecheck.statements.{bind_size, element_type, late_pattern}
+use typecheck.type_forms.{GenericForm, NamedForm, SumForm, form_of, named_type, type_for}
+use typecheck.values.{global_or_made, member_arguments, names_type_or_member, type_entry_expected}
+use typecheck.written_types.{annotation_type, generics_of}
+
+/// A condition with what it tells of variables when it holds and when it
+/// doesn't (SPEC.md 6.5).
+pub type Conditioned = { pub expression: Expression, pub when_true: []Fact, pub when_false: []Fact }
+
+/// A condition. The variables its `is` patterns bind stay in scope for the
+/// caller to cut back; so do the narrowings an `&&` makes for its right side.
+pub fn condition(mut state: State, written: WrittenExpression) -> Conditioned {
+  position := written.position
+  truth := boolean(mut state)
+  match written.form {
+    WrittenIs { subject, pattern } => {
+      typed := infer(mut state, written: subject, expected: None)
+      binder := local_binder(mut state, written: subject)
+      found := pattern_node(mut state, written: pattern, expected: typed.type_, binds: false)
+      expression := make(
+        mut state,
+        position,
+        type_: truth,
+        form:  Is { subject: typed.expression, pattern: found.pattern },
+      )
+      mut when_true: []Fact = []
+      mut when_false: []Fact = []
+      match binder {
+        Some(index) => {
+          mut when_true.push(Fact { binder: index, narrowed: found.matched })
+          match without_covered(
+            mut state,
+            whole:   typed.type_,
+            matched: found.matched,
+            shapes:  [found.shape],
+          ) {
+            Some(left) => mut when_false.push(Fact { binder: index, narrowed: left }),
+            None => (),
+          }
+        },
+        None => (),
+      }
+      Conditioned { expression, when_true, when_false }
+    },
+    WrittenNot { value } => {
+      mark := state.locals.len()
+      inner := condition(mut state, written: value)
+      leave_scope(mut state, count: mark)
+      Conditioned {
+        expression: make(mut state, position, type_: truth, form: Not { value: inner.expression }),
+        when_true: inner.when_false,
+        when_false: inner.when_true,
+      }
+    },
+    WrittenAnd { left, right } => {
+      first := condition(mut state, written: left)
+      for fact in first.when_true {
+        narrow(mut state, fact)
+      }
+      second := condition(mut state, written: right)
+      Conditioned {
+        expression: make(
+          mut state,
+          position,
+          type_: truth,
+          form:  And { left: first.expression, right: second.expression },
+        ),
+        when_true: first.when_true + second.when_true,
+        when_false: [],
+      }
+    },
+    WrittenOr { left, right } => {
+      mark := state.locals.len()
+      first := condition(mut state, written: left)
+      leave_scope(mut state, count: mark)
+      for fact in first.when_false {
+        narrow(mut state, fact)
+      }
+      second := condition(mut state, written: right)
+      leave_scope(mut state, count: mark)
+      Conditioned {
+        expression: make(
+          mut state,
+          position,
+          type_: truth,
+          form:  Or { left: first.expression, right: second.expression },
+        ),
+        when_true: [],
+        when_false: first.when_false + second.when_false,
+      }
+    },
+    WrittenImplies { left, right } => {
+      mark := state.locals.len()
+      first := condition(mut state, written: left)
+      for fact in first.when_true {
+        narrow(mut state, fact)
+      }
+      second := condition(mut state, written: right)
+      leave_scope(mut state, count: mark)
+      Conditioned {
+        expression: make(
+          mut state,
+          position,
+          type_: truth,
+          form:  Implies { left: first.expression, right: second.expression },
+        ),
+        when_true: [],
+        when_false: [],
+      }
+    },
+    WrittenIff { left, right } => {
+      first := logic(mut state, written: left)
+      second := logic(mut state, written: right)
+      Conditioned {
+        expression: make(
+          mut state,
+          position,
+          type_: truth,
+          form:  Iff { left: first.expression, right: second.expression },
+        ),
+        when_true: [],
+        when_false: [],
+      }
+    },
+    _ => Conditioned {
+      expression: check(mut state, written, expected: truth),
+      when_true: [],
+      when_false: [],
+    },
+  }
+}
+
+pub fn local_binder(mut state: State, written: WrittenExpression) -> usize? {
+  match written.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => binding.binder,
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type a value has once none of `shapes` matches it, the last of them of a pattern that matches values of type `matched`: None when they leave some values of `matched`, as `Some(Red)` leaves `Some(Green)`.
+fn without_covered(mut state: State, whole, matched: TypeId, shapes: []PatternShape) -> TypeId? {
+  left := without(mut state, whole, matched)?
+  covered := shapes.last() is Some(last) && takes_every_part(shape: last)
+    || uncovered(mut state, arms: shapes, subject: matched) is None
+  if covered {
+    left
+  } else {
+    None
+  }
+}
+
+/// Whether a shape asks nothing of the parts of what it matches.
+fn takes_every_part(shape: PatternShape) -> Bool {
+  match shape {
+    ShapeAny => true,
+    ShapeNode { constructor: MemberConstructor { .. }, parts } => parts.all(
+      part -> part is ShapeAny,
+    ),
+    ShapeNode { .. } => false,
+    ShapeFields { fields } => fields.all(field -> field.shape is ShapeAny),
+    ShapeEither { options } => options.all(option -> takes_every_part(shape: option)),
+  }
+}
+
+/// The type a sum has without what a pattern matched: None when nothing is
+/// known to be left out.
+pub fn without(mut state: State, whole, matched: TypeId) -> TypeId? {
+  type_here_2 := head(mut state.solver, type_: whole)
+  members := members_of(mut state, type_: type_here_2)?
+  type_here := head(mut state.solver, type_: matched)
+  taken := members_of(mut state, type_: type_here) or [head(mut state.solver, type_: matched)]
+  mut taken_keys: []Id = []
+  for member in taken {
+    match head_form(mut state.solver, type_: member) {
+      NamedForm { key, .. } => mut taken_keys.push(key),
+      _ => return None,
+    }
+  }
+  mut left: []TypeId = []
+  for member in members {
+    match head_form(mut state.solver, type_: member) {
+      NamedForm { key, .. } => if !taken_keys.contains(key) {
+        mut left.push(member)
+      },
+      _ => mut left.push(member),
+    }
+  }
+  if left.len() == members.len() {
+    return None
+  }
+  if left.len() == 1 {
+    for member in left {
+      return member
+    }
+  }
+  type_for(mut state.solver.types, form: SumForm { members: left })
+}
+
+/// A condition used as a value: what it binds and narrows ends with it.
+pub fn logic(mut state: State, written: WrittenExpression) -> Typed {
+  mark := state.locals.len()
+  tested := condition(mut state, written)
+  leave_scope(mut state, count: mark)
+  Typed { expression: tested.expression, type_: boolean(mut state) }
+}
+
+pub fn require_unit(mut state: State, position: usize, typed: Typed, what: String) {
+  is_task := match head_form(mut state.solver, type_: typed.type_) {
+    NamedForm { key, .. } => key == state.core.task,
+    _ => false,
+  }
+  nothing := unit(mut state)
+  if !is_never(mut state, type_: typed.type_)
+    && !is_task
+    && !fits_here(mut state, actual: typed.type_, expected: nothing) {
+    message := f"{what} gives a `{show(mut state, type_: typed.type_)}` that is thrown away: write `_ := …`"
+    report(mut state, position, message)
+  }
+}
+
+pub fn conditional(
+  mut state: State,
+  position: usize,
+  tested_written, then: WrittenExpression,
+  otherwise: WrittenExpression?,
+  expected: TypeId?,
+) -> Typed {
+  mark := state.locals.len()
+  tested := condition(mut state, written: tested_written)
+  for fact in tested.when_true {
+    narrow(mut state, fact)
+  }
+  linear_before := state.linear
+  first := infer(mut state, written: then, expected)
+  first_stored := match expected {
+    Some(wanted) => coerce(mut state, typed: first, expected: wanted, position: then.position),
+    None => first.expression,
+  }
+  leave_scope(mut state, count: mark)
+  linear_first := state.linear
+  state.linear = linear_before
+  for fact in tested.when_false {
+    narrow(mut state, fact)
+  }
+  second := match otherwise {
+    Some(other) => infer(mut state, written: other, expected),
+    None => Typed {
+      expression: {
+        nothing := unit(mut state)
+        make(mut state, position, type_: nothing, form: Tuple { elements: [] })
+      },
+      type_: unit(mut state),
+    },
+  }
+  second_stored := match expected {
+    Some(wanted) => coerce(mut state, typed: second, expected: wanted, position),
+    None => second.expression,
+  }
+  leave_scope(mut state, count: mark)
+  type_ := expected or branch_type(mut state, position, first: first.type_, second: second.type_)
+  (first_value, second_value) := if expected is None {
+    (
+      widened_branch(mut state, position, branch: first_stored, type_),
+      widened_branch(mut state, position, branch: second_stored, type_),
+    )
+  } else {
+    (first_stored, second_stored)
+  }
+  first_leaves := is_never(mut state, type_: first.type_)
+  second_leaves := is_never(mut state, type_: second.type_)
+  mut linear_ends: [][]Linear = []
+  if !first_leaves {
+    mut linear_ends.push(linear_first)
+  }
+  if !second_leaves {
+    mut linear_ends.push(state.linear)
+  }
+  state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  state.exit_facts = if first_leaves && !second_leaves {
+    tested.when_false
+  } else if second_leaves && !first_leaves {
+    tested.when_true
+  } else {
+    []
+  }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_,
+      form: If { condition: tested.expression, then: first_value, otherwise: second_value },
+    ),
+    type_,
+  }
+}
+
+/// The type two branches give together.
+pub fn branch_type(mut state: State, position: usize, first, second: TypeId) -> TypeId {
+  joined(mut state.solver, left: first, right: second) or {
+    message := f"the branches give a `{show(mut state, type_: first)}` and a `{show(mut state, type_: second)}`: write the type they share"
+    report(mut state, position, message)
+    first
+  }
+}
+
+pub fn matching(
+  mut state: State,
+  position: usize,
+  subject_written: WrittenExpression,
+  name: String?,
+  written_arms: []WrittenArm,
+  rest: WrittenExpression?,
+  expected: TypeId?,
+) -> Typed {
+  subject_expected: TypeId? = if written_arms.any(arm -> arm.generator is Some(_))
+    && names_type_or_member(mut state, written: subject_written) {
+    kind_type(mut state)
+  } else {
+    raised_hint(mut state, arms: written_arms, expected)
+  }
+  subject := infer(mut state, written: subject_written, expected: subject_expected)
+  arms := arms_for(mut state, written_arms, rest, subject: subject.type_)
+  mark := state.locals.len()
+  binder := local_binder(mut state, written: subject_written)
+  stored_name := match name {
+    Some(given) => Some(
+      binding_pattern(
+        mut state,
+        position,
+        name:     given,
+        mutable:  false,
+        expected: subject.type_,
+      ).pattern,
+    ),
+    None => None,
+  }
+  mut rows: []PatternShape = []
+  mut stored: []Arm = []
+  mut type_ := expected
+  mut conditions := false
+  subject_type := settled(mut state.solver, type_: subject.type_)
+  from_sugar := match arms.get(0) {
+    Some(first_arm) => match first_arm.pattern {
+      Some(first_pattern) => match first_pattern.form {
+        WrittenNamedPattern { arguments, .. } => match arguments.get(0) {
+          Some(inner) => match inner.form {
+            WrittenBinding { name: first_name, .. } => first_name == "0value",
+            _ => false,
+          },
+          None => false,
+        },
+        _ => false,
+      },
+      None => false,
+    },
+    None => false,
+  }
+  matched_against := if from_sugar {
+    type_here := head(mut state.solver, type_: subject.type_)
+    wide_type(mut state, type_: type_here)
+  } else {
+    subject.type_
+  }
+  mut remaining := subject.type_
+  linear_before := state.linear
+  mut linear_ends: [][]Linear = []
+  mut generated := false
+  for arm in arms {
+    state.linear = linear_before
+    arm_mark := state.locals.len()
+    stored_generator := match arm.generator {
+      Some(generator) => Some(arm_generator(mut state, generator)),
+      None => None,
+    }
+    generator_names := match arm.generator {
+      Some(generator) => generator_bindings(pattern: generator.pattern),
+      None => [],
+    }
+    found := match arm.pattern {
+      Some(pattern_written) => {
+        generated_pattern: PatternResult? = match pattern_written.form {
+          WrittenNamedPattern { named, arguments } => match (named.form, arguments.len()) {
+            (WrittenName { name: written_name }, 1) => if generator_names.contains(written_name) {
+              generated_payload_pattern(
+                mut state,
+                position: pattern_written.position,
+                name:     written_name,
+                payload:  arguments[0],
+                expected: matched_against,
+              )
+            } else {
+              None
+            },
+            _ => None,
+          },
+          WrittenBinding { name: written_name, .. } => if generator_names.contains(written_name) {
+            generated_member_pattern(
+              mut state,
+              position: pattern_written.position,
+              name:     written_name,
+              expected: matched_against,
+            )
+          } else {
+            None
+          },
+          _ => None,
+        }
+        match generated_pattern {
+          Some(result) => result,
+          None => {
+            left := match pattern_written.form {
+              WrittenBinding { .. } => remaining,
+              _ => matched_against,
+            }
+            pattern_node(mut state, written: pattern_written, expected: left, binds: false)
+          },
+        }
+      },
+      None => {
+        pattern := make_pattern(
+          mut state,
+          position: arm.position,
+          type_:    subject.type_,
+          form:     Wildcard,
+        ).0
+        PatternResult { pattern, shape: ShapeAny, matched: subject.type_ }
+      },
+    }
+    hold_replies(mut state, locals_before: arm_mark)
+    if !from_sugar
+      && stored_generator is None
+      && !is_never(mut state, type_: subject.type_)
+      && !reachable(mut state, before: rows, arm: found.shape, subject: subject_type) {
+      report(
+        mut state,
+        position: arm.position,
+        message:  "no value reaches this arm: the arms before it match everything it does",
+      )
+    }
+    match binder {
+      Some(index) => narrow(mut state, fact: Fact { binder: index, narrowed: found.matched }),
+      None => (),
+    }
+    stored_condition: Expression? = match arm.condition {
+      Some(condition_written) => {
+        saved := state.it_type
+        if arm.pattern is None {
+          state.it_type = Some(subject.type_)
+        }
+        tested := condition(mut state, written: condition_written)
+        state.it_type = saved
+        conditions = true
+        tested.expression
+      },
+      None => if stored_generator is Some(_) {
+        generated = true
+        None
+      } else {
+        mut rows.push(found.shape)
+        match without_covered(mut state, whole: remaining, matched: found.matched, shapes: rows) {
+          Some(left) => {
+            remaining = left
+          },
+          None => (),
+        }
+        None
+      },
+    }
+    arm_expected := match stored_generator {
+      Some(_) => generated_member_expected(mut state, arm_mark, wanted: expected),
+      None => expected,
+    }
+    body := infer(mut state, written: arm.body, expected: arm_expected)
+    value := match expected {
+      Some(wanted) => coerce(mut state, typed: body, expected: wanted, position: arm.body.position),
+      None => {
+        type_ = match type_ {
+          Some(earlier) => Some(
+            branch_type(mut state, position: arm.body.position, first: earlier, second: body.type_),
+          ),
+          None => Some(body.type_),
+        }
+        body.expression
+      },
+    }
+    mut stored.push(
+      Arm {
+        pattern: found.pattern,
+        condition: stored_condition,
+        body: value,
+        generator: stored_generator,
+      },
+    )
+    index := count_node(mut state)
+    document(mut state, node: index, doc: [], comments: arm.comments)
+    leave_scope(mut state, count: arm_mark)
+    if !is_never(mut state, type_: body.type_) {
+      mut linear_ends.push(state.linear)
+    }
+  }
+  leave_scope(mut state, count: mark)
+  state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  if generated {
+    mut rows.push(ShapeAny)
+  }
+  if !is_never(mut state, type_: subject.type_) {
+    match uncovered(mut state, arms: rows, subject: subject_type) {
+      Some(example) => {
+        note := if conditions {
+          " (an arm with a `where` is left to `verify`, which is not built: it covers nothing here)"
+        } else {
+          ""
+        }
+        report(mut state, position, message: f"the match does not cover `{example}`{note}")
+      },
+      None => (),
+    }
+  }
+  whole := type_ or never(mut state)
+  if expected is None {
+    for place in 0..stored.len() {
+      body := widened_branch(mut state, position, branch: stored[place].body, type_: whole)
+      stored[place] = Arm { ...stored[place], body }
+    }
+  }
+  state.exit_facts = []
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_: whole,
+      form:  Match { subject: subject.expression, name: stored_name, arms: stored },
+    ),
+    type_: whole,
+  }
+}
+
+/// The type a `value!` expects of `value` when the whole is expected to be `wanted` (SPEC.md 6.6): `Result[wanted, _]`, so a contract's function with no `self` called there is chosen by it. `None` for any other `match`.
+pub fn raised_hint(mut state: State, arms: []WrittenArm, expected: TypeId?) -> TypeId? {
+  wanted := expected?
+  first := arms.get(0)?
+  first_pattern := first.pattern?
+  raised := match first_pattern.form {
+    WrittenNamedPattern { arguments, .. } => match arguments.get(0) {
+      Some(inner) => match inner.form {
+        WrittenBinding { name: first_name, .. } => first_name == "0value",
+        _ => false,
+      },
+      None => false,
+    },
+    _ => false,
+  }
+  if !raised {
+    return None
+  }
+  match head_form(mut state.solver, type_: wanted) {
+    GenericForm { index } => match state.generics.get(index) {
+      Some(generic) => if generic.value_type is None {
+        form_here := NamedForm {
+          key: state.core.result,
+          arguments: [wanted] + fresh_types(mut state.solver, count: 1),
+        }
+        type_for(mut state.solver.types, form: form_here)
+      } else {
+        None
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type an arm comprehension's body is expected to have (SPEC.md 6.6): over a sum's members, with `wanted` that sum, the member's own type parameter, bound by the contract being derived, whose values are the sum's; else `wanted`.
+pub fn generated_member_expected(mut state: State, arm_mark: usize, wanted: TypeId?) -> TypeId? {
+  whole := wanted?
+  sum := match head_form(mut state.solver, type_: whole) {
+    NamedForm { key, arguments } => if key == state.core.result || key == state.core.option {
+      arguments.get(0) or { return wanted }
+    } else {
+      whole
+    },
+    _ => whole,
+  }
+  if !tested_by_member(mut state, subject: sum) || is_type_of_types(mut state, type_: sum) {
+    return wanted
+  }
+  if match head_form(mut state.solver, type_: sum) {
+    NamedForm { key, .. } => key == state.core.result || key == state.core.option,
+    _ => false,
+  } {
+    return wanted
+  }
+  mut member: Variable? = None
+  mut index: usize = 0
+  for local in state.locals {
+    if index >= arm_mark && is_type_of_types(mut state, type_: local.type_) {
+      member = Some(local)
+    }
+    index += 1
+  }
+  match member {
+    Some(binding) => known_type_parameter(
+      mut state,
+      binder:    binding.binder,
+      name:      binding.name,
+      member_of: sum,
+    ),
+    None => wanted,
+  }
+}
+
+/// The names an arm comprehension's pattern binds: a name, or the names of a tuple of names (`(i, m)`).
+pub fn generator_bindings(pattern: WrittenPattern) -> []String {
+  match pattern.form {
+    WrittenBinding { name, .. } => [name],
+    WrittenTuplePattern { elements } => {
+      mut names: []String = []
+      for element in elements {
+        names += generator_bindings(pattern: element)
+      }
+      names
+    },
+    _ => [],
+  }
+}
+
+/// The `for pattern in list` of an arm comprehension (SPEC.md 2.5): its pattern binds each item of a list known while compiling, for the arm's pattern, condition and body.
+pub fn arm_generator(mut state: State, generator: WrittenArmGenerator) -> ArmGenerator {
+  size: usize = bind_size(mut state, written: generator.pattern) or {
+    report(
+      mut state,
+      position: generator.pattern.position,
+      message:  "an arm comprehension's pattern can't fail: bind a name, a tuple or a record",
+    )
+    1
+  }
+  base := state.next_node
+  state.next_node = base + size
+  source := infer(mut state, written: generator.iterable, expected: None)
+  element := element_type(mut state, position: generator.iterable.position, iterable: source.type_)
+  pattern := late_pattern(mut state, written: generator.pattern, type_: element, base, size)
+  ArmGenerator { pattern, iterable: source.expression }
+}
+
+/// An arm comprehension's pattern that is its variable alone (SPEC.md 2.5): a constant pattern of each item; for an item that is a `Type`, a test for that member, the subject narrowed to it as to a type parameter whose binder is the variable's (lowering binds it to the member in each pass).
+pub fn generated_member_pattern(
+  mut state: State,
+  position: usize,
+  name: String,
+  expected: TypeId,
+) -> PatternResult {
+  written_name := WrittenExpression { position, annotation: None, form: WrittenName { name } }
+  local := find_local(state, name) or {
+    return constant_pattern(mut state, position, value: written_name, expected)
+  }
+  binder := local.binder
+  is_type := match head_form(mut state.solver, type_: local.type_) {
+    NamedForm { key, .. } => key == state.core.type_of_types,
+    _ => false,
+  }
+  if !is_type {
+    return constant_pattern(mut state, position, value: written_name, expected)
+  }
+  if !tested_by_member(mut state, subject: expected) {
+    shown := show(mut state, type_: expected)
+    report(
+      mut state,
+      position,
+      message: f"`{name}` is a `Type`: a match tests a member only over a `Type`, a sum or a type parameter, and this subject is `{shown}`",
+    )
+  }
+  read := infer(mut state, written: written_name, expected: None)
+  matched := known_type_parameter(mut state, binder, name, member_of: expected)
+  pattern := make_pattern(
+    mut state,
+    position,
+    type_: matched,
+    form:  TypeTest { tested: read.expression, binding: None },
+  ).0
+  PatternResult { pattern, shape: ShapeAny, matched }
+}
+
+/// `m(x)` in an arm comprehension (SPEC.md 2.5), `m` a member known while compiling: the subject tested for `m` and narrowed to `m`'s own type parameter, its wrapper's payload matched by `x` as a value of a type known at the member's node, bound by the contract being derived. `None` when `m` holds no `Type`.
+pub fn generated_payload_pattern(
+  mut state: State,
+  position: usize,
+  name: String,
+  payload: WrittenPattern,
+  expected: TypeId,
+) -> PatternResult? {
+  local := find_local(state, name)?
+  if !is_type_of_types(mut state, type_: local.type_) {
+    return None
+  }
+  read := infer(
+    mut state,
+    written:  WrittenExpression { position, annotation: None, form: WrittenName { name } },
+    expected: None,
+  )
+  member_node := state.next_node - 1
+  matched := known_type_parameter(mut state, binder: local.binder, name, member_of: expected)
+  payload_type := known_type_parameter(
+    mut state,
+    binder:    member_node,
+    name:      "the member's payload",
+    member_of: None,
+  )
+  inner := pattern_node(mut state, written: payload, expected: payload_type, binds: false)
+  pattern := make_pattern(
+    mut state,
+    position,
+    type_: matched,
+    form:  MemberPayload { member: read.expression, payload: inner.pattern },
+  ).0
+  PatternResult { pattern, shape: ShapeAny, matched }
+}
+
+/// Whether a type is a member of the sum bounding a type parameter (`T: PatternShape`, SPEC.md 6.7): a pattern naming it tests that `T` is that member.
+pub fn bound_member(mut state: State, member, parameter: TypeId) -> Bool {
+  match form_of(state.solver.types, type_: parameter) {
+    GenericForm { index } => match state.generics.get(index) {
+      Some(generic) => generic.bounds.any(bound -> match bound {
+        MemberBound { members } => members.any(candidate -> candidate == member),
+        _ => false,
+      }),
+      None => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a match subject of a type can be tested for a member given as a `Type` (SPEC.md 2.5): a `Type`, a sum, or a type parameter.
+pub fn tested_by_member(mut state: State, subject: TypeId) -> Bool {
+  match head_form(mut state.solver, type_: subject) {
+    NamedForm { key, .. } => key == state.core.type_of_types
+      || members_of(mut state, type_: subject) is Some(_),
+    GenericForm { .. } => true,
+    SumForm { .. } => true,
+    _ => false,
+  }
+}
+
+/// The arms a `match` is checked with: those written, or for an `except` whose arms leave some of the errors, the ones that pass the rest on (`rest_of_errors`).
+pub fn arms_for(
+  mut state: State,
+  written_arms: []WrittenArm,
+  rest: WrittenExpression?,
+  subject: TypeId,
+) -> []WrittenArm {
+  passing := match rest {
+    Some(whole) => match whole.form {
+      WrittenMatch { arms, .. } => arms,
+      _ => return written_arms,
+    },
+    None => return written_arms,
+  }
+  error := match named_head(mut state, type_: subject) {
+    Some((key, arguments)) => if key == state.core.result && arguments.len() == 2 {
+      arguments[1]
+    } else {
+      return written_arms
+    },
+    None => return written_arms,
+  }
+  handled := match written_arms {
+    [_, caught] => match caught.body.form {
+      WrittenMatch { arms, .. } => arms,
+      _ => return written_arms,
+    },
+    _ => return written_arms,
+  }
+  if is_never(mut state, type_: error) {
+    return written_arms
+  }
+  mut rows: []PatternShape = []
+  for arm in handled {
+    if arm.condition is None {
+      match arm.pattern {
+        Some(pattern) => mut rows.push(shape_written(mut state, pattern, expected: error)),
+        None => mut rows.push(ShapeAny),
+      }
+    }
+  }
+  whole_error := settled(mut state.solver, type_: error)
+  if uncovered(mut state, arms: rows, subject: whole_error) is None {
+    written_arms
+  } else {
+    passing
+  }
+}
+
+/// What a written pattern covers of a value's type, read from its names alone: no node is made and nothing is bound.
+pub fn shape_written(mut state: State, pattern: WrittenPattern, expected: TypeId) -> PatternShape {
+  position := pattern.position
+  match pattern.form {
+    WrittenWildcard => ShapeAny,
+    WrittenBinding { name, .. } => {
+      if find_local(state, name) is Some(_) {
+        return ShapeAny
+      }
+      entry := global_or_made(mut state, position, name, expected: expected) or { return ShapeAny }
+      match entry.kind {
+        MemberEntry | TypeEntry => {
+          count_here := generics_of(state, key: entry.key)
+          arguments := fresh_types(mut state.solver, count: count_here)
+          named := named_type(mut state.solver.types, key: entry.key, arguments)
+          shape_of_type(mut state, type_: named)
+        },
+        ConstantEntry => ShapeNode { constructor: LiteralConstructor { text: name }, parts: [] },
+        _ => ShapeAny,
+      }
+    },
+    WrittenLiteralPattern { value } => ShapeNode {
+      constructor: LiteralConstructor { text: f"the value at byte {value.position}" },
+      parts: [],
+    },
+    WrittenNamedPattern { named, arguments } => {
+      entry := type_entry_expected(mut state, written: named, expected: expected) or {
+        return ShapeAny
+      }
+      member := member_meaning(state.solver.meanings, key: entry.key) or { return ShapeAny }
+      instantiation := member_arguments(mut state, member, expected: expected)
+      held := match member.payload {
+        WrapperPayload { inner } => [inner],
+        TuplePayload { elements } => elements,
+        _ => [],
+      }
+      mut parts: []PatternShape = []
+      for (argument, part) in arguments.zip(held) {
+        type_ := with_arguments(mut state, type_: part, arguments: instantiation)
+        mut parts.push(shape_written(mut state, pattern: argument, expected: type_))
+      }
+      ShapeNode {
+        constructor: MemberConstructor { key: member.key },
+        parts: if member.payload is (TuplePayload { .. }) {
+          [ShapeNode { constructor: TupleConstructor, parts }]
+        } else {
+          parts
+        },
+      }
+    },
+    WrittenRecordPattern { named, fields, .. } => {
+      mut own := expected
+      mut member_key: Id? = None
+      match named {
+        Some(written_name) => {
+          entry := type_entry_expected(mut state, written: written_name, expected: expected) or {
+            return ShapeAny
+          }
+          match member_meaning(state.solver.meanings, key: entry.key) {
+            Some(member) => {
+              arguments := member_arguments(mut state, member, expected: expected)
+              own = named_type(mut state.solver.types, key: member.key, arguments)
+              member_key = Some(member.key)
+            },
+            None => (),
+          }
+        },
+        None => (),
+      }
+      known := fields_in(mut state, type_: own) or []
+      mut shapes: []ShapeField = []
+      for field_pattern in fields {
+        for field in known {
+          if field.name == field_pattern.name {
+            shape := match field_pattern.pattern {
+              Some(inner) => shape_written(mut state, pattern: inner, expected: field.type_),
+              None => ShapeAny,
+            }
+            mut shapes.push(ShapeField { name: field.name, shape })
+          }
+        }
+      }
+      whole := ShapeFields { fields: shapes }
+      match member_key {
+        Some(key) => ShapeNode { constructor: MemberConstructor { key }, parts: [whole] },
+        None => whole,
+      }
+    },
+    WrittenTuplePattern { elements } => {
+      types := tuple_types(mut state, type_: expected) or []
+      mut parts: []PatternShape = []
+      for (element, type_) in elements.zip(types) {
+        mut parts.push(shape_written(mut state, pattern: element, expected: type_))
+      }
+      ShapeNode { constructor: TupleConstructor, parts }
+    },
+    WrittenListPattern { elements, rest } => {
+      element := match named_head(mut state, type_: expected) {
+        Some((_, [only])) => only,
+        _ => expected,
+      }
+      mut parts: []PatternShape = []
+      for each in elements {
+        mut parts.push(shape_written(mut state, pattern: each, expected: element))
+      }
+      ShapeNode {
+        constructor: ListConstructor { length: elements.len(), more: rest is Some(_) },
+        parts,
+      }
+    },
+    WrittenTypeTest { tested, .. } => {
+      type_ := annotation_type(mut state, written: tested)
+      shape_of_type(mut state, type_)
+    },
+    WrittenAlternatives { patterns } => {
+      mut options: []PatternShape = []
+      for each in patterns {
+        mut options.push(shape_written(mut state, pattern: each, expected))
+      }
+      ShapeEither { options }
+    },
+  }
+}
+
+/// Whether a type is core's `Type`.
+pub fn is_type_of_types(mut state: State, type_: TypeId) -> Bool {
+  key := state.core.type_of_types
+  is_of(mut state, type_, key)
+}

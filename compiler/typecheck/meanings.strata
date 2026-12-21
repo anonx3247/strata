@@ -1,0 +1,912 @@
+//! What each name a check can see stands for: for each module a table by id, read the same way from a dependency's stored interface and from the package's own.
+
+use interning.table.{NodeId as TypeId}
+use stored.index.Index
+use syntax.tree.{Expression, Id, ModulePath, Modules, ParameterMode, Variance, path_of}
+use typecheck.builtin_keys.CoreKeys
+use typecheck.names.{Entry, no_key}
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  Types,
+  all_instantiated,
+  form_of,
+  instantiated,
+  named_type,
+  type_for,
+}
+
+/// Every name of the build by module, and the impls and methods found by what they are for.
+pub type Meanings = {
+  pub modules: []ModulePath,
+  /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
+  pub table:        Modules,
+  pub module_names: Dict[ModulePath, Dict[String, Entry]],
+  /// What each id stands for, by its module's number, then its own less one.
+  pub meant: [][]Meaning,
+  /// Each id's name, by the same two numbers.
+  pub names_of: [][]String,
+  /// The names of structural fields and function types' parameters, by the ids made from them.
+  pub structural_names: Dict[Id, String],
+  pub contracts:        []Id,
+  pub impls:            []ImplMeaning,
+  pub own_methods:      Dict[String, []OwnMethod],
+  pub contract_methods: Dict[String, []ContractMethodName],
+  pub impls_of:         Dict[Id, ImplsOf],
+  /// For each named type: the contracts it derives (`derive C for`), each through the contract's `derived impl` (SPEC.md 6.6).
+  pub derives: Dict[Id, []Id],
+  /// What a type function makes, by its application (SPEC.md 6.7).
+  pub made: Dict[TypeId, Shape],
+  /// Why a type function makes nothing for an application.
+  pub unmade: Dict[TypeId, String],
+  /// The members type functions make, by their keys.
+  pub made_members: Dict[Id, Meaning],
+  /// What type functions are evaluated with, once their values are checked.
+  pub index: Index?,
+  pub core:  CoreKeys,
+}
+
+/// A contract's impls: those whose target has an apart head (`apart_head`), by that head, and the others.
+pub type ImplsOf = { pub all: []usize, pub apart: Dict[Id, []usize], pub open: []usize }
+
+/// What an id stands for.
+pub type Meaning =
+  | NoMeaning
+  | TypeMeant(TypeMeaning)
+  | MemberMeant(MemberMeaning)
+  | FunctionMeant(FunctionMeaning)
+  | ContractMeant(ContractMeaning)
+  | ConstantMeant(ConstantMeaning)
+
+pub type TypeMeaning = {
+  pub key:       Id,
+  pub name:      String,
+  pub public:    Bool,
+  pub generics:  usize,
+  pub variances: []Variance,
+  pub bounds:    [][]Bound,
+  /// Each parameter's type: core's `Type` for a type parameter, the value's type for a value parameter.
+  pub parameter_types: []TypeId,
+  pub distinct_:       Bool,
+  pub shape:           Shape,
+  /// Whether its values hold a function, its type arguments left out.
+  pub holds_function: Bool = false,
+  /// Whether it is a capability's type, its type arguments left out.
+  pub capability: Bool = false,
+  /// A sum's members, each sum among them replaced by its own.
+  pub flat: ([]TypeId)? = None,
+}
+
+/// What a type parameter's type must be: one that implements a contract with these type arguments, a record with these fields, or one of a sum's members (SPEC.md 6.7).
+pub type Bound =
+  | ContractBound { pub contract_: Id, pub arguments: []TypeId }
+  /// A record with these fields; with `fields`, each field's type implements that contract (`T: Record[MachineScalar]`, SPEC.md 6.6).
+  | RecordBound { pub type_: TypeId, pub fields: Id? = None }
+  /// The kind `Sum` (SPEC.md 6.7): the whole sum rather than one of its members.
+  | SumBound
+  /// A sum as a bound: one of `members`, never the sum.
+  | MemberBound { pub members: []TypeId }
+  /// A `where` on value parameters (SPEC.md 6.7): `condition` holds for the values taken, `binders[i]` being the binder of the type parameter at index `i`.
+  | ConditionBound { pub condition: Expression, pub binders: []usize }
+  /// A value parameter that is not optional (SPEC.md 6.7).
+  | PresentBound
+  /// The type parameter of a `derived impl`: only a type that derives `contract_` takes it (SPEC.md 6.6).
+  | DeriveBound { pub contract_: Id }
+
+pub type Shape =
+  // declared `?primitive`: the backend gives it
+  | PrimitiveShape
+  | RecordShape { pub fields: []FieldMeaning }
+  | TupleShape { pub elements: []TypeId }
+  | SumShape { pub members: []TypeId }
+  // the name of a refinement: no new type
+  | RefinementShape { pub base: TypeId }
+  | DistinctShape { pub underlying: TypeId }
+  // a type function (SPEC.md 6.7), which computes a type while compiling
+  | FunctionShape { pub value: Expression? = None }
+
+pub type FieldMeaning = {
+  pub key:         Id,
+  pub name:        String,
+  pub public:      Bool,
+  pub type_:       TypeId,
+  pub has_default: Bool,
+}
+
+/// A type or an atom declared in a sum. Its type arguments are its sum's.
+pub type MemberMeaning = {
+  pub key:      Id,
+  pub name:     String,
+  pub public:   Bool,
+  pub sum:      Id,
+  pub generics: usize,
+  pub payload:  Payload,
+  /// For a member a type function makes (SPEC.md 6.7), the made sum that owns it.
+  pub made_in:        TypeId? = None,
+  pub holds_function: Bool = false,
+}
+
+pub type Payload =
+  | AtomPayload
+  | RecordPayload { pub fields: []FieldMeaning }
+  | TuplePayload { pub elements: []TypeId }
+  | WrapperPayload { pub inner: TypeId }
+
+pub type FunctionMeaning = {
+  pub key:        Id,
+  pub name:       String,
+  pub public:     Bool,
+  pub generics:   usize,
+  pub bounds:     [][]Bound,
+  pub parameters: []ParameterMeaning,
+  pub result:     TypeId,
+  pub has_self:   Bool,
+  pub has_body:   Bool,
+  pub home:       FunctionHome,
+}
+
+pub type ParameterMeaning = {
+  pub key:         Id,
+  pub name:        String,
+  pub type_:       TypeId,
+  pub mode:        ParameterMode,
+  pub has_default: Bool,
+}
+
+pub type FunctionHome =
+  | FreeFunction
+  | ContractMethod { pub contract_: Id }
+  | ImplMethod { pub implementation: Id }
+
+/// A contract above another, with the type arguments the lower one writes for it, in the lower one's own type parameters (`Self` first).
+pub type Supercontract = { pub contract_: Id, pub arguments: []TypeId }
+
+/// A contract. Its first type parameter is `Self`; `defaults` has one entry for each type parameter.
+pub type ContractMeaning = {
+  pub key:            Id,
+  pub name:           String,
+  pub public:         Bool,
+  pub generics:       usize,
+  pub defaults:       []TypeId?,
+  pub supercontracts: []Supercontract,
+  pub methods:        []MethodName,
+  pub laws:           []MethodName,
+  pub models:         []ModelMeaning,
+  /// Whether it is core's `Capability` or under it.
+  pub capability: Bool = false,
+}
+
+pub type MethodName = { pub name: String, pub key: Id }
+
+/// A contract's ghost state: `ghost name: T`.
+pub type ModelMeaning = { pub name: String, pub key: Id, pub type_: TypeId }
+
+/// A constant or a global: a name read as a value (SPEC.md 2.3, 6.7).
+pub type ConstantMeaning = {
+  pub key:     Id,
+  pub name:    String,
+  pub public:  Bool,
+  pub type_:   TypeId,
+  pub storage: Storage,
+}
+
+/// Where a constant's value comes from: evaluated while compiling (`let`), set once at run time (`global`), or changed at run time (`global mut`).
+pub type Storage =
+  | ConstantStorage
+  | GlobalStorage
+  | MutableGlobalStorage
+
+/// An impl. `arguments` are the contract's type arguments after `Self`.
+pub type ImplMeaning = {
+  pub key:       Id,
+  pub module:    ModulePath,
+  pub generics:  usize,
+  pub bounds:    [][]Bound,
+  pub contract_: Id?,
+  pub arguments: []TypeId,
+  pub target:    TypeId,
+  pub methods:   []MethodName,
+  /// A `derived impl`: it applies only to the types that derive its contract (SPEC.md 6.6).
+  pub for_derives: Bool,
+}
+
+/// A method of a type's own impl, by its name.
+pub type OwnMethod = { pub implementation: usize, pub method: Id }
+
+/// A contract's method, by its name.
+pub type ContractMethodName = { pub contract_: Id, pub method: Id }
+
+/// The first id made from a name rather than counted (SPEC.md 3.4).
+let FIRST_DERIVED: u32 = 2147483648
+
+/// No name known.
+pub fn no_meanings(table: Modules, core: CoreKeys) -> Meanings {
+  Meanings {
+    modules: [],
+    table,
+    module_names: Dict {},
+    meant: [[] for _path in table.paths],
+    names_of: [[] for _path in table.paths],
+    structural_names: Dict {},
+    contracts: [],
+    impls: [],
+    own_methods: Dict {},
+    contract_methods: Dict {},
+    impls_of: Dict {},
+    derives: Dict {},
+    made: Dict {},
+    unmade: Dict {},
+    made_members: Dict {},
+    index: None,
+    core,
+  }
+}
+
+/// What an id stands for.
+pub fn meaning_of(_meanings: Meanings, key: Id) -> Meaning {
+  module := usize(key.module_id)
+  if key.id >= FIRST_DERIVED {
+    return _meanings.made_members.get(key) or NoMeaning
+  }
+  if module >= _meanings.meant.len() || key.id == 0 {
+    return NoMeaning
+  }
+  _meanings.meant[module].get(usize(key.id - 1)) or NoMeaning
+}
+
+/// Puts an item at a place of one of some lists, made long enough with `empty`.
+fn put_in[T](mut lists: [][]T, list, place: usize, item, empty: T) {
+  mut changed := lists[list]
+  while changed.len() <= place {
+    mut changed.push(empty)
+  }
+  changed[place] = item
+  lists[list] = changed
+}
+
+/// Keeps what an id stands for.
+pub fn keep_meaning(mut _meanings: Meanings, key: Id, meaning: Meaning) {
+  module := usize(key.module_id)
+  if key.id >= FIRST_DERIVED {
+    mut _meanings.made_members.insert(key, value: meaning)
+    return
+  }
+  if module >= _meanings.meant.len() || key.id == 0 {
+    return
+  }
+  put_in(
+    lists: mut _meanings.meant,
+    list:  module,
+    place: usize(key.id - 1),
+    item:  meaning,
+    empty: NoMeaning,
+  )
+}
+
+/// Keeps an id's name.
+pub fn keep_name(mut _meanings: Meanings, key: Id, name: String) {
+  module := usize(key.module_id)
+  if module >= _meanings.meant.len() || key.id == 0 || key.id >= FIRST_DERIVED {
+    mut _meanings.structural_names.insert(key, value: name)
+    return
+  }
+  put_in(
+    lists: mut _meanings.names_of,
+    list:  module,
+    place: usize(key.id - 1),
+    item:  name,
+    empty: "",
+  )
+}
+
+/// An id's name, when it has one.
+pub fn name_of(_meanings: Meanings, key: Id) -> String? {
+  module := usize(key.module_id)
+  if module >= _meanings.meant.len() || key.id == 0 || key.id >= FIRST_DERIVED {
+    return _meanings.structural_names.get(key)
+  }
+  name := _meanings.names_of[module].get(usize(key.id - 1))?
+  if name == "" {
+    None
+  } else {
+    name
+  }
+}
+
+pub fn type_meaning(_meanings: Meanings, key: Id) -> TypeMeaning? {
+  match meaning_of(_meanings, key) {
+    TypeMeant(found) => found,
+    _ => None,
+  }
+}
+
+pub fn member_meaning(_meanings: Meanings, key: Id) -> MemberMeaning? {
+  match meaning_of(_meanings, key) {
+    MemberMeant(found) => found,
+    _ => None,
+  }
+}
+
+pub fn function_meaning(_meanings: Meanings, key: Id) -> FunctionMeaning? {
+  match meaning_of(_meanings, key) {
+    FunctionMeant(found) => found,
+    _ => None,
+  }
+}
+
+pub fn contract_meaning(_meanings: Meanings, key: Id) -> ContractMeaning? {
+  match meaning_of(_meanings, key) {
+    ContractMeant(found) => found,
+    _ => None,
+  }
+}
+
+pub fn constant_meaning(_meanings: Meanings, key: Id) -> ConstantMeaning? {
+  match meaning_of(_meanings, key) {
+    ConstantMeant(found) => found,
+    _ => None,
+  }
+}
+
+/// The path of the module a key names something of.
+pub fn module_of(_meanings: Meanings, key: Id) -> ModulePath {
+  path_of(modules: _meanings.table, module_id: key.module_id)
+}
+
+/// The type parameters `0` to `count - 1`, as types.
+pub fn generic_arguments(mut _types: Types, count: usize) -> []TypeId {
+  mut arguments: []TypeId = []
+  for index in 0..count {
+    mut arguments.push(type_for(mut _types, form: GenericForm { index }))
+  }
+  arguments
+}
+
+/// A type without its refinements: a refinement gives its base, and the name of a refinement the base it names.
+pub fn unrefined(mut _types: Types, meanings: Meanings, type_: TypeId) -> TypeId {
+  match form_of(_types, type_) {
+    RefinedForm { base, .. } => unrefined(mut _types, meanings, type_: base),
+    NamedForm { key, arguments } => match meaning_of(meanings, key) {
+      TypeMeant(meant) => match meant.shape {
+        RefinementShape { base } => {
+          whole := instantiated(mut _types, type_: base, arguments)
+          unrefined(mut _types, meanings, type_: whole)
+        },
+        _ => type_,
+      },
+      _ => type_,
+    },
+    _ => type_,
+  }
+}
+
+/// The members of a sum, each sum among them replaced by its own members: None for a type that is no sum.
+pub fn flattened_members(mut _types: Types, meanings: Meanings, type_: TypeId) -> ([]TypeId)? {
+  match _types.flattened.get(type_) {
+    Some(known) => return known,
+    None => (),
+  }
+  plain := unrefined(mut _types, meanings, type_)
+  match form_of(_types, type_: plain) {
+    NamedForm { key, arguments } => match meaning_of(meanings, key) {
+      TypeMeant(meant) => match meant.flat {
+        Some(flat) => if arguments.len() == 0 {
+          flat
+        } else {
+          members := all_instantiated(mut _types, items: flat, arguments)
+          mut _types.flattened.insert(key: type_, value: members)
+          members
+        },
+        None => match meanings.made.get(plain) {
+          Some(SumShape { members }) => flattened_list(mut _types, meanings, members),
+          _ => None,
+        },
+      },
+      _ => None,
+    },
+    SumForm { members } => flattened_list(mut _types, meanings, members),
+    _ => None,
+  }
+}
+
+/// Whether an id is a type function's.
+pub fn is_type_function(_meanings: Meanings, key: Id) -> Bool {
+  match meaning_of(_meanings, key) {
+    TypeMeant(meant) => meant.shape is FunctionShape { .. },
+    _ => false,
+  }
+}
+
+/// Whether a type is a sum.
+pub fn is_sum(mut _types: Types, meanings: Meanings, type_: TypeId) -> Bool {
+  plain := unrefined(mut _types, meanings, type_)
+  match form_of(_types, type_: plain) {
+    NamedForm { key, .. } => match meaning_of(meanings, key) {
+      TypeMeant(meant) => meant.flat is Some(_)
+        || meanings.made.get(plain) is Some(SumShape { .. })
+          && flattened_members(mut _types, meanings, type_: plain) is Some(_),
+      _ => false,
+    },
+    SumForm { .. } => flattened_members(mut _types, meanings, type_: plain) is Some(_),
+    _ => false,
+  }
+}
+
+/// Each of `members`, a sum replaced by its own members.
+fn flattened_list(mut _types: Types, meanings: Meanings, members: []TypeId) -> []TypeId {
+  mut flat: []TypeId = []
+  for member in members {
+    match flattened_members(mut _types, meanings, type_: member) {
+      Some(inner) => {
+        for item in inner {
+          mut flat.push(item)
+        }
+      },
+      None => mut flat.push(member),
+    }
+  }
+  flat
+}
+
+/// A named sum's members over its own type parameters, each sum among them replaced by its own; `inside` holds the sums being looked into.
+fn flattened_named(mut _types: Types, meanings: Meanings, key: Id, inside: []Id) -> ([]TypeId)? {
+  members := match meaning_of(meanings, key) {
+    TypeMeant(meant) => match meant.shape {
+      SumShape { members } => members,
+      _ => return None,
+    },
+    _ => return None,
+  }
+  mut flat: []TypeId = []
+  for member in members {
+    plain := unrefined(mut _types, meanings, type_: member)
+    inner := match form_of(_types, type_: plain) {
+      NamedForm { key: named, arguments } => if inside.contains(named) {
+        None
+      } else {
+        match flattened_named(mut _types, meanings, key: named, inside: inside + [named]) {
+          Some(found) => Some(all_instantiated(mut _types, items: found, arguments)),
+          None => None,
+        }
+      },
+      SumForm { members: written } => Some(flattened_list(mut _types, meanings, members: written)),
+      _ => None,
+    }
+    match inner {
+      Some(found) => {
+        for item in found {
+          mut flat.push(item)
+        }
+      },
+      None => mut flat.push(member),
+    }
+  }
+  flat
+}
+
+/// Keeps each of these sums' members flattened.
+pub fn keep_flattened(mut _types: Types, mut meanings: Meanings, keys: []Id) {
+  for key in keys {
+    found := flattened_named(mut _types, meanings, key, inside: [key])
+    match meaning_of(meanings, key) {
+      TypeMeant(meant) => keep_meaning(
+        mut meanings,
+        key,
+        meaning: TypeMeant(TypeMeaning { ...meant, flat: found }),
+      ),
+      _ => (),
+    }
+  }
+}
+
+/// The sum a member type was declared in, with the member's type arguments: None for any other type.
+pub fn declaring_sum(mut _types: Types, meanings: Meanings, type_: TypeId) -> TypeId? {
+  match form_of(_types, type_) {
+    NamedForm { key, arguments } => match meaning_of(meanings, key) {
+      MemberMeant(member) => member.made_in or Some(
+        named_type(mut _types, key: member.sum, arguments),
+      ),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// A member type as the sum that declares it, any other type as it is.
+pub fn as_sum(mut _types: Types, meanings: Meanings, type_: TypeId) -> TypeId {
+  declaring_sum(mut _types, meanings, type_) or type_
+}
+
+/// The fields a value of this type has: a nominal record's, a record member's, a structural record's. None for a type with no fields.
+pub fn fields_of(mut _types: Types, meanings: Meanings, type_: TypeId) -> ([]FieldMeaning)? {
+  plain := unrefined(mut _types, meanings, type_)
+  match form_of(_types, type_: plain) {
+    NamedForm { key, arguments } => match meaning_of(meanings, key) {
+      TypeMeant(meant) => match meant.shape {
+        RecordShape { fields } => fields_with(mut _types, fields, arguments),
+        FunctionShape { .. } => match meanings.made.get(plain) {
+          Some(RecordShape { fields }) => fields,
+          _ => None,
+        },
+        _ => None,
+      },
+      MemberMeant(member) => match member.payload {
+        RecordPayload { fields } => fields_with(mut _types, fields, arguments),
+        _ => None,
+      },
+      _ => None,
+    },
+    RecordForm { fields, .. } => [FieldMeaning {
+      key: field.id,
+      name: field.name,
+      public: true,
+      type_: field.type_,
+      has_default: false,
+    } for field in fields],
+    _ => None,
+  }
+}
+
+/// A type's fields with its arguments put in.
+pub fn fields_with(
+  mut _types: Types,
+  fields: []FieldMeaning,
+  arguments: []TypeId,
+) -> []FieldMeaning {
+  if arguments.len() == 0 {
+    return fields
+  }
+  mut changed: []FieldMeaning = list_with_room(room: fields.len())
+  for field in fields {
+    mut changed.push(
+      FieldMeaning { ...field, type_: instantiated(mut _types, type_: field.type_, arguments) },
+    )
+  }
+  changed
+}
+
+/// The types a named type's values are made of, its type parameters left as they are.
+pub fn named_parts(_meanings: Meanings, key: Id) -> []TypeId {
+  match meaning_of(_meanings, key) {
+    TypeMeant(meant) => match meant.shape {
+      RecordShape { fields } => [field.type_ for field in fields],
+      TupleShape { elements } => elements,
+      SumShape { members } => members,
+      RefinementShape { base } => [base],
+      DistinctShape { underlying } => [underlying],
+      PrimitiveShape => [],
+      FunctionShape { .. } => [],
+    },
+    MemberMeant(member) => match member.payload {
+      RecordPayload { fields } => [field.type_ for field in fields],
+      TuplePayload { elements } => elements,
+      WrapperPayload { inner } => [inner],
+      AtomPayload => [],
+    },
+    _ => [],
+  }
+}
+
+/// The key of a target type that no other named type fits or widens to: a named record, tuple, primitive or distinct type.
+pub fn apart_head(_types: Types, meanings: Meanings, target: TypeId) -> Id? {
+  match form_of(_types, type_: target) {
+    NamedForm { key, .. } => match meaning_of(meanings, key) {
+      TypeMeant(meant) => match meant.shape {
+        RecordShape { .. } | TupleShape { .. } | PrimitiveShape | DistinctShape { .. } => key,
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether a contract is core's `Capability` or under it.
+pub fn under_capability(_meanings: Meanings, key: Id) -> Bool {
+  match meaning_of(_meanings, key) {
+    ContractMeant(found) => found.capability,
+    _ => false,
+  }
+}
+
+/// Builds the tables that find methods and impls by name and by contract, and what is worked out once for each type and contract: whether it is a capability's, and whether it holds a function.
+pub fn index_meanings(mut _types: Types, mut meanings: Meanings) {
+  mut sums: []Id = []
+  for module in meanings.meant {
+    for meaning in module {
+      match meaning {
+        TypeMeant(meant) => if meant.shape is (SumShape { .. }) {
+          mut sums.push(meant.key)
+        },
+        _ => (),
+      }
+    }
+  }
+  keep_flattened(mut _types, mut meanings, keys: sums)
+  settle_member_bounds(mut _types, mut meanings)
+  index_impls(_types, mut meanings)
+  mut by_name: Dict[String, []ContractMethodName] = Dict {}
+  for key in meanings.contracts {
+    match meaning_of(meanings, key) {
+      ContractMeant(found) => {
+        for method in found.methods {
+          mut known := mut by_name.swap(key: method.name, value: []) or []
+          mut known.push(ContractMethodName { contract_: key, method: method.key })
+          mut by_name.insert(key: method.name, value: known)
+        }
+      },
+      _ => (),
+    }
+  }
+  meanings.contract_methods = by_name
+  mark_capabilities(_types, mut meanings)
+  mark_function_holders(mut _types, mut meanings)
+}
+
+/// The impls by contract and head, and the methods of types' own impls by name.
+fn index_impls(_types: Types, mut meanings: Meanings) {
+  mut own: Dict[String, []OwnMethod] = Dict {}
+  mut of_contract: Dict[Id, ImplsOf] = Dict {}
+  for (position, implementation) in meanings.impls.enumerate() {
+    match implementation.contract_ {
+      Some(implemented) => {
+        mut found := mut of_contract.swap(
+          key:   implemented,
+          value: ImplsOf { all: [], apart: Dict {}, open: [] },
+        ) or ImplsOf { all: [], apart: Dict {}, open: [] }
+        mut found.all.push(position)
+        match apart_head(_types, meanings, target: implementation.target) {
+          Some(head) => {
+            mut of_head := mut found.apart.swap(key: head, value: []) or []
+            mut of_head.push(position)
+            mut found.apart.insert(key: head, value: of_head)
+          },
+          None => mut found.open.push(position),
+        }
+        mut of_contract.insert(key: implemented, value: found)
+      },
+      None => {
+        for method in implementation.methods {
+          mut known := mut own.swap(key: method.name, value: []) or []
+          mut known.push(OwnMethod { implementation: position, method: method.key })
+          mut own.insert(key: method.name, value: known)
+        }
+      },
+    }
+  }
+  meanings.own_methods = own
+  meanings.impls_of = of_contract
+}
+
+/// Reads each bound that names a sum as the sum's members: a stored bound names a contract and a sum alike (SPEC.md 6.7).
+fn settle_member_bounds(mut _types: Types, mut meanings: Meanings) {
+  for module in 0..meanings.meant.len() {
+    for at in 0..meanings.meant[module].len() {
+      match meanings.meant[module][at] {
+        TypeMeant(meant) => if names_a_sum(meanings, bounds: meant.bounds) {
+          bounds := member_bounds(mut _types, meanings, bounds: meant.bounds)
+          meanings.meant[module][at] = TypeMeant(TypeMeaning { ...meant, bounds })
+        },
+        FunctionMeant(meant) => if names_a_sum(meanings, bounds: meant.bounds) {
+          bounds := member_bounds(mut _types, meanings, bounds: meant.bounds)
+          meanings.meant[module][at] = FunctionMeant(FunctionMeaning { ...meant, bounds })
+        },
+        _ => (),
+      }
+    }
+  }
+  for at in 0..meanings.impls.len() {
+    bounds := meanings.impls[at].bounds
+    if names_a_sum(meanings, bounds) {
+      settled := member_bounds(mut _types, meanings, bounds)
+      meanings.impls[at] = ImplMeaning { ...meanings.impls[at], bounds: settled }
+    }
+  }
+}
+
+/// Whether some contract bound names no contract.
+fn names_a_sum(_meanings: Meanings, bounds: [][]Bound) -> Bool {
+  bounds.any(of_parameter -> of_parameter.any(bound -> match bound {
+    ContractBound { contract_: key, arguments } => arguments.len() == 0
+      && contract_meaning(_meanings, key) is None,
+    _ => false,
+  }))
+}
+
+/// The bounds of each type parameter, a sum's name read as its members.
+fn member_bounds(mut _types: Types, meanings: Meanings, bounds: [][]Bound) -> [][]Bound {
+  mut settled: [][]Bound = list_with_room(room: bounds.len())
+  for of_parameter in bounds {
+    mut each: []Bound = []
+    for bound in of_parameter {
+      match bound {
+        ContractBound { contract_: key, arguments } => if arguments.len() == 0
+          && contract_meaning(meanings, key) is None {
+          sum := named_type(mut _types, key, arguments: [])
+          match flattened_members(mut _types, meanings, type_: sum) {
+            Some(members) => mut each.push(MemberBound { members }),
+            None => mut each.push(bound),
+          }
+        } else {
+          mut each.push(bound)
+        },
+        _ => mut each.push(bound),
+      }
+    }
+    mut settled.push(each)
+  }
+  settled
+}
+
+/// Marks each contract under core's `Capability`, and each type that implements one or is a foreign handle (SPEC.md 11.2).
+fn mark_capabilities(_types: Types, mut meanings: Meanings) {
+  capability := meanings.core.capability
+  mut under: Set[Id] = Set {}
+  for key in meanings.contracts {
+    mut above := [key]
+    mut place: usize = 0
+    while place < above.len() {
+      current := above[place]
+      if current == capability {
+        mut under.insert(key)
+        break
+      }
+      match meaning_of(meanings, key: current) {
+        ContractMeant(found) => {
+          for parent in found.supercontracts {
+            if !above.contains(parent.contract_) {
+              mut above.push(parent.contract_)
+            }
+          }
+        },
+        _ => (),
+      }
+      place += 1
+    }
+  }
+  for key in meanings.contracts {
+    match meaning_of(meanings, key) {
+      ContractMeant(found) => keep_meaning(
+        mut meanings,
+        key,
+        meaning: ContractMeant(ContractMeaning { ...found, capability: under.contains(key) }),
+      ),
+      _ => (),
+    }
+  }
+  mut capable: Set[Id] = Set {}
+  for implementation in meanings.impls {
+    if under.contains(implementation.contract_ or no_key()) {
+      match form_of(_types, type_: implementation.target) {
+        NamedForm { key, .. } => mut capable.insert(key),
+        _ => (),
+      }
+    }
+  }
+  for module in 0..meanings.meant.len() {
+    for at in 0..meanings.meant[module].len() {
+      match meanings.meant[module][at] {
+        TypeMeant(meant) => {
+          is_one := capable.contains(meant.key) || is_handle(_types, meanings, shape: meant.shape)
+          if is_one != meant.capability {
+            meanings.meant[module][at] = TypeMeant(TypeMeaning { ...meant, capability: is_one })
+          }
+        },
+        _ => (),
+      }
+    }
+  }
+}
+
+/// Whether a type's shape is a handle's, `distinct type H = Ptr` over core's `Ptr` (SPEC.md 11.2).
+fn is_handle(_types: Types, meanings: Meanings, shape: Shape) -> Bool {
+  match shape {
+    DistinctShape { underlying } => match form_of(_types, type_: underlying) {
+      NamedForm { key, .. } => name_of(meanings, key) == Some("Ptr")
+        && module_of(meanings, key).package == "core",
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Marks each named type and member whose values hold a function: those with one in their own parts, then those naming them.
+fn mark_function_holders(mut _types: Types, mut meanings: Meanings) {
+  mut holders: Set[Id] = Set {}
+  mut waiting: []Id = []
+  mut naming: Dict[Id, []Id] = Dict {}
+  for module in 0..meanings.meant.len() {
+    for at in 0..meanings.meant[module].len() {
+      key := match meanings.meant[module][at] {
+        TypeMeant(meant) => meant.key,
+        MemberMeant(member) => member.key,
+        _ => continue,
+      }
+      mut direct := false
+      mut named: []Id = []
+      for part in named_parts(meanings, key) {
+        if holds_function_here(mut _types, meanings, type_: part, mut named) {
+          direct = true
+        }
+      }
+      for other in named {
+        mut namers := mut naming.swap(key: other, value: []) or []
+        mut namers.push(key)
+        mut naming.insert(key: other, value: namers)
+      }
+      if direct {
+        mut holders.insert(key)
+        mut waiting.push(key)
+      }
+    }
+  }
+  mut place: usize = 0
+  while place < waiting.len() {
+    for namer in naming.get(waiting[place]) or [] {
+      if !holders.contains(namer) {
+        mut holders.insert(namer)
+        mut waiting.push(namer)
+      }
+    }
+    place += 1
+  }
+  for key in waiting {
+    match meaning_of(meanings, key) {
+      TypeMeant(meant) => keep_meaning(
+        mut meanings,
+        key,
+        meaning: TypeMeant(TypeMeaning { ...meant, holds_function: true }),
+      ),
+      MemberMeant(member) => keep_meaning(
+        mut meanings,
+        key,
+        meaning: MemberMeant(MemberMeaning { ...member, holds_function: true }),
+      ),
+      _ => (),
+    }
+  }
+}
+
+/// Whether a type holds a function before any named type is looked into; the named types in it are added to `named`.
+fn holds_function_here(
+  mut _types: Types,
+  meanings: Meanings,
+  type_: TypeId,
+  mut named: []Id,
+) -> Bool {
+  plain := unrefined(mut _types, meanings, type_)
+  parts := match form_of(_types, type_: plain) {
+    FunctionForm { .. } => return true,
+    TupleForm { elements } => elements,
+    RecordForm { fields, .. } => [field.type_ for field in fields],
+    SumForm { members } => members,
+    NamedForm { key, arguments } => {
+      mut named.push(key)
+      arguments
+    },
+    _ => return false,
+  }
+  mut found := false
+  for part in parts {
+    if holds_function_here(mut _types, meanings, type_: part, mut named) {
+      found = true
+    }
+  }
+  found
+}
+
+/// Whether a type's values hold a function: a function type, or a type with one in a field, an element, a member or a type argument.
+pub fn holds_function(mut _types: Types, meanings: Meanings, type_: TypeId) -> Bool {
+  mut named: []Id = []
+  holds_function_here(mut _types, meanings, type_, mut named)
+    || named.any(key -> match meaning_of(meanings, key) {
+      TypeMeant(meant) => meant.holds_function,
+      MemberMeant(member) => member.holds_function,
+      _ => false,
+    })
+}
