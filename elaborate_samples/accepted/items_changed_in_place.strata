@@ -1,0 +1,54 @@
+//! Items of a list changed where they are (SPEC.md 6.11), each beside a near miss that copies.
+
+type Cell =
+  | Empty
+  | Holding { items: []Int }
+
+/// `rows[k] = rows[k] + ys` appends to the item.
+fn appended(mut rows: [][]Int, k: usize, more: []Int) {
+  rows[k] += more
+}
+
+/// Another item's list is copied.
+fn appended_from_other(mut rows: [][]Int, k, other: usize, more: []Int) {
+  rows[k] = rows[other] + more
+}
+
+/// `cells[k] = match cells[k] { … }` takes the item out.
+fn matched(mut cells: []Cell, k: usize, added: Int) {
+  cells[k] = match cells[k] {
+    Empty => Holding { items: [added] },
+    Holding { items } => Holding { items: items + [added] },
+  }
+}
+
+/// An arm that reads the list keeps the item in it.
+fn matched_reading(mut cells: []Cell, k: usize) {
+  cells[k] = match cells[k] {
+    Empty => Holding { items: [cells.len().to_int()] },
+    Holding { items } => Holding { items },
+  }
+}
+
+/// `mut row := rows[k]` written back by `rows[k] = row` takes the item out.
+fn written_back(mut rows: [][]Int, k: usize, added: Int) {
+  mut row := rows[k]
+  mut row.push(added)
+  rows[k] = row
+}
+
+/// The list read before the item is written back keeps it.
+fn written_back_after_reading(mut rows: [][]Int, k: usize) {
+  mut row := rows[k]
+  mut row.push(rows.len().to_int())
+  rows[k] = row
+}
+
+/// A key that changes in between names another item.
+fn written_back_elsewhere(mut rows: [][]Int, start: usize) {
+  mut k := start
+  mut row := rows[k]
+  mut row.push(1)
+  k += 1
+  rows[k] = row
+}

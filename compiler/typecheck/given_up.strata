@@ -1,0 +1,644 @@
+//! Values given up once (SPEC.md 9.3, 10.7): the duty to close, a `Reply`'s one answer, an `Owned`'s `move`, followed on every path.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{Argument, Expression, FieldAccess, Id, Local, Move, Mutable, Static, Target, Value}
+use syntax.written.{
+  WrittenApply,
+  WrittenBracket,
+  WrittenCore,
+  WrittenExpression,
+  WrittenMember,
+  WrittenName,
+}
+use typecheck.calls.coerce
+use typecheck.following.{Linear, OwnedLend}
+use typecheck.meanings.{FunctionMeaning, ParameterMeaning}
+use typecheck.memory.region_value_stored_outside
+use typecheck.questions.{fields_in, has_duty, holds_key, is_of, reads_through, with_arguments}
+use typecheck.relations.{head, head_form, would_fit}
+use typecheck.rewritten.carries
+use typecheck.state.{State, Typed, Variable, find_local, make, report, show}
+use typecheck.tasks.{refuse_moved_change, stored_outside}
+use typecheck.type_forms.NamedForm
+
+/// Starts following the `Reply` variables a pattern just bound, so that a second `send` is refused.
+pub fn hold_replies(mut state: State, locals_before: usize) {
+  mut place := locals_before
+  for binding in state.locals.drop(locals_before) {
+    if is_reply(mut state, type_: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops,
+          local: place,
+          answered: true,
+        },
+      )
+    }
+    place += 1
+  }
+}
+
+/// Starts following the variables a binding just made that are given up once: those with the duty to close, outside a task's body, and the `Owned` ones.
+pub fn hold_linear(mut state: State, locals_before: usize, value: WrittenExpression) {
+  mut place := locals_before
+  for binding in state.locals.drop(locals_before) {
+    duty := has_duty(mut state, type_: binding.type_)
+      && state.task_depth == 0
+      && !is_borrowed(mut state, value)
+    reply := is_reply(mut state, type_: binding.type_)
+    if duty || reply || is_owned(mut state, type_: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty,
+          gone: None,
+          loops: state.loops,
+          local: place,
+          answered: reply,
+        },
+      )
+    }
+    place += 1
+  }
+}
+
+/// Whether a binding's value is a variable or a part of one: a second name for a value another name answers for.
+pub fn is_borrowed(mut state: State, value: WrittenExpression) -> Bool {
+  match value.form {
+    WrittenName { name } => find_local(state, name) is Some(_),
+    WrittenMember { base, .. } => is_borrowed(mut state, value: base),
+    WrittenBracket { base, .. } => is_borrowed(mut state, value: base),
+    _ => false,
+  }
+}
+
+/// A use of a variable that is followed: refused after its close or its move; a task that captures one with a duty, outside any loop begun since it was bound, takes the duty (SPEC.md 9.3).
+pub fn used_linear(mut state: State, position: usize, binding: Variable) {
+  mut changed: []Linear = []
+  mut problem: String? = None
+  for entry in state.linear {
+    if entry.binder == binding.binder
+      && (entry.copy_in <= 0 || entry.copy_in == state.current_task) {
+      match entry.gone {
+        Some(_) => {
+          problem = if entry.copy_in != 0 {
+            Some(f"`{entry.name}` is used after its `close`")
+          } else if entry.duty {
+            Some(f"`{entry.name}` is used after it was closed or given to a task")
+          } else if entry.answered {
+            Some(f"`{entry.name}` already gave its answer: a `Reply`'s `send` takes it")
+          } else {
+            Some(f"`{entry.name}` was moved: it can't be used after its `move`")
+          }
+          mut changed.push(entry)
+        },
+        None => {
+          if entry.duty {
+            mut changed.push(
+              Linear {
+                ...entry,
+                given: binding.task < state.task_depth && state.loops_around_task == entry.loops,
+              },
+            )
+          } else {
+            mut changed.push(entry)
+          }
+        },
+      }
+    } else {
+      mut changed.push(entry)
+    }
+  }
+  state.linear = changed
+  match problem {
+    Some(message) => report(mut state, position, message),
+    None => (),
+  }
+}
+
+/// Marks the task at hand's copy of a captured variable as closed at a place.
+pub fn close_copy(mut state: State, binder, position: usize) {
+  mut changed: []Linear = []
+  for entry in state.linear {
+    if entry.binder == binder && entry.copy_in == state.current_task && entry.gone is None {
+      mut changed.push(Linear { ...entry, gone: position })
+    } else {
+      mut changed.push(entry)
+    }
+  }
+  state.linear = changed
+}
+
+/// Starts following, in a task's body, its copy of each captured variable with a duty: used after its `close` is refused.
+pub fn hold_task_copies(mut state: State) {
+  mut copies: []Linear = []
+  for entry in state.linear {
+    if entry.duty && entry.copy_in == 0 {
+      mut copies.push(
+        Linear {
+          ...entry,
+          duty: false,
+          gone: None,
+          loops: 0,
+          given: false,
+          copy_in: state.current_task,
+        },
+      )
+    }
+  }
+  state.linear += copies
+}
+
+/// Starts following the parameters with a duty a body was given: borrowed, used after its `close` is refused.
+pub fn hold_parameters(mut state: State) {
+  mut place: usize = 0
+  for binding in state.locals {
+    if is_owned(mut state, type_: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops,
+          local: place,
+        },
+      )
+    } else if has_duty(mut state, type_: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops,
+          local: place,
+          copy_in: -1,
+        },
+      )
+    }
+    place += 1
+  }
+}
+
+/// Marks a followed variable as given up at a place.
+pub fn give_up(mut state: State, binder, position: usize) {
+  mut changed: []Linear = []
+  for entry in state.linear {
+    if entry.binder == binder && entry.gone is None && entry.copy_in <= 0 {
+      mut changed.push(Linear { ...entry, gone: position })
+    } else {
+      mut changed.push(entry)
+    }
+  }
+  state.linear = changed
+}
+
+/// `move x` (SPEC.md 10.7): `x` is an `Owned` variable, and is not used again.
+pub fn moved(mut state: State, position: usize, value: WrittenExpression) {
+  match value.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => {
+        refuse_moved_change(mut state, position, binding, how: "given away with `move`")
+        if is_owned(mut state, type_: binding.type_) {
+          match owned_entry(mut state, binder: binding.binder) {
+            None => report(
+              mut state,
+              position,
+              message: f"`{name}` is borrowed (a name a pattern or a lambda binds): only a variable a body made with `:=`, or a parameter, can be moved",
+            ),
+            Some(entry) => if entry.loops < state.loops {
+              report(
+                mut state,
+                position,
+                message: f"`{name}` is moved inside a loop it was made outside of: the next round would use it after its `move`",
+              )
+            } else {
+              give_up(mut state, binder: binding.binder, position)
+            },
+          }
+        } else {
+          shown := show(mut state, type_: binding.type_)
+          report(
+            mut state,
+            position,
+            message: f"`move` gives an `Owned` value away, and `{name}` is a `{shown}`",
+          )
+        }
+      },
+      None => (),
+    },
+    _ => report(mut state, position, message: "`move` is written before a variable"),
+  }
+}
+
+/// The followed entry of an `Owned` variable a body made with `:=`, or of an `Owned` parameter: none for a borrowed one (a name a pattern or a lambda binds).
+pub fn owned_entry(mut state: State, binder: usize) -> Linear? {
+  for entry in state.linear {
+    if entry.binder == binder && entry.copy_in == 0 {
+      return entry
+    }
+  }
+  None
+}
+
+/// The `T` an `Owned[T]`, `Frozen[T]` or `Arc[T]` argument is lent as, where the parameter expects a `T` and not the wrapper (SPEC.md 10.4, 10.5, 10.7): None when the argument is none of them, or fits as it is.
+pub fn lent_inner(mut state: State, actual, expected: TypeId) -> TypeId? {
+  if !reads_through(mut state, type_: actual) {
+    return None
+  }
+  if would_fit(mut state.solver, actual, expected) {
+    return None
+  }
+  inner := match head_form(mut state.solver, type_: actual) {
+    NamedForm { arguments, .. } => arguments.get(0)?,
+    _ => return None,
+  }
+  if would_fit(mut state.solver, actual: inner, expected) {
+    inner
+  } else {
+    None
+  }
+}
+
+/// An `Owned[T]` argument lent as its `T`: the field that holds the value, read from the variable, or from the `move` of it when `given`.
+pub fn owned_lent_value(
+  mut state: State,
+  position: usize,
+  typed: Typed,
+  inner, expected: TypeId,
+  given: Bool,
+) -> Expression {
+  record := if given {
+    make(mut state, position, type_: typed.type_, form: Move { value: typed.expression })
+  } else {
+    typed.expression
+  }
+  mut field_key: Id? = None
+  type_here := head(mut state.solver, type_: typed.type_)
+  for field in fields_in(mut state, type_: type_here) or [] {
+    if field.name == "value" {
+      field_key = Some(field.key)
+    }
+  }
+  read := match field_key {
+    Some(field) => make(mut state, position, type_: inner, form: FieldAccess { record, field }),
+    None => record,
+  }
+  coerce(mut state, typed: Typed { expression: read, type_: inner }, expected, position)
+}
+
+/// An `Owned` variable given with no `move`: lent, which is refused where the callee keeps the parameter (SPEC.md 10.7). A static callee is judged once the package's functions are known (`OwnedLend`); any other is not known, and counts as keeping it.
+pub fn owned_lent(
+  mut state: State,
+  info: FunctionMeaning,
+  target: Target,
+  parameter: ParameterMeaning,
+  value: WrittenExpression,
+) {
+  name := match value.form {
+    WrittenName { name } => name,
+    _ => return,
+  }
+  binding := find_local(state, name) or return
+  if !is_owned(mut state, type_: binding.type_) {
+    return
+  }
+  match target {
+    Static { definition, .. } => mut state.owned_lends.push(
+      OwnedLend {
+        callee: definition,
+        parameter: parameter.key,
+        position: value.position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+        argument: name,
+      },
+    ),
+    Value { .. } => report(
+      mut state,
+      position: value.position,
+      message:  f"a function value is called: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
+    ),
+    _ => report(
+      mut state,
+      position: value.position,
+      message:  f"`{info.name}` is called through a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
+    ),
+  }
+}
+
+/// Refuses an `Owned` variable given to a new name with no `move` (SPEC.md 10.7).
+pub fn owned_copied(mut state: State, value: WrittenExpression) {
+  match value.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => {
+        if is_owned(mut state, type_: binding.type_) {
+          report(
+            mut state,
+            position: value.position,
+            message:  f"`{name}` is `Owned`: write `move {name}` to give it away",
+          )
+        }
+      },
+      None => (),
+    },
+    _ => (),
+  }
+}
+
+/// After a call: a `close` of a followed variable ends its duty, and a message sent on a channel holds no `Sender` (SPEC.md 9.3).
+pub fn after_call(
+  mut state: State,
+  position: usize,
+  info: FunctionMeaning,
+  instantiation: []TypeId,
+  target: Target,
+  receiver: Typed?,
+  values: []Argument,
+) {
+  closes := match target {
+    Static { written_as, .. } => written_as == Some(state.core.resource_close.method)
+      || written_as == Some(state.core.allocator_close.method),
+    _ => false,
+  }
+  if closes {
+    match values.get(0) {
+      Some(first) => match first.value.form {
+        Local { binder } => if is_task_copy(mut state, binder) {
+          close_copy(mut state, binder, position)
+        } else {
+          give_up(mut state, binder, position)
+        },
+        _ => (),
+      },
+      None => (),
+    }
+  }
+  stores := match info.parameters.get(0) {
+    Some(first_parameter) => first_parameter.mode == Mutable && receiver is Some(_),
+    None => false,
+  }
+  if stores {
+    match values.get(0) {
+      Some(first) => match first.value.form {
+        Local { binder } => {
+          for binding in state.locals {
+            if binding.binder == binder && !binding.narrowing {
+              stored_outside(mut state, position, binding)
+            }
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    }
+    match values.get(0) {
+      Some(first) => match first.value.form {
+        Local { binder } => {
+          for stored_value in values.drop(1) {
+            region_value_stored_outside(
+              mut state,
+              position,
+              receiver: binder,
+              stored:   stored_value.value,
+            )
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    }
+    for stored_value in values.drop(1) {
+      match stored_value.value.form {
+        Local { binder } => give_up(mut state, binder, position),
+        _ => (),
+      }
+    }
+  }
+  match receiver {
+    Some(receiver_) => {
+      on_sender := match head_form(mut state.solver, type_: receiver_.type_) {
+        NamedForm { key, .. } => key == state.core.sender,
+        _ => false,
+      }
+      own_method := match target {
+        Static { written_as, .. } => written_as is None,
+        _ => false,
+      }
+      on_reply := is_reply(mut state, type_: receiver_.type_)
+      if on_reply && own_method && info.name == "send" {
+        match values.get(0) {
+          Some(first) => match first.value.form {
+            Local { binder } => give_up(mut state, binder, position),
+            _ => (),
+          },
+          None => (),
+        }
+      }
+      if on_sender && own_method {
+        for parameter in info.parameters.drop(1) {
+          sent := with_arguments(mut state, type_: parameter.type_, arguments: instantiation)
+          mut seen: []Id = []
+          key_here := state.core.sender
+          opaque_here := [state.core.reply, state.core.mutex, state.core.mutex_token]
+          if holds_key(mut state, type_: sent, keys: [key_here], opaque: opaque_here) {
+            report(
+              mut state,
+              position,
+              message: "a message can't hold a `Sender`: nobody could meet its duty to close (a request that needs an answer carries a `Reply`)",
+            )
+          }
+        }
+      }
+    },
+    None => (),
+  }
+}
+
+/// What a set of followed variables is after branches that each end somewhere: a duty is met when every branch met it, and an `Owned` value is gone when any branch moved it. With no branch that goes on, it is as before.
+pub fn merged_linear(before: []Linear, ends: [][]Linear) -> []Linear {
+  if ends.len() == 0 {
+    return before
+  }
+  mut merged: []Linear = list_with_room(room: before.len())
+  for entry in before {
+    mut gone_in_all := entry.gone
+    mut gone_in_any := entry.gone
+    mut first := true
+    for branch in ends {
+      for other in branch {
+        if other.binder == entry.binder {
+          if other.gone is Some(_) {
+            gone_in_any = other.gone
+            if first {
+              gone_in_all = other.gone
+            }
+          } else {
+            gone_in_all = entry.gone
+          }
+        }
+      }
+      first = false
+    }
+    all_gone := ends.all(
+      branch -> branch.any(other -> other.binder == entry.binder && other.gone is Some(_)),
+    )
+    mut merged.push(Linear {
+      ...entry,
+      gone: if entry.duty {
+        if all_gone {
+          gone_in_all
+        } else {
+          entry.gone
+        }
+      } else {
+        gone_in_any
+      },
+      given: ends.all(branch -> branch.any(other -> other.binder == entry.binder && other.given)),
+    })
+  }
+  merged
+}
+
+/// At a block's end: each variable bound in it that still has its duty must be the block's value, which hands the duty on (SPEC.md 9.3).
+pub fn duties_met(mut state: State, mark, position: usize, result: WrittenExpression?) {
+  mut kept: []Linear = []
+  mut open: []String = []
+  for entry in state.linear {
+    if entry.local >= mark {
+      handed := match result {
+        Some(value) => carries(written: value, name: entry.name),
+        None => false,
+      }
+      if entry.duty && entry.gone is None && !entry.given && !handed {
+        mut open.push(entry.name)
+      }
+    } else {
+      mut kept.push(entry)
+    }
+  }
+  state.linear = kept
+  for name in open {
+    report(
+      mut state,
+      position,
+      message: f"`{name}` holds something to close, and a path out of this block neither closes it, nor returns it, nor gives it to a task",
+    )
+  }
+}
+
+/// At a `return`: each variable that still has its duty is in the value returned. A `return` that a `!` or a `?` stands for closes what the block holds.
+pub fn duties_at_return(mut state: State, position: usize, value: WrittenExpression?) {
+  from_sugar := match value {
+    Some(value_) => match value_.form {
+      WrittenApply { arguments, .. } => arguments.any(argument -> match argument.value.form {
+        WrittenName { name } => name == "0error",
+        _ => false,
+      }),
+      WrittenCore { .. } => true,
+      _ => false,
+    },
+    None => false,
+  }
+  if from_sugar || state.task_depth > 0 {
+    return
+  }
+  mut open: []String = []
+  for entry in state.linear {
+    handed := match value {
+      Some(value_) => carries(written: value_, name: entry.name),
+      None => false,
+    }
+    if entry.duty && entry.gone is None && !entry.given && !handed {
+      mut open.push(entry.name)
+    }
+  }
+  for name in open {
+    report(
+      mut state,
+      position,
+      message: f"`{name}` holds something to close, and this `return` neither closes it nor returns it",
+    )
+  }
+}
+
+/// For a loop over a variable that holds things to close: starts following the loop's variable, so that a body that closes each is seen (SPEC.md 9.3: `for tx in senders { tx.close() }`). Gives that variable's binder.
+pub fn loop_duty(mut state: State, locals_before: usize, iterable: WrittenExpression) -> usize? {
+  held := match iterable.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => state.linear.any(
+        entry -> entry.binder == binding.binder && entry.duty && entry.gone is None,
+      ),
+      None => false,
+    },
+    _ => false,
+  }
+  if !held {
+    return None
+  }
+  mut place := locals_before
+  for binding in state.locals.drop(locals_before) {
+    if has_duty(mut state, type_: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops + 1,
+          local: place,
+        },
+      )
+      return binding.binder
+    }
+    place += 1
+  }
+  None
+}
+
+/// After such a loop: when its body closed each one, the variable looped over has met its duty.
+pub fn loop_closed(mut state: State, each: usize?, iterable: WrittenExpression, position: usize) {
+  each_ := each or return
+  closed := state.linear.any(entry -> entry.binder == each_ && entry.gone is Some(_))
+  mut kept: []Linear = []
+  for entry in state.linear {
+    if entry.binder != each_ {
+      mut kept.push(entry)
+    }
+  }
+  state.linear = kept
+  if closed {
+    match iterable.form {
+      WrittenName { name } => match find_local(state, name) {
+        Some(binding) => give_up(mut state, binder: binding.binder, position),
+        None => (),
+      },
+      _ => (),
+    }
+  }
+}
+
+/// Whether a variable is used inside a task that captured it: what the task does with it, it does to its own copy (SPEC.md 9.3).
+pub fn is_task_copy(mut state: State, binder: usize) -> Bool {
+  state.locals.any(
+    binding -> binding.binder == binder && !binding.narrowing && binding.task < state.task_depth,
+  )
+}
+
+/// Whether a type is core's `Reply`.
+pub fn is_reply(mut state: State, type_: TypeId) -> Bool {
+  key := state.core.reply
+  is_of(mut state, type_, key)
+}
+
+/// Whether a type is core's `Owned`.
+pub fn is_owned(mut state: State, type_: TypeId) -> Bool {
+  key := state.core.owned
+  is_of(mut state, type_, key)
+}

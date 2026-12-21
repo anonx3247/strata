@@ -47,8 +47,8 @@ use syntax.walk.{
   children,
   size,
 }
-use elaborate.world.{
-  no_key,
+use typecheck.names.no_key
+use print.world.{
   module_of,
   World,
   empty_world,
@@ -65,8 +65,8 @@ use elaborate.world.{
   TypeAnyValue,
   TypeVariable,
 }
-use elaborate.read.{read_names, read_module}
-use elaborate.builtin_keys.{CoreKeys, find_builtin_keys, type_arithmetic_contracts}
+use print.read.{read_names, read_module}
+use typecheck.builtin_keys.{CoreKeys, CoreNames, find_builtin_keys, type_arithmetic_contracts}
 
 /// Where a definition is printed.
 pub type Site = {
@@ -190,7 +190,7 @@ pub fn module_scope(module: PackageModule, program: []Package, settings: Setting
     parameters: Dict {},
     results: [],
     world,
-    core: find_builtin_keys(world),
+    core: core_keys_of(world),
     returns: None,
     kept: [],
     it_is_self: false,
@@ -199,6 +199,15 @@ pub fn module_scope(module: PackageModule, program: []Package, settings: Setting
     paths: [table.path for table in tables],
     nearby: nearby_modules(tables, module),
   }
+}
+
+/// Core's keys among what a world knows.
+fn core_keys_of(world: World) -> CoreKeys {
+  mut methods: Dict[Id, [](String, Id)] = Dict {}
+  for (key, info) in world.contracts.items() {
+    mut methods.insert(key, value: [(method.name, method.key) for method in info.methods])
+  }
+  find_builtin_keys(CoreNames { modules: world.module_names, methods })
 }
 
 /// The module numbers of a module, the modules it imports and core's

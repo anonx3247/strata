@@ -150,7 +150,7 @@ use package.tree_store.all_decoded
 use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
-use elaborate.purity.sealed_functions
+use typecheck.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
 use verification.smt.solver_process.{SolverProcess, Stopped, stop}
 use solver_system.SolverSystem

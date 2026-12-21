@@ -1,0 +1,99 @@
+//! `strata c FILE`: a C program compiled by the compiler of `c.compile`, to compare what compiling Strata costs with.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use backend.llvm.spent.{spent, instructions}
+use command.line.{Options, failed}
+use c.compile.c_module
+use backend.llvm.in_process.{
+  new_context,
+  dispose_context,
+  dispose_module,
+  prepare_in_process,
+  module_written,
+  object_of_module,
+  CodeGeneration,
+}
+use backend.llvm.link.{inline_limit, always_on_passes, linked_executable}
+
+/// The C file at `path` through clang's preprocessor.
+fn preprocessed(path: String, cap process: Process) -> String ! String {
+  finished := process.run(
+    program:   "clang",
+    arguments: [
+      "-E",
+      "-P",
+      "-U__BLOCKS__",
+      "-D_DONT_USE_CTYPE_INLINE_",
+      "-D_FORTIFY_SOURCE=0",
+      path,
+    ],
+    input:     "",
+  ) except problem { return Err(f"clang can't be run: {problem.message}") }
+  if finished.code == 0 {
+    Ok(finished.output)
+  } else {
+    Err(finished.errors)
+  }
+}
+
+/// Compiles the C file `options` name to an executable, its LLVM IR beside it with `--emit-llvm`; with `--times`, says how many instructions each step took.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  output := options.output or "a.out"
+  mut times := [("start", instructions())]
+  source := preprocessed(path: options.folder, cap process) except message {
+    return failed(messages: [message], cap console)
+  }
+  mut times.push(("preprocess (clang)", instructions()))
+  prepare_in_process(inline_limit: inline_limit())
+  context := new_context()
+  mut times.push(("LLVM's start", instructions()))
+  module := c_module(source, context) except message {
+    return failed(messages: [options.folder + ": " + message], cap console)
+  }
+  mut times.push(("C to LLVM IR", instructions()))
+  spent("LLVM IR built")
+  if options.flags.contains("--emit-llvm") {
+    _ := module_written(module, path: output + ".ll")
+  }
+  object := output + ".o"
+  unbuilt := object_of_module(
+    context: context.pointer,
+    module,
+    object_path: object,
+    passes:      always_on_passes(),
+    generation:  CodeGeneration { level: 0, fast_selection: true },
+  )
+  dispose_module(module)
+  dispose_context(context)
+  if unbuilt != "" {
+    return failed(messages: [unbuilt], cap console)
+  }
+  mut times.push(("LLVM", instructions()))
+  linked_executable(
+    objects:   [object],
+    libraries: [],
+    release:   false,
+    output,
+    cap disk,
+    cap process,
+  ) except message { return failed(messages: [message], cap console) }
+  _ := disk.remove(object)
+  mut times.push(("link", instructions()))
+  if options.flags.contains("--times") {
+    mut before := instructions()
+    for (step, at) in times {
+      if step != "start" {
+        console.print(f"{(at - before) / 1000000} M instructions  {step}")
+      }
+      before = at
+    }
+  }
+  0
+}
