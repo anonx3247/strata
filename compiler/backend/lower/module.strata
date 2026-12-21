@@ -157,6 +157,8 @@ use syntax.walk.{
   DefinitionNode,
 }
 use backend.mir.{
+  KeptEntry,
+  KeptPlace,
   ValueIndex,
   SlotIndex,
   BlockIndex,
@@ -648,7 +650,7 @@ type Lowering = {
   /// The instances lowered by an earlier build that this one may take as they are (`KeptLowering`).
   kept: KeptLowering = KeptLowering {},
   /// The kept instances this build lowered or took, by their module's path and their key: what the cache keeps for the next build.
-  kept_found: Dict[String, Dict[String, []u8]] = Dict {},
+  kept_found: []KeptEntry = [],
   /// `core.build.definitions_hash`: the hash of the packages lowered, core first, in hexadecimal.
   packages_hash: String,
   routines:      []Code,
@@ -20234,9 +20236,15 @@ fn lower_apart(
   entry_key := kept_key(l: context, instance)
   taken := match entry_key {
     Some(key) => match context.kept.entries.get(key) {
-      Some(bytes) => kept_lowered_of(
+      Some(place) => kept_lowered_of(
         index,
-        entry: KeptEntry { module: module_text(instance.home.module), key, bytes },
+        entry: KeptEntry {
+          module: module_text(instance.home.module),
+          key,
+          bytes: [],
+          place: place,
+        },
+        files: context.kept.files,
         name:  instance.name,
       ),
       None => None,
@@ -20303,17 +20311,16 @@ fn kept_apart(mut l: Lowering) {
   l.batch.noted = Set {}
 }
 
-/// What a build may take from the lowering an earlier build kept (SPEC.md 4.5): `key`, the hash of what every instance's lowering reads but its own module (the compiler, the build's settings and the program's interfaces); `modules`, the hash of each module's text by its path (`module_text`); `entries`, the kept instances by their key (`kept_key`). With `checks`, a kept instance is lowered again all the same, and a difference is a problem.
+/// What a build may take from the lowering an earlier build kept (SPEC.md 4.5): `key`, the hash of what every instance's lowering reads but its own module (the compiler, the build's settings and the program's interfaces); `modules`, the hash of each module's text by its path (`module_text`); `entries`, where each kept instance is in `files`, the files read, by its key (`kept_key`). With `checks`, a kept instance is lowered again all the same, and a difference is a problem.
 pub type KeptLowering = {
   pub key:     String = "",
   pub modules: Dict[String, String] = Dict {},
-  pub entries: Dict[String, []u8] = Dict {},
+  pub entries: Dict[String, KeptPlace] = Dict {},
+  pub files:   [][]u8 = [],
   pub checks:  Bool = false,
 }
 
 /// A kept instance: its module's path, its key and its bytes (`kept_bytes`).
-type KeptEntry = { module: String, key: String, bytes: []u8 }
-
 /// An instance as kept: its home by its module's path, its definition's key and its method; a definition lowering made (of no module) is kept whole.
 derive TreeEncode, TreeDecode for
 type KeptInstance = {
@@ -20422,9 +20429,19 @@ fn kept_bytes(lowered: InstanceLowered, leaves_out_types: Bool = false) -> []u8 
 }
 
 /// The instance `name` read back from its kept entry, its homes found in `index`; None when the bytes do not read back or a home is gone.
-fn kept_lowered_of(index: Index, entry: KeptEntry, name: String) -> InstanceLowered? {
-  mut reader := kept_reader(bytes: entry.bytes)
+fn kept_lowered_of(
+  index: Index,
+  entry: KeptEntry,
+  files: [][]u8,
+  name: String,
+) -> InstanceLowered? {
+  place := entry.place?
+  mut reader := kept_reader(bytes: files.get(place.file)?)
+  reader.at = place.at
   kept := decoded_kept_lowered(mut reader) except { return None }
+  if reader.at != place.at + place.length {
+    return None
+  }
   mut pending: []Instance = list_with_room(room: kept.pending.len())
   for item in kept.pending {
     mut pending.push(instance_of_kept(index, kept: item)?)
@@ -20472,6 +20489,7 @@ pub fn encoded[T: TreeEncode](leaves_out_types: Bool = false, value: T) -> []u8 
     key_names: Dict {},
     types: Dict {},
     leaves_out_types,
+    shares_texts: true,
   }
   value.encode(mut writer)
   writer.out
@@ -20482,11 +20500,8 @@ fn decoded_kept_lowered(mut reader: TreeReader) -> KeptLowered ! TreeDecodeError
   TreeDecode.decode(mut reader)
 }
 
-/// A module's file of kept instances: each instance's bytes by its key.
-pub type KeptFile = { pub entries: Dict[String, []u8] }
-
-/// The bytes of a module's file of kept instances: for each instance, its key's length and bytes, then its bytes' length and bytes.
-pub fn kept_file_bytes(file: KeptFile) -> []u8 {
+/// The bytes of a module's file of kept instances, `entries`, those taken from a file read found in `files`: for each instance, its key's length and bytes, then its bytes' length and bytes.
+pub fn kept_file_bytes(entries: []KeptEntry, files: [][]u8) -> []u8 {
   mut writer := TreeWriter {
     out: [],
     own_module: 4294967295,
@@ -20494,34 +20509,40 @@ pub fn kept_file_bytes(file: KeptFile) -> []u8 {
     key_names: Dict {},
     types: Dict {},
   }
-  for (key, bytes) in file.entries.items() {
-    put_number(mut writer, value: u64(key.byte_len()))
-    put_bytes(mut writer, bytes: key.bytes())
+  for entry in entries {
+    bytes := match entry.place {
+      Some(place) => match files.get(place.file) {
+        Some(file) => file.slice(from: place.at, to: place.at + place.length),
+        None => continue,
+      },
+      None => entry.bytes,
+    }
+    put_number(mut writer, value: u64(entry.key.byte_len()))
+    put_bytes(mut writer, bytes: entry.key.bytes())
     put_number(mut writer, value: u64(bytes.len()))
     put_bytes(mut writer, bytes)
   }
   writer.out
 }
 
-/// A module's file of kept instances read from its bytes (`kept_file_bytes`); None when they are not one.
-pub fn kept_file_of(bytes: []u8) -> KeptFile? {
+/// Where each instance a module's file of kept instances holds is (`kept_file_bytes`), the file being `files[file]`, put in `entries` by its key; false when the bytes are not such a file.
+pub fn kept_file_read(mut entries: Dict[String, KeptPlace], bytes: []u8, file: usize) -> Bool {
   mut at: usize = 0
-  mut entries: Dict[String, []u8] = Dict {}
   while at < bytes.len() {
-    key_length := read_count(bytes, at) except { return None }
+    key_length := read_count(bytes, at) except { return false }
     if key_length.value > bytes.len() - key_length.next {
-      return None
+      return false
     }
     key_end := key_length.next + key_length.value
-    key := text_of_bytes(bytes.slice(from: key_length.next, to: key_end)) except { return None }
-    length := read_count(bytes, at: key_end) except { return None }
+    key := text_of_bytes(bytes.slice(from: key_length.next, to: key_end)) except { return false }
+    length := read_count(bytes, at: key_end) except { return false }
     if length.value > bytes.len() - length.next {
-      return None
+      return false
     }
     at = length.next + length.value
-    mut entries.insert(key, value: bytes.slice(from: length.next, to: at))
+    mut entries.insert(key, value: KeptPlace { file, at: length.next, length: length.value })
   }
-  KeptFile { entries }
+  true
 }
 
 /// A reader of bytes `encoded` wrote.
@@ -20533,17 +20554,14 @@ pub fn kept_reader(bytes: []u8) -> TreeReader {
     module_numbers: Dict {},
     named_keys: Dict {},
     types: [],
+    shares_texts: true,
   }
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   match lowered.kept {
-    Some(entry) => {
-      mut found: Dict[String, []u8] = l.kept_found.get(entry.module) or { Dict {} }
-      mut found.insert(key: entry.key, value: entry.bytes)
-      mut l.kept_found.insert(key: entry.module, value: found)
-    },
+    Some(entry) => mut l.kept_found.push(entry),
     None => {},
   }
   mut texts: []usize = list_with_room(room: lowered.texts.len())

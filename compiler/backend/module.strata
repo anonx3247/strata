@@ -5,6 +5,8 @@ use std.fs.Files
 use std.process.Process
 use syntax.program.{Package, Problem, Report, Unplaced, without_place}
 use backend.mir.{
+  KeptEntry,
+  KeptPlace,
   Program,
   Routine,
   CallNamed,
@@ -22,9 +24,8 @@ use backend.mir.{
 }
 use backend.lower.{
   KeptLowering,
-  KeptFile,
   kept_file_bytes,
-  kept_file_of,
+  kept_file_read,
   lower_program,
   lower_tests,
   LoweredTest,
@@ -210,7 +211,8 @@ fn kept_cache(
   key := join(parts: written, separator: "\n").bytes() |> sha256 |> hexadecimal
   mut modules: Dict[String, String] = Dict {}
   mut files: Dict[String, String] = Dict {}
-  mut entries: Dict[String, []u8] = Dict {}
+  mut entries: Dict[String, KeptPlace] = Dict {}
+  mut read: [][]u8 = []
   for package in sources {
     for source in package.texts {
       path := module_text(source.path)
@@ -220,13 +222,8 @@ fn kept_cache(
       mut files.insert(key: path, value: file)
       match disk.read_bytes(file) {
         Ok(bytes) => {
-          match kept_file_of(bytes) {
-            Some(found) => {
-              for (entry, value) in found.entries.items() {
-                mut entries.insert(key: entry, value)
-              }
-            },
-            None => {},
+          if kept_file_read(mut entries, bytes, file: read.len()) {
+            mut read.push(bytes)
           }
         },
         Err(_) => {},
@@ -238,26 +235,44 @@ fn kept_cache(
       key,
       modules,
       entries,
+      files: read,
       checks: process.variable("STRATA_CHECK_KEPT") != None,
     },
     files,
   }
 }
 
-/// Writes the instances `found` kept, a module's in its file, where they are not all there already.
-fn write_kept(kept: KeptCache, found: Dict[String, Dict[String, []u8]], cap disk: Files) {
-  for (module, entries) in found.items() {
-    file := kept.files.get(module) or continue
-    if entries.keys().all(entry -> kept.lowering.entries.contains(entry)) {
-      continue
+/// Writes the instances `found` kept, a module's in its file, where some of them were not read from there.
+fn write_kept(kept: KeptCache, found: []KeptEntry, cap disk: Files) {
+  sorted := found.sorted_by((left, right) -> left.module < right.module)
+  mut start: usize = 0
+  while start < sorted.len() {
+    module := sorted[start].module
+    mut end := start
+    mut changed := false
+    while end < sorted.len() && sorted[end].module == module {
+      if sorted[end].place is None {
+        changed = true
+      }
+      end += 1
     }
-    partial := file + ".partial"
-    match disk.write_bytes(path: partial, contents: kept_file_bytes(file: KeptFile { entries })) {
-      Ok(_) => {
-        _ := disk.rename(from: partial, to: file)
+    match kept.files.get(module) {
+      Some(file) => if changed {
+        partial := file + ".partial"
+        contents := kept_file_bytes(
+          entries: sorted.slice(from: start, to: end),
+          files:   kept.lowering.files,
+        )
+        match disk.write_bytes(path: partial, contents) {
+          Ok(_) => {
+            _ := disk.rename(from: partial, to: file)
+          },
+          Err(_) => {},
+        }
       },
-      Err(_) => {},
+      None => {},
     }
+    start = end
   }
 }
 
