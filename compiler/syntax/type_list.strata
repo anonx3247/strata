@@ -13,6 +13,7 @@ use syntax.codec.{
   take_place,
 }
 use syntax.tree.{Id, NodeIndex, ParameterMode, Expression, It, Definition}
+use syntax.walk.{Node, DefinitionNode, size, children}
 
 /// A type's place in its module's `TypeList`.
 pub distinct type TypeIndex = u32
@@ -571,7 +572,31 @@ law scope_grows_inward(definition: Definition, outer, inner: NodeIndex)
 
 /// Whether `node` is `above` or inside it.
 pub fn is_below(definition: Definition, node, above: NodeIndex) -> Bool {
-  ?is_below
+  match spanned_size(node: DefinitionNode(definition), start: 0, target: above) {
+    Some(count) => node <= above && node + count > above,
+    None => false,
+  }
+}
+
+/// The size of the node numbered `target` within `node`, whose nodes are numbered in postorder from `start`.
+fn spanned_size(node: Node, start, target: usize) -> usize? {
+  whole := size(node)
+  end := start + whole - 1
+  if target < start || target > end {
+    return None
+  }
+  if target == end {
+    return whole
+  }
+  mut child_start := start
+  for child in children(node) {
+    match spanned_size(node: child, start: child_start, target) {
+      Some(found) => return found,
+      None => (),
+    }
+    child_start += size(child)
+  }
+  None
 }
 
 /// Whether each position `type_` names is below `count`.
@@ -730,20 +755,25 @@ pub fn reads_keys_of(reader: TreeReader, writer: TreeWriter) -> Bool {
   ?reads_keys_of
 }
 
-/// A tree out of its module, with the list its nodes' types are places of.
-pub type MovedTree = { tree: Expression, node_types: []TypeIndex, list: TypeList }
+/// A tree out of its module, with the list its nodes' types are places of and the run's id of each.
+pub type MovedTree = { tree: Expression, node_types: []TypeIndex, list: TypeList, ids: RunIds }
 
-/// A tree taken out of its module: `node_types` is the type of each of its nodes, by its number in the tree.
-pub fn taken_out(tree: Expression, node_types: []TypeIndex, list: TypeList) -> MovedTree
-  requires node_types.all(type_ -> holds_type(list, type_)) {
-  MovedTree { tree, node_types, list }
+/// A tree taken out of its module: `node_types` is the type of each of its nodes, by its number in the tree; `ids` are its module's.
+pub fn taken_out(
+  tree: Expression,
+  node_types: []TypeIndex,
+  list: TypeList,
+  ids: RunIds,
+) -> MovedTree
+  requires node_types.all(type_ -> holds_type(list, type_))
+  requires ids.ids.len() == list.shapes.len() {
+  MovedTree { tree, node_types, list, ids }
 }
 
 /// The run's id of a node's type, for a pass that reads the tree where it is.
-pub fn moved_type(moved: MovedTree, ids: RunIds, node: usize) -> NodeId?
-  requires ids.ids.len() == moved.list.shapes.len() {
+pub fn moved_type(moved: MovedTree, node: usize) -> NodeId? {
   type_ := moved.node_types.get(node)?
-  ids.ids.get(usize(type_.value))
+  moved.ids.ids.get(usize(type_.value))
 }
 
 /// The tree brought into the module whose types `builder` makes, and its nodes' types there.
@@ -815,11 +845,15 @@ test equal_types_have_one_id {
 /// a tree brought into another module has the types it had
 test a_moved_tree_keeps_its_types {
   source := sample(first: 0).list
+  mut table: Table[TypeShape[NodeId, PredicateHash]] = empty_table()
+  ids := run_ids(mut table, types: source, hashes: [PredicateHash { high: 1, low: 2 }])
   moved := taken_out(
     tree:       Expression { type_: None, form: It },
     node_types: [last_type(list: source)],
     list:       source,
+    ids,
   )
+  assert moved_type(moved, node: 0) == ids.ids.get(usize(last_type(list: source).value))
   mut builder := sample(first: 5)
   before := builder.list.shapes.len()
   (_, types) := brought_into(mut builder, moved)
