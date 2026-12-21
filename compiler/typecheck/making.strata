@@ -1,7 +1,7 @@
 //! Type functions applied (SPEC.md 6.7): what one makes for its arguments, worked out the first time the type's shape is asked for and kept by the application.
 
 use interning.table.{NodeId as TypeId}
-use stored.evaluate.{made_type, unevaluated_text}
+use stored.evaluate.{Evaluated, made_type_once, unevaluated_text}
 use stored.index.{Index, MadeField, MadeRecord, MadeSum}
 use syntax.tree.{Expression, Id}
 use typecheck.meanings.{
@@ -69,7 +69,8 @@ fn making(
     binders,
     type_: argument,
   ) for argument in arguments]
-  made := made_type(index, function, arguments: stored) except reason {
+  mut evaluated := Evaluated {}
+  made := made_type_once(index, function, arguments: stored, mut evaluated) except reason {
     return unevaluated_text(reason)
   }
   match made {
