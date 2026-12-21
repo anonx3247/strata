@@ -16924,13 +16924,13 @@ fn make_applied_types(mut l: Lowering, instance: Instance) {
   written := match l.open_applications.get(top) {
     Some(known) => known,
     None => match l.batch.open_applications.get(top) {
-    Some(known) => known,
-    None => {
-      mut found: []Expression = []
-      open_applications_in(index: l.index, node: DefinitionNode(instance.home.top), mut found)
-      mut l.batch.open_applications.insert(key: top, value: found)
-      found
-    },
+      Some(known) => known,
+      None => {
+        mut found: []Expression = []
+        open_applications_in(index: l.index, node: DefinitionNode(instance.home.top), mut found)
+        mut l.batch.open_applications.insert(key: top, value: found)
+        found
+      },
     },
   }
   make_applied(mut l, written)
