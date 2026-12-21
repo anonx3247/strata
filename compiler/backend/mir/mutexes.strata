@@ -2,24 +2,25 @@
 
 use backend.mir.{
   Program,
-  Routine,
-  BasicBlock,
-  Instruction,
   ValueIndex,
-  Word,
-  CallNamed,
-  IntegerConstant,
-  Plain,
   CallNamedOpcode,
   Code,
   block_count,
-  decode,
-  encode,
   instructions_of,
   name_at,
   opcode_at,
   FunctionAddressOpcode,
   first_of,
+  callee_at,
+  values_at,
+  second_of,
+  third_of,
+  defines_at,
+  gives_number,
+  pushed_integer_constant,
+  pushed_call_named,
+  repeated_instruction,
+  moved_block,
 }
 
 /// The prefix of the instances of core's `mutex`, and of `mutex_at`, which takes the site.
@@ -46,13 +47,14 @@ pub fn mutexes_placed(program: Program) -> Program {
   mut functions: []Code = []
   for routine in program.functions {
     if makes_mutex(routine, makers: taking_site) {
-      placed_routine := routine_placed(
-        routine: decode(code: routine),
-        makers:  taking_site,
-        whole:   unbounded.contains(routine.header.name),
-        mut site,
+      mut functions.push(
+        routine_placed(
+          routine,
+          makers: taking_site,
+          whole:  unbounded.contains(routine.header.name),
+          mut site,
+        ),
       )
-      mut functions.push(encode(routine: placed_routine))
     } else {
       mut functions.push(routine)
     }
@@ -200,43 +202,44 @@ fn in_cycle(name: String, runs: Dict[String, []Runs], among: Set[String]) -> Boo
 }
 
 /// A routine with each `mutex` call at an unbounded site (in a loop that may run without bound, or anywhere when `whole`) made a call of `mutex_at` with the site's number, a new constant defined just before it.
-fn routine_placed(
-  routine: Routine,
-  makers: Dict[String, String],
-  whole: Bool,
-  mut site: s64,
-) -> Routine {
+fn routine_placed(routine: Code, makers: Dict[String, String], whole: Bool, mut site: s64) -> Code {
   mut placed := routine
-  mut blocks: []BasicBlock = []
-  for block in routine.blocks {
-    mut instructions: []Instruction = []
-    for instruction in block.instructions {
-      match instruction.operation {
-        CallNamed { function, arguments } => match makers.get(function) {
-          Some(taker) => if whole || routine.looped_callees.contains(function) {
+  for block in 0..block_count(code: routine) {
+    start := placed.opcodes.len()
+    for at in instructions_of(code: routine, block) {
+      if opcode_at(code: routine, at) == CallNamedOpcode {
+        function := callee_at(code: routine, at)
+        match makers.get(function) {
+          Some(taker) => if whole || routine.header.looped_callees.contains(function) {
             site += 1
-            number := ValueIndex(placed.value_kinds.len())
-            mut placed.value_kinds.push(Plain)
-            mut instructions.push(
-              Instruction {
-                defines: number,
-                gives: Word,
-                operation: IntegerConstant(site.to_int()),
-              },
+            number := placed.value_kinds.len()
+            mut placed.value_kinds.push(0)
+            pushed_integer_constant(
+              code:    mut placed,
+              defines: number,
+              gives:   0,
+              value:   site.to_int(),
             )
-            mut changed := instruction
-            changed.operation = CallNamed { function: taker, arguments: arguments + [number] }
-            mut instructions.push(changed)
+            arguments := values_at(
+              code:  routine,
+              start: second_of(code: routine, at),
+              count: third_of(code: routine, at),
+            )
+            pushed_call_named(
+              code:      mut placed,
+              defines:   defines_at(code: routine, at).value,
+              gives:     gives_number(code: routine, at),
+              function:  taker,
+              arguments: arguments + [ValueIndex(number)],
+            )
             continue
           },
           None => {},
-        },
-        _ => {},
+        }
       }
-      mut instructions.push(instruction)
+      repeated_instruction(code: mut placed, at)
     }
-    mut blocks.push(BasicBlock { instructions, end: block.end })
+    moved_block(code: mut placed, block, start)
   }
-  placed.blocks = blocks
   placed
 }

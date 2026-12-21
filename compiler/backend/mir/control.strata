@@ -310,7 +310,7 @@ fn code_joined_in_place(mut code: Code, reached: []Bool) {
 }
 
 /// `unreached_removed` on the flat form: the reached blocks kept in their order, their targets and the uncounted blocks renumbered.
-fn code_unreached_removed(code: Code) -> Code {
+pub fn code_unreached_removed(code: Code) -> Code {
   reached := code_reached(code)
   count := block_count(code)
   mut renumbered: []usize = filled_list(count, item: 0)

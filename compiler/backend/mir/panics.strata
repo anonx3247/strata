@@ -6,13 +6,11 @@ use backend.mir.{
   BlockIndex,
   Jump,
   Branch,
-  encode,
   BranchEnding,
   Code,
   JumpEnding,
   TextAddressOpcode,
   UnreachableEnding,
-  decode,
   block_count,
   calls_named,
   defines_at,
@@ -25,7 +23,7 @@ use backend.mir.{
   second_of,
   third_of,
 }
-use backend.mir.control.unreached_removed
+use backend.mir.control.code_unreached_removed
 use backend.mir.model.{World, Ignored, run, agree}
 
 /// A program whose routines each keep one panic block per text (`routine_panics_merged`).
@@ -71,7 +69,7 @@ pub fn routine_panics_merged(code: Code) -> Code {
       _ => {},
     }
   }
-  encode(routine: unreached_removed(routine: decode(code: redirected)))
+  code_unreached_removed(code: redirected)
 }
 
 /// The text a block panics with, when it does nothing else: a `TextAddress`, a call of `strata_panic` with it, and `Unreachable`.
