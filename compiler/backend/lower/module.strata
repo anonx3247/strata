@@ -3623,7 +3623,7 @@ fn sum_limit() -> usize {
   6
 }
 
-/// The sum a member or an atom is of, or a sum written in place listing only members of one sum, or the type itself.
+/// The sum a member or an atom is of, the sum a `distinct` type is stored as, or a sum written in place listing only members of one sum, or the type itself.
 fn sum_of(l: Lowering, type_: Expression) -> Expression {
   match type_.form {
     SumType { members } => {
@@ -3641,7 +3641,26 @@ fn sum_of(l: Lowering, type_: Expression) -> Expression {
       }
       owner or type_
     },
-    _ => atom_owner(l, type_) or type_,
+    _ => match atom_owner(l, type_) {
+      Some(owner) => owner,
+      None => match distinct_stored_as(l, type_) {
+        Some(under) => sum_of(l, type_: under),
+        None => type_,
+      },
+    },
+  }
+}
+
+/// The type a `distinct` type's values are stored as, when it names another type (SPEC.md 10.2): None for any other type.
+fn distinct_stored_as(l: Lowering, type_: Expression) -> Expression? {
+  key := head_key(type_)?
+  if !is_wrapper(l, type_) {
+    return None
+  }
+  under := payload_type(index: l.index, type_, key)?
+  match under.form {
+    Global { .. } | TypeApplication { .. } => under,
+    _ => None,
   }
 }
 
