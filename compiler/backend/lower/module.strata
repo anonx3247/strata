@@ -2309,8 +2309,14 @@ fn packed_integer(kind: IntegerKind) -> PackedElement
   }
 }
 
-/// How an array holds an element of a type (SPEC.md 10.2): a machine integer, a float narrower than a word (`float_memory_format`) and a `Bool` (a byte) at their own size, any other value in its word (a counted one included) or its wide integer.
+/// How an array holds an element of a type (SPEC.md 10.2): a value held in several words in its words, a machine integer, a float narrower than a word (`float_memory_format`) and a `Bool` (a byte) at their own size, any other value in its word (a counted one included) or its wide integer.
 fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
+  match machine_type(mut l, type_: type_) {
+    Aggregate { words } => {
+      return PackedElement { width: Whole, bytes: 8 * words }
+    },
+    _ => {},
+  }
   if kind_of(mut l, given: type_) is Counted {
     return PackedElement { width: Whole, bytes: 8 }
   }
@@ -22492,11 +22498,10 @@ law same_key_same_text(left, right: Id, table: Modules)
   requires same_key(left: left, right: right)
   holds key_text(left, table) == key_text(right, table)
 
-/// Whether a type is one of core's records other than a list, a buffer or an array, whose block holds each field in as many words as its type takes.
+/// Whether a type is one of core's records, whose block holds each field in as many words as its type takes; a list's, a buffer's or an array's items each take as many words as their type.
 fn core_record(l: Lowering, type_: Expression) -> Bool {
   match head_key(type_) {
     Some(key) => key_module(index: l.index, key).package == "core"
-      && !holds_items(l, type_)
       && match entry_of(index: l.index, key) {
         Some(TypeEntry { definition, .. }) => match definition.form {
           TypeDefinition { value, .. } => unrefined(value).form is RecordType { .. },
